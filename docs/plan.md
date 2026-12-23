@@ -52,7 +52,7 @@ Add selection, net highlighting, cross-probing, the 3D view, ERC and DRC results
 
 - **KiCad version.** Unsaved live updates need KiCad 11 or a 10.99 nightly. KiCad 10 works through saved files only.
 - **KiCad on your Mac.** `/Applications/KiCad` exists, but `kicad-ai-mcp` missed it on 23 December because a macOS permission prompt outlasted its 30-second check. Tamra tries again after such a timeout and says why an install was skipped.
-- **Export time.** Every 2D update waits for `kicad-cli`. The two-second target is unmeasured, so step 1 should time it on a real board.
+- **Export time.** Every 2D update waits for `kicad-cli`. On `thingsvu-node`, with an M1 Mac and KiCad 11.0.0-rc1, the seven sheets take about 0.9 s and the 26 board layers about 1.0 s. Larger boards are not measured yet.
 
 ## Decisions made
 

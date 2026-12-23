@@ -190,6 +190,11 @@ main.message {
   transform-origin: 0 0;
 }
 
+/* The page's edge, so a drawing that runs off the page is seen to. */
+.canvas.schematic img {
+  outline: 1px solid #b9b7ae;
+}
+
 .canvas-note {
   position: absolute;
   inset: 12px auto auto 12px;
