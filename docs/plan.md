@@ -1,6 +1,6 @@
 # Tamra: plan to first useful release
 
-23 December 2026. Step 1 is in progress. The product specification is [spec.md](spec.md).
+23 December 2026. Step 1 is built and step 2 is being tested. The product specification is [spec.md](spec.md).
 
 ## Goal
 

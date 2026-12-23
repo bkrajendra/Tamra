@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `tamra`: opens a KiCad project in the browser. It reads the project and never writes to it.
 
+mod bridge;
+mod live;
 mod render;
 mod server;
 
@@ -12,6 +14,7 @@ use std::sync::Arc;
 use clap::{Args, Parser, Subcommand};
 use tamra_kicad::Project;
 use tokio::net::TcpListener;
+use tokio::task::JoinSet;
 
 #[derive(Parser)]
 #[command(version, about = "Local viewer for KiCad projects")]
@@ -63,14 +66,22 @@ async fn main() -> ExitCode {
 
 async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::Error>> {
     let project = Project::locate(&options.path)?;
-    let loaded = tokio::task::spawn_blocking(move || project.load()).await??;
+    let first = project.clone();
+    let loaded = tokio::task::spawn_blocking(move || first.load(&Default::default())).await??;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
     let port = listener.local_addr()?.port();
     let token = server::new_token()?;
     let url = format!("http://127.0.0.1:{port}/?token={token}");
 
-    let state = Arc::new(render::State::new(loaded)?);
-    let drawing = tokio::spawn(render::draw(state.clone(), options.kicad_cli.into_iter().collect()));
+    let bridge = bridge::Bridge::new()?;
+    let state = Arc::new(render::State::new(project.clone(), &loaded));
+    drop(loaded);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(render::keep_drawn(
+        state.clone(),
+        options.kicad_cli.into_iter().collect(),
+    ));
+    tasks.spawn(render::watch_publishers(state.clone()));
 
     eprintln!("Tamra is at {url}\nPress Ctrl+C to stop.");
     if browser {
@@ -78,15 +89,25 @@ async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::
             eprintln!("tamra: could not start a browser ({error}); open the address above");
         }
     }
+    // The port accepts connections from here on. Without a registration only live changes are missed.
+    let registering = bridge.clone();
+    let _registered = tokio::task::spawn_blocking(move || {
+        let dir = bridge::registration_dir()?;
+        registering
+            .register(&dir, port, &project)
+            .inspect_err(|error| tracing::warn!(dir = %dir.display(), %error, "live changes are off"))
+            .ok()
+    })
+    .await?;
+
     // Waits for the signal beside the server and not inside it: an open connection must not delay
     // the exit, and leaving this function removes the snapshot.
-    let app = server::router(state, port, token);
+    let app = server::router(state, port, token, bridge);
     tokio::select! {
         result = async { axum::serve(listener, app).await } => result?,
         _ = stop_signal() => {}
     }
-    drawing.abort();
-    let _ = drawing.await;
+    tasks.shutdown().await;
     Ok(())
 }
 

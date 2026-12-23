@@ -1,36 +1,40 @@
 import { useEffect, useState } from 'react';
-import { getProject, SignedOut, type Project } from './api';
+import { isSignedIn, type Project } from './api';
 
-const POLL_MS = 400;
+const RETRY_MS = 2000;
 
-/** The open project, asked for again until every drawing is made. */
+/** The open project, followed as it changes. */
 export function useProject(): { project: Project | null; error: string | null } {
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const abort = new AbortController();
+    let source: EventSource;
     let timer: number | undefined;
-    const load = async () => {
-      try {
-        const next = await getProject(abort.signal);
-        setProject(next);
+    let done = false;
+    const connect = () => {
+      source = new EventSource('/api/v1/updates');
+      source.onmessage = (event) => {
+        setProject(JSON.parse(event.data) as Project);
         setError(null);
-        const busy = [next.schematic, next.board].some((s) => s.status.state === 'rendering');
-        if (busy) timer = window.setTimeout(load, POLL_MS);
-      } catch (e) {
-        if (abort.signal.aborted) return;
-        if (e instanceof SignedOut) {
-          setError('Open the full address that Tamra printed in the terminal.');
-        } else {
+      };
+      source.onerror = async () => {
+        // The browser's own retry cannot tell a refusal from a stopped server.
+        source.close();
+        const signedIn = await isSignedIn().catch(() => true);
+        if (done) return;
+        if (signedIn) {
           setError('Tamra is not answering. Check that it is still running.');
-          timer = window.setTimeout(load, 2000);
+          timer = window.setTimeout(connect, RETRY_MS);
+        } else {
+          setError('Open the full address that Tamra printed in the terminal.');
         }
-      }
+      };
     };
-    void load();
+    connect();
     return () => {
-      abort.abort();
+      done = true;
+      source.close();
       window.clearTimeout(timer);
     };
   }, []);

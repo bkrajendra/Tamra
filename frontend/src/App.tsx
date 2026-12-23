@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { assetUrl, type Project, type Status } from './api';
+import { ActivityList } from './ActivityList';
+import { assetUrl, type Project, type Section, type Status } from './api';
 import { Canvas, type Camera, type Picture } from './Canvas';
 import { bottomFirst, shownAtFirst } from './layers';
 import { useProject } from './useProject';
@@ -23,6 +24,22 @@ function describe(status: Status, thing: string): string {
       return `Drawn in ${(status.exportMs / 1000).toFixed(1)} s`;
   }
 }
+
+/** Whether what is shown is saved, updating, or out of date. */
+function freshness(section: Section<unknown>, manySheets: boolean): { state: string; label: string; detail?: string } {
+  if (section.update.state === 'stale') {
+    return { state: 'stale', label: 'Out of date', detail: section.update.message };
+  }
+  if (section.update.state === 'updating') return { state: 'updating', label: 'Updating…' };
+  if (!section.unsaved) return { state: 'saved', label: 'Saved' };
+  return {
+    state: 'unsaved',
+    label: 'Unsaved changes',
+    detail: manySheets ? 'Changes on other sheets than the first show once they are saved.' : undefined,
+  };
+}
+
+const CONNECTION = { none: null, connected: 'AI connected', lost: 'AI connection lost' } as const;
 
 function exporterLabel(exporter: Project['exporter']): string {
   switch (exporter.state) {
@@ -57,7 +74,11 @@ function Workspace({ project, error }: { project: Project; error: string | null 
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
   const shown = chosen ?? shownAtFirst(board.items);
-  const status = view === 'schematic' ? schematic.status : board.status;
+  const section: Section<unknown> = view === 'schematic' ? schematic : board;
+  const { status } = section;
+  const fresh = status.state === 'ready' ? freshness(section, view === 'schematic' && schematic.items.length > 1) : null;
+  const connection = CONNECTION[project.live.connection];
+  const showActivity = connection !== null || project.live.activity.length > 0;
 
   let key = 'board';
   let label = 'Board';
@@ -85,7 +106,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   else if (pictures.length === 0) empty = 'Choose a layer to show.';
 
   return (
-    <div className="app">
+    <div className={showActivity ? 'app with-activity' : 'app'}>
       <header>
         <strong className="brand">Tamra</strong>
         <span className="project">{project.name}</span>
@@ -96,6 +117,16 @@ function Workspace({ project, error }: { project: Project; error: string | null 
             </button>
           ))}
         </nav>
+        {fresh && (
+          <span className="fresh" data-state={fresh.state} role="status" title={fresh.detail}>
+            {fresh.label}
+          </span>
+        )}
+        {connection && (
+          <span className="connection" data-state={project.live.connection}>
+            {connection}
+          </span>
+        )}
         <span className="exporter">{exporterLabel(project.exporter)}</span>
       </header>
 
@@ -156,11 +187,15 @@ function Workspace({ project, error }: { project: Project; error: string | null 
         )}
       </main>
 
+      {showActivity && <ActivityList live={project.live} onShow={setView} />}
+
       <footer role="status">
-        <span>{error ?? describe(status, view === 'schematic' ? 'schematic' : 'board')}</span>
-        <span className="number" title="Content hash of the files shown">
-          Snapshot {project.snapshot.slice(0, 12)}
-        </span>
+        <span>{error ?? fresh?.detail ?? describe(status, view === 'schematic' ? 'schematic' : 'board')}</span>
+        {section.snapshot && (
+          <span className="number" title="Content hash of the files shown">
+            Snapshot {section.snapshot.slice(0, 12)}
+          </span>
+        )}
       </footer>
     </div>
   );

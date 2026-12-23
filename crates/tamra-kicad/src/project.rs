@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Finding a project's files and reading what they hold.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use kicad_sexpr::hierarchy;
+use kicad_sexpr::{hierarchy, Document};
 use tamra_core::model::{LayerView, SheetView};
 use tamra_core::{Snapshot, SnapshotError, SourceFile};
 
@@ -27,6 +29,14 @@ pub struct Project {
     pub dir: PathBuf,
     /// The file name shared by the project's own files, without an extension.
     pub name: String,
+}
+
+/// Documents as a design tool has them open, used in place of the project's own files.
+#[derive(Debug, Clone, Default)]
+pub struct Unsaved {
+    /// The root sheet.
+    pub schematic: Option<Arc<str>>,
+    pub board: Option<Arc<str>>,
 }
 
 /// A project read from one snapshot.
@@ -68,26 +78,31 @@ impl Project {
         }
     }
 
+    fn path(&self, extension: &str) -> PathBuf {
+        self.dir.join(format!("{}.{extension}", self.name))
+    }
+
     fn file(&self, extension: &str) -> Option<PathBuf> {
-        let path = self.dir.join(format!("{}.{extension}", self.name));
-        path.is_file().then_some(path)
+        Some(self.path(extension)).filter(|p| p.is_file())
     }
 
     /// Copies the project and reads the copy. Blocks.
-    pub fn load(&self) -> Result<Loaded, OpenError> {
-        let schematic = self.file("kicad_sch");
-        let board = self.file("kicad_pcb");
+    pub fn load(&self, unsaved: &Unsaved) -> Result<Loaded, OpenError> {
+        let document = |extension: &str, unsaved: &Option<Arc<str>>| match unsaved {
+            Some(_) => Some(self.path(extension)),
+            None => self.file(extension),
+        };
+        let schematic = document("kicad_sch", &unsaved.schematic);
+        let board = document("kicad_pcb", &unsaved.board);
         if schematic.is_none() && board.is_none() {
             return Err(OpenError::Empty(self.dir.join(&self.name)));
         }
-        let mut files: Vec<PathBuf> = ["kicad_pro", "kicad_dru", "kicad_pcb"]
-            .iter()
-            .filter_map(|e| self.file(e))
-            .collect();
+        let mut files: BTreeSet<PathBuf> = ["kicad_pro", "kicad_dru"].iter().filter_map(|e| self.file(e)).collect();
+        files.extend(board.clone());
         // Only the list of sheet files comes from the source; what they hold is read from the copy.
         let mut sheet_error = None;
         if let Some(root) = &schematic {
-            match self.sheet_files(root) {
+            match self.sheet_files(root, unsaved.schematic.as_deref()) {
                 Ok(sheets) => files.extend(sheets),
                 Err(why) => sheet_error = Some(why),
             }
@@ -96,6 +111,13 @@ impl Project {
             .into_iter()
             .map(|path| SourceFile {
                 relative: path.strip_prefix(&self.dir).unwrap_or(&path).to_owned(),
+                content: if Some(&path) == schematic.as_ref() {
+                    unsaved.schematic.clone()
+                } else if Some(&path) == board.as_ref() {
+                    unsaved.board.clone()
+                } else {
+                    None
+                },
                 path,
             })
             .collect();
@@ -115,24 +137,36 @@ impl Project {
         })
     }
 
-    fn sheet_files(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
-        let project = hierarchy::load(root).map_err(|e| e.to_string())?;
-        project
-            .files
-            .values()
-            .map(|(path, _)| {
-                // Follows links, so a sheet cannot pull in a file from outside the project.
-                let real = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
-                if real.starts_with(&self.dir) {
-                    Ok(real)
-                } else {
-                    Err(format!(
-                        "the sheet file {} is outside the project's folder, which Tamra cannot show yet",
-                        path.display()
-                    ))
+    /// Every sheet file of the schematic. `unsaved` is the root sheet's content, if not the file's.
+    fn sheet_files(&self, root: &Path, unsaved: Option<&str>) -> Result<BTreeSet<PathBuf>, String> {
+        let below = |sheet: &Path| -> Result<Vec<PathBuf>, String> {
+            let project = hierarchy::load(sheet).map_err(|e| e.to_string())?;
+            Ok(project.files.into_values().map(|(path, _)| path).collect())
+        };
+        let mut found = BTreeSet::from([root.to_owned()]);
+        let paths = match unsaved {
+            None => below(root)?,
+            Some(text) => {
+                let document = Document::parse(text.to_owned()).map_err(|e| e.to_string())?;
+                let mut paths = Vec::new();
+                for sheet in document.sheet_symbols(None) {
+                    paths.extend(below(&self.dir.join(&sheet.file))?);
                 }
-            })
-            .collect()
+                paths
+            }
+        };
+        for path in paths {
+            // Follows links, so a sheet cannot pull in a file from outside the project.
+            let real = path.canonicalize().map_err(|e| format!("{}: {e}", path.display()))?;
+            if !real.starts_with(&self.dir) {
+                return Err(format!(
+                    "the sheet file {} is outside the project's folder, which Tamra cannot show yet",
+                    path.display()
+                ));
+            }
+            found.insert(real);
+        }
+        Ok(found)
     }
 }
 
@@ -237,14 +271,16 @@ mod tests {
         let error = Project::locate(dir.path()).unwrap_err().to_string();
         assert!(error.contains("a.kicad_pro, b.kicad_pro"), "{error}");
         assert!(matches!(
-            Project::locate(&dir.path().join("a.kicad_pro")).unwrap().load(),
+            Project::locate(&dir.path().join("a.kicad_pro"))
+                .unwrap()
+                .load(&Unsaved::default()),
             Err(OpenError::Empty(_))
         ));
     }
 
     #[test]
     fn reads_every_sheet_instance_and_layer() {
-        let loaded = Project::locate(&fixture()).unwrap().load().unwrap();
+        let loaded = Project::locate(&fixture()).unwrap().load(&Unsaved::default()).unwrap();
         let sheets = loaded.sheets.unwrap().unwrap();
         let rows: Vec<_> = sheets
             .iter()
@@ -260,12 +296,27 @@ mod tests {
     }
 
     #[test]
+    fn unsaved_documents_replace_the_files() {
+        let root = std::fs::read_to_string(fixture().join("mixer.kicad_sch")).unwrap();
+        let board = std::fs::read_to_string(fixture().join("mixer.kicad_pcb")).unwrap();
+        let unsaved = Unsaved {
+            schematic: Some(root.replace("CH2", "Return").into()),
+            board: Some(board.replace("F.Silkscreen", "Legend").into()),
+        };
+        let loaded = Project::locate(&fixture()).unwrap().load(&unsaved).unwrap();
+        let names: Vec<_> = loaded.sheets.unwrap().unwrap().into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["mixer", "CH1", "Return"]);
+        assert!(loaded.layers.unwrap().unwrap().iter().any(|l| l.name == "Legend"));
+        assert!(loaded.snapshot.dir().join("channel.kicad_sch").is_file());
+    }
+
+    #[test]
     fn a_missing_sheet_does_not_hide_the_board() {
         let dir = tempfile::tempdir().unwrap();
         for file in ["mixer.kicad_pro", "mixer.kicad_sch", "mixer.kicad_pcb"] {
             std::fs::copy(fixture().join(file), dir.path().join(file)).unwrap();
         }
-        let loaded = Project::locate(dir.path()).unwrap().load().unwrap();
+        let loaded = Project::locate(dir.path()).unwrap().load(&Unsaved::default()).unwrap();
         assert!(loaded.sheets.unwrap().unwrap_err().contains("channel.kicad_sch"));
         assert!(loaded.layers.unwrap().is_ok());
     }

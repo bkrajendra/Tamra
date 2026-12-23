@@ -8,4 +8,4 @@ pub mod project;
 
 pub use cli::{find, Search};
 pub use kicad_cli_runner::KicadInstall;
-pub use project::{Loaded, OpenError, Project};
+pub use project::{Loaded, OpenError, Project, Unsaved};

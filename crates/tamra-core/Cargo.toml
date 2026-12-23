@@ -8,7 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 sha2 = "0.10"
 tempfile.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

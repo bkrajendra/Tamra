@@ -11,12 +11,14 @@ use axum::body::Body;
 use axum::extract::{Path, Query, Request, State as Shared};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 
+use crate::bridge::{self, Bridge};
 use crate::render::State;
 
 #[derive(RustEmbed)]
@@ -56,7 +58,7 @@ impl Access {
 }
 
 /// Compares without stopping at the first difference.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
@@ -66,10 +68,12 @@ pub fn new_token() -> Result<String, getrandom::Error> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-pub fn router(state: Arc<State>, port: u16, token: String) -> Router {
+pub fn router(state: Arc<State>, port: u16, token: String, bridge: Bridge) -> Router {
     let access = Arc::new(Access { port, token });
+    let tools = bridge::routes(state.clone(), bridge);
     let api = Router::new()
         .route("/project", get(project))
+        .route("/updates", get(updates))
         .route("/assets/{id}", get(asset))
         .with_state(state)
         .fallback(|| async { StatusCode::NOT_FOUND })
@@ -78,6 +82,7 @@ pub fn router(state: Arc<State>, port: u16, token: String) -> Router {
         .route("/", get(index))
         .with_state(access.clone())
         .nest("/api/v1", api)
+        .nest("/bridge/v1", tools)
         .fallback(get(web))
         .layer(middleware::from_fn_with_state(access, guard))
 }
@@ -144,11 +149,25 @@ async fn project(Shared(state): Shared<Arc<State>>) -> Response {
     Json(state.view()).into_response()
 }
 
+/// The project now and after every change, as server-sent events.
+async fn updates(Shared(state): Shared<Arc<State>>) -> Response {
+    let changes = state.changes();
+    let events = futures_util::stream::unfold((state, changes, true), |(state, mut changes, first)| async move {
+        if !first {
+            changes.changed().await.ok()?;
+        }
+        changes.mark_unchanged();
+        let event = SseEvent::default().json_data(state.view());
+        Some((event, (state, changes, false)))
+    });
+    Sse::new(events).keep_alive(KeepAlive::default()).into_response()
+}
+
 async fn asset(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Response {
-    let Some(path) = state.asset(&id) else {
+    let Some(content) = state.asset(&id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match tokio::fs::read(&path).await {
+    match content {
         Ok(svg) => (
             [
                 (header::CONTENT_TYPE, "image/svg+xml"),
@@ -168,6 +187,8 @@ async fn asset(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Res
 mod tests {
     use super::*;
     use http_body_util::BodyExt;
+    use serde_json::{json, Value};
+    use tamra_core::bridge::PROTOCOL;
     use tower::ServiceExt;
 
     const PORT: u16 = 4100;
@@ -178,8 +199,20 @@ mod tests {
     }
 
     fn state() -> Arc<State> {
-        let loaded = tamra_kicad::Project::locate(&fixture()).unwrap().load().unwrap();
-        Arc::new(State::new(loaded).unwrap())
+        opened(&fixture())
+    }
+
+    fn opened(dir: &std::path::Path) -> Arc<State> {
+        let project = tamra_kicad::Project::locate(dir).unwrap();
+        let loaded = project.load(&Default::default()).unwrap();
+        Arc::new(State::new(project, &loaded))
+    }
+
+    fn bridge() -> Bridge {
+        Bridge {
+            instance_id: "this one".into(),
+            credential: "bridge secret".into(),
+        }
     }
 
     async fn get(state: &Arc<State>, path: &str, headers: &[(&str, &str)]) -> (StatusCode, HeaderMap, String) {
@@ -187,7 +220,7 @@ mod tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let app = router(state.clone(), PORT, "secret".into());
+        let app = router(state.clone(), PORT, "secret".into(), bridge());
         let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
         let (parts, body) = response.into_parts();
         let body = body.collect().await.unwrap().to_bytes();
@@ -234,6 +267,56 @@ mod tests {
         assert_eq!(headers["content-security-policy"], PAGE_POLICY);
     }
 
+    async fn post(state: &Arc<State>, path: &str, headers: &[(&str, &str)], body: Value) -> (StatusCode, Value) {
+        let mut request = Request::post(path)
+            .header("host", HOST)
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let app = router(state.clone(), PORT, "secret".into(), bridge());
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let (parts, body) = app.oneshot(request).await.unwrap().into_parts();
+        let body = body.collect().await.unwrap().to_bytes();
+        (parts.status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    const TOOL: (&str, &str) = ("authorization", "Bearer bridge secret");
+
+    fn attach() -> Value {
+        json!({ "protocol": PROTOCOL, "publisherId": "c1d2e3f4", "client": { "name": "test", "version": "1" } })
+    }
+
+    #[tokio::test]
+    async fn the_bridge_takes_only_its_own_credential_and_protocol() {
+        let s = state();
+        let path = "/bridge/v1/attach";
+        for refused in [("cookie", "tamra_4100=secret"), ("authorization", "Bearer secret")] {
+            assert_eq!(post(&s, path, &[refused], attach()).await.0, StatusCode::UNAUTHORIZED);
+        }
+        let page = [TOOL, ("origin", "http://127.0.0.1:4100")];
+        assert_eq!(post(&s, path, &page, attach()).await.0, StatusCode::FORBIDDEN);
+
+        let example: Value = serde_json::from_str(include_str!("../../../tests/fixtures/bridge/event.json")).unwrap();
+        let events = "/bridge/v1/events";
+        assert_eq!(
+            post(&s, events, &[TOOL], example.clone()).await.0,
+            StatusCode::NOT_FOUND
+        );
+        let mut newer = attach();
+        newer["protocol"] = json!("tamra.viewer.bridge/v2");
+        let (status, body) = post(&s, path, &[TOOL], newer).await;
+        assert_eq!((status, &body["protocol"]), (StatusCode::CONFLICT, &json!(PROTOCOL)));
+
+        let (status, body) = post(&s, path, &[TOOL], attach()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "instanceId": "this one", "acknowledged": 0 }));
+        assert_eq!(post(&s, events, &[TOOL], example).await.1, json!({ "acknowledged": 7 }));
+        let live = serde_json::to_value(s.view().live).unwrap();
+        assert_eq!(live["connection"], "connected");
+        assert_eq!(live["activity"][0]["kept"], "unsaved");
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn draws_the_project_and_leaves_it_untouched() {
@@ -273,7 +356,8 @@ for n in $names; do echo "<svg xmlns='http://www.w3.org/2000/svg'><title>$n</tit
         let before = contents();
 
         let s = state();
-        crate::render::draw(s.clone(), vec![cli]).await;
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        settled(&s).await;
         let view = serde_json::to_value(s.view()).unwrap();
         assert_eq!(view["exporter"]["version"], "11.0.0-rc1-389-g9ab32ac040");
         assert_eq!(view["schematic"]["status"]["state"], "ready", "{view}");
@@ -295,5 +379,104 @@ for n in $names; do echo "<svg xmlns='http://www.w3.org/2000/svg'><title>$n</tit
         let outside = "/api/v1/assets/..%2F..%2Fetc%2Fpasswd";
         assert_eq!(get(&s, outside, &headers).await.0, StatusCode::NOT_FOUND);
         assert_eq!(before, contents());
+        drawing.abort();
+    }
+
+    /// Waits until nothing is being drawn.
+    #[cfg(unix)]
+    async fn settled(state: &State) -> Value {
+        let mut changes = state.changes();
+        let wait = async {
+            loop {
+                changes.mark_unchanged();
+                let view = serde_json::to_value(state.view()).unwrap();
+                let busy = |s: &Value| s["status"]["state"] == "rendering" || s["update"]["state"] == "updating";
+                if !busy(&view["schematic"]) && !busy(&view["board"]) {
+                    return view;
+                }
+                changes.changed().await.unwrap();
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), wait)
+            .await
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unsaved_board_is_shown_until_it_is_saved_and_leaves_the_sheets_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        // Draws the title of the document it is given, and fails on one it cannot read.
+        let script = r#"#!/bin/sh
+for last; do :; done
+while [ $# -gt 0 ]; do
+  case "$1" in
+    version) echo "Version: 11.0.0, release build"; exit 0;;
+    sch) names="mixer mixer-CH1 mixer-CH2"; echo sch >> "${0%/*}/calls";;
+    pcb) names="mixer-F_Cu mixer-B_Cu"; echo pcb >> "${0%/*}/calls";;
+    --output) out="$2";;
+  esac
+  shift
+done
+grep -q broken "$last" && { echo "cannot load" >&2; exit 3; }
+for n in $names; do echo "<svg>$n</svg>" > "$out/$n.svg"; done
+case "$names" in *Cu*) grep -o 'title "[^"]*"' "$last" >> "$out/mixer-F_Cu.svg";; esac
+exit 0
+"#;
+        std::fs::write(&cli, script).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        for f in std::fs::read_dir(fixture()).unwrap().flatten() {
+            std::fs::copy(f.path(), project.join(f.file_name())).unwrap();
+        }
+        let file = project.join("mixer.kicad_pcb");
+        let on_disk = std::fs::read_to_string(&file).unwrap();
+        let titled = |t: &str| on_disk.replacen("(layers", &format!("(title_block (title \"{t}\"))\n(layers"), 1);
+
+        let s = opened(&project);
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let first = settled(&s).await;
+        assert_eq!(first["board"]["unsaved"], false);
+        post(&s, "/bridge/v1/attach", &[TOOL], attach()).await;
+        let send = async |sequence: u64, state: Value| {
+            let event = json!({ "protocol": PROTOCOL, "publisherId": "c1d2e3f4", "sequence": sequence,
+                "document": "board", "state": state });
+            assert_eq!(post(&s, "/bridge/v1/events", &[TOOL], event).await.0, StatusCode::OK);
+            // The drawing starts a moment after the answer.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            settled(&s).await
+        };
+
+        let moved = send(1, json!({ "is": "unsaved", "content": titled("moved") })).await;
+        assert_eq!(moved["board"]["unsaved"], true);
+        let asset = |view: &Value, i: usize| view["board"]["items"][i]["asset"].clone();
+        assert_ne!(asset(&first, 0), asset(&moved, 0));
+        assert_eq!(asset(&first, 1), asset(&moved, 1), "B.Cu did not change");
+        assert_eq!(first["schematic"], moved["schematic"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), on_disk);
+        let headers = [("host", HOST), ("cookie", "tamra_4100=secret")];
+        let shown = format!("/api/v1/assets/{}", asset(&moved, 0).as_str().unwrap());
+        assert!(get(&s, &shown, &headers).await.2.contains("moved"));
+        // A page that has not heard of the change yet can still finish loading the old drawing.
+        let old = format!("/api/v1/assets/{}", asset(&first, 0).as_str().unwrap());
+        assert_eq!(get(&s, &old, &headers).await.0, StatusCode::OK);
+
+        // One that KiCad cannot draw leaves the last good drawing, and says so.
+        let broken = send(2, json!({ "is": "unsaved", "content": titled("broken") })).await;
+        assert_eq!(broken["board"]["update"]["state"], "stale", "{broken}");
+        assert_eq!(asset(&broken, 0), asset(&moved, 0));
+
+        std::fs::write(&file, titled("moved")).unwrap();
+        let saved = send(3, json!({ "is": "saved" })).await;
+        assert_eq!(saved["board"]["unsaved"], false);
+        assert_eq!(saved["board"]["update"]["state"], "current");
+        assert_eq!(asset(&saved, 0), asset(&moved, 0));
+        let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
+        assert_eq!(calls.matches("sch").count(), 1, "the schematic was drawn once");
+        assert_eq!(calls.matches("pcb").count(), 3, "saving what is shown draws nothing");
+        drawing.abort();
     }
 }

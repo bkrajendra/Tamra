@@ -3,15 +3,16 @@
 
 use serde::Serialize;
 
+use crate::bridge::{Document, Outcome};
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
     pub name: String,
-    /// Content hash of the snapshot everything below was made from.
-    pub snapshot: String,
     pub exporter: Exporter,
     pub schematic: Section<SheetView>,
     pub board: Section<LayerView>,
+    pub live: LiveView,
 }
 
 /// The program that draws the design.
@@ -35,6 +36,24 @@ pub enum Exporter {
 pub struct Section<T> {
     pub status: Status,
     pub items: Vec<T>,
+    /// Whether the drawings show the newest state known.
+    pub update: Update,
+    /// The drawings show changes that are not in the project's files.
+    pub unsaved: bool,
+    /// Content hash of the files the drawings were made from.
+    pub snapshot: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum Update {
+    Current,
+    /// Newer drawings are being made.
+    Updating,
+    /// The drawings are older than the design, and will stay so until something changes.
+    Stale {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -74,4 +93,46 @@ pub struct LayerView {
     pub name: String,
     pub copper: bool,
     pub asset: Option<String>,
+}
+
+/// The design tools connected over the bridge, and what they did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveView {
+    pub connection: Connection,
+    /// Newest first.
+    pub activity: Vec<Activity>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Connection {
+    None,
+    Connected,
+    /// A tool that was connected stopped answering.
+    Lost,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Activity {
+    pub id: u64,
+    pub document: Document,
+    pub tool: String,
+    pub summary: String,
+    pub status: Outcome,
+    pub objects: Vec<String>,
+    /// When the tool finished, in UTC (RFC 3339).
+    pub at: String,
+    pub kept: Kept,
+}
+
+/// What became of an operation's changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kept {
+    Unsaved,
+    Saved,
+    /// The document was closed or read again without saving.
+    Discarded,
 }

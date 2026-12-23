@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 
 export interface Camera {
   /** Screen position of the drawing's top left corner. */
@@ -36,6 +36,36 @@ const MAX_SCALE = 60;
 const KEY_PAN = 60;
 
 const clamp = (scale: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+
+interface DrawingProps {
+  picture: Picture;
+  style: CSSProperties;
+  onSize: (width: number, height: number) => void;
+  onFailed: (label: string, failed: boolean) => void;
+}
+
+/** One picture. When its source changes, the old one stays until the new one has loaded. */
+function Drawing({ picture, style, onSize, onFailed }: DrawingProps) {
+  const [shown, setShown] = useState(picture.src);
+  const sources = shown === picture.src ? [shown] : [shown, picture.src];
+  return sources.map((src) => (
+    <img
+      key={src}
+      src={src}
+      alt={src === shown ? picture.label : ''}
+      draggable={false}
+      onLoad={(e) => {
+        onSize(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
+        onFailed(picture.label, false);
+        if (src === picture.src) setShown(src);
+      }}
+      onError={() => {
+        if (src === picture.src) onFailed(picture.label, true);
+      }}
+      style={src === shown ? style : { visibility: 'hidden' }}
+    />
+  ));
+}
 
 export function Canvas({ pictures, label, className, camera, onCamera }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -136,6 +166,14 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
     }
   };
 
+  const onSize = useCallback((width: number, height: number) => {
+    if (!width || !height) return;
+    setSize((old) => (old?.width === width && old.height === height ? old : { width, height }));
+  }, []);
+  const onFailed = useCallback((name: string, is: boolean) => {
+    setFailed((old) => (old.includes(name) === is ? old : is ? [...old, name] : old.filter((n) => n !== name)));
+  }, []);
+
   return (
     <div className="canvas-frame">
       <div
@@ -161,16 +199,11 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
         }}
       >
         {pictures.map((p) => (
-          <img
+          <Drawing
             key={p.id}
-            src={p.src}
-            alt={p.label}
-            draggable={false}
-            onLoad={(e) => {
-              const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
-              setSize((old) => old ?? (width && height ? { width, height } : null));
-            }}
-            onError={() => setFailed((old) => (old.includes(p.label) ? old : [...old, p.label]))}
+            picture={p}
+            onSize={onSize}
+            onFailed={onFailed}
             style={
               size && camera
                 ? {

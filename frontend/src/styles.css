@@ -7,6 +7,9 @@
   --quiet: light-dark(#5e6063, #a5a7aa);
   --accent: light-dark(#97491f, #e39a6c);
   --selected: light-dark(#f3e7df, #3b2e26);
+  --good: light-dark(#28683d, #7fc797);
+  --warn: light-dark(#855200, #e8b45a);
+  --bad: light-dark(#a82a1f, #f1948a);
   font: 13px/1.4 system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
@@ -38,6 +41,10 @@ button {
   display: grid;
   grid-template: 40px minmax(0, 1fr) 26px / 220px minmax(0, 1fr);
   height: 100dvh;
+}
+
+.app.with-activity {
+  grid-template-columns: 220px minmax(0, 1fr) 260px;
 }
 
 header,
@@ -88,6 +95,27 @@ nav button[aria-pressed='true'],
   font-weight: 600;
 }
 
+.fresh,
+.connection {
+  color: var(--quiet);
+}
+
+.fresh[data-state='unsaved'],
+.connection[data-state='lost'] {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.fresh[data-state='stale'],
+.outcome[data-status='failed'] {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.connection[data-state='connected'] {
+  color: var(--good);
+}
+
 .exporter {
   margin-inline-start: auto;
   color: var(--quiet);
@@ -97,6 +125,49 @@ aside {
   overflow: auto;
   background: var(--panel);
   border-inline-end: 1px solid var(--line);
+}
+
+.activity {
+  overflow: auto;
+  background: var(--panel);
+  border-inline-start: 1px solid var(--line);
+}
+
+.activity ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px 8px;
+}
+
+.quiet {
+  margin: 4px 12px;
+  color: var(--quiet);
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.entry:hover {
+  background: var(--selected);
+}
+
+.entry .number,
+.outcome,
+.objects {
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.outcome,
+.objects {
+  grid-column: 1 / -1;
 }
 
 h2 {
@@ -219,12 +290,27 @@ main.message {
   height: 28px;
 }
 
-@media (max-width: 640px) {
-  .app {
-    grid-template-columns: 150px minmax(0, 1fr);
+/* The activity goes below the drawing where there is no room beside it. */
+@media (max-width: 900px) {
+  .app.with-activity {
+    grid-template: 40px minmax(0, 1fr) 150px 26px / 180px minmax(0, 1fr);
   }
 
-  .exporter {
+  .activity {
+    grid-column: 1 / -1;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 640px) {
+  .app,
+  .app.with-activity {
+    grid-template-columns: 130px minmax(0, 1fr);
+  }
+
+  .exporter,
+  .brand {
     display: none;
   }
 }

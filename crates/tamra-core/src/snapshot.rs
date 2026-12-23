@@ -2,7 +2,9 @@
 //! Private copies of a project's files. Parsing and exports only ever see a copy, so a file that is
 //! being saved cannot be read half-written, and nothing can write to the source project.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
@@ -16,6 +18,8 @@ pub struct SourceFile {
     pub path: PathBuf,
     /// Where the copy goes, relative to the snapshot's folder.
     pub relative: PathBuf,
+    /// Used in place of what the file holds, for a document with unsaved changes.
+    pub content: Option<Arc<str>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -32,7 +36,8 @@ pub enum SnapshotError {
 #[derive(Debug)]
 pub struct Snapshot {
     dir: TempDir,
-    hash: String,
+    /// The SHA-256 of each file, by its relative path.
+    files: BTreeMap<PathBuf, [u8; 32]>,
 }
 
 impl Snapshot {
@@ -60,9 +65,18 @@ impl Snapshot {
         self.dir.path()
     }
 
-    /// SHA-256 over every file's name and content.
-    pub fn hash(&self) -> &str {
-        &self.hash
+    /// SHA-256 over the names and contents of the files with one of `extensions`.
+    pub fn hash(&self, extensions: &[&str]) -> String {
+        let mut hash = Sha256::new();
+        for (path, content) in &self.files {
+            if extensions.iter().any(|e| path.extension().is_some_and(|x| x == *e)) {
+                let name = path.to_string_lossy();
+                hash.update((name.len() as u64).to_le_bytes());
+                hash.update(name.as_bytes());
+                hash.update(content);
+            }
+        }
+        hex(&hash.finalize())
     }
 }
 
@@ -86,18 +100,16 @@ fn copy_once(files: &[SourceFile]) -> Result<Result<Snapshot, PathBuf>, Snapshot
         .prefix("tamra-")
         .tempdir()
         .map_err(|e| io(&std::env::temp_dir(), e))?;
-    let before = files.iter().map(|f| stamp(&f.path)).collect::<Result<Vec<_>, _>>()?;
+    let on_disk = || files.iter().filter(|f| f.content.is_none());
+    let before = on_disk().map(|f| stamp(&f.path)).collect::<Result<Vec<_>, _>>()?;
 
-    let mut sorted: Vec<&SourceFile> = files.iter().collect();
-    sorted.sort_by(|a, b| a.relative.cmp(&b.relative));
-    let mut hash = Sha256::new();
-    for f in sorted {
-        let content = std::fs::read(&f.path).map_err(|e| io(&f.path, e))?;
-        let name = f.relative.to_string_lossy();
-        hash.update((name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update((content.len() as u64).to_le_bytes());
-        hash.update(&content);
+    let mut hashes = BTreeMap::new();
+    for f in files {
+        let content = match &f.content {
+            Some(text) => text.as_bytes().to_vec(),
+            None => std::fs::read(&f.path).map_err(|e| io(&f.path, e))?,
+        };
+        hashes.insert(f.relative.clone(), Sha256::digest(&content).into());
         let target = dir.path().join(&f.relative);
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder).map_err(|e| io(folder, e))?;
@@ -105,13 +117,16 @@ fn copy_once(files: &[SourceFile]) -> Result<Result<Snapshot, PathBuf>, Snapshot
         std::fs::write(&target, content).map_err(|e| io(&target, e))?;
     }
 
-    for (f, before) in files.iter().zip(before) {
+    for (f, before) in on_disk().zip(before) {
         if stamp(&f.path)? != before {
             return Ok(Err(f.path.clone()));
         }
     }
-    let hash = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Ok(Ok(Snapshot { dir, hash }))
+    Ok(Ok(Snapshot { dir, files: hashes }))
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -125,6 +140,7 @@ mod tests {
         SourceFile {
             path,
             relative: name.into(),
+            content: None,
         }
     }
 
@@ -143,15 +159,31 @@ mod tests {
     }
 
     #[test]
-    fn hash_follows_content_and_not_order() {
+    fn hash_follows_content_and_only_the_files_asked_for() {
         let project = tempfile::tempdir().unwrap();
-        let a = source(project.path(), "a", "1");
-        let b = source(project.path(), "b", "2");
-        let first = Snapshot::capture(&[a.clone(), b.clone()]).unwrap();
-        let again = Snapshot::capture(&[b.clone(), a.clone()]).unwrap();
-        assert_eq!(first.hash(), again.hash());
-        std::fs::write(&b.path, "3").unwrap();
-        assert_ne!(first.hash(), Snapshot::capture(&[a, b]).unwrap().hash());
+        let sheet = source(project.path(), "a.kicad_sch", "1");
+        let mut board = source(project.path(), "a.kicad_pcb", "2");
+        let hashes = |files: &[SourceFile]| {
+            let snapshot = Snapshot::capture(files).unwrap();
+            (snapshot.hash(&["kicad_sch"]), snapshot.hash(&["kicad_pcb"]))
+        };
+        let first = hashes(&[sheet.clone(), board.clone()]);
+        assert_eq!(first, hashes(&[board.clone(), sheet.clone()]));
+        board.content = Some("3".into());
+        let second = hashes(&[sheet, board]);
+        assert_eq!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+    }
+
+    #[test]
+    fn unsaved_content_replaces_the_file_in_the_copy_only() {
+        let project = tempfile::tempdir().unwrap();
+        let mut file = source(project.path(), "a.kicad_pcb", "saved");
+        file.content = Some("unsaved".into());
+        let snapshot = Snapshot::capture(&[file.clone()]).unwrap();
+        let copy = std::fs::read_to_string(snapshot.dir().join("a.kicad_pcb")).unwrap();
+        assert_eq!(copy, "unsaved");
+        assert_eq!(std::fs::read_to_string(&file.path).unwrap(), "saved");
     }
 
     #[test]
@@ -159,6 +191,7 @@ mod tests {
         let file = SourceFile {
             path: "/x/shared.kicad_sch".into(),
             relative: "../shared.kicad_sch".into(),
+            content: None,
         };
         assert!(matches!(Snapshot::capture(&[file]), Err(SnapshotError::Outside(_))));
     }
