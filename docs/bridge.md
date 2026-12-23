@@ -89,7 +89,7 @@ The answer is `{ "acknowledged": 7 }`.
 
 ## Limits
 
-- KiCad's copy command writes only the root sheet, so unsaved changes on other sheets cannot be sent. They show once saved.
+- KiCad's copy command writes only the root sheet, so unsaved changes on other sheets cannot be sent. They show once saved. Some `kicad-ai-mcp` edits of those sheets are saved as they are applied, and so show at once.
 - Unsaved changes need KiCad 11 or 10.99. With KiCad 10 the publisher changes the files directly, so every change arrives as `saved`.
 
 ## What differs from the specification

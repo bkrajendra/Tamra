@@ -93,6 +93,16 @@ fn matched(dir: &Path, names: Vec<String>) -> Result<Vec<Option<PathBuf>>, Strin
         .collect())
 }
 
+/// The parts of a drawing that say what it shows. KiCad writes the file's name and the time into the
+/// title, so two exports of the same thing are never the same file.
+pub fn what_it_shows(svg: &[u8]) -> [&[u8]; 2] {
+    let find = |text: &[u8], from: usize| Some(from + svg.get(from..)?.windows(text.len()).position(|w| w == text)?);
+    match find(b"<title>", 0).and_then(|start| Some((start, find(b"</title>", start)?))) {
+        Some((start, end)) => [&svg[..start], &svg[end..]],
+        None => [svg, &[]],
+    }
+}
+
 /// Runs `cli` directly, never through a shell. The process is ended at the time limit, or when the
 /// future is dropped.
 async fn run(cli: &Path, args: &[OsString]) -> Result<(), String> {
@@ -125,6 +135,20 @@ mod tests {
     fn names_follow_the_sheet_path() {
         assert_eq!(sheet_file_name("mixer", "/"), "mixer");
         assert_eq!(sheet_file_name("mixer", "/CH1/Filter/"), "mixer-CH1-Filter");
+    }
+
+    #[test]
+    fn a_drawing_is_the_same_whenever_it_was_made() {
+        let made = |time: &str, width: &str| {
+            format!("<svg width='{width}'><title>SVG Image created as a.svg date {time} </title><g/></svg>")
+        };
+        let (first, later) = (made("2026-12-24T01:21:29", "1"), made("2026-12-24T01:21:32", "1"));
+        assert_eq!(what_it_shows(first.as_bytes()), what_it_shows(later.as_bytes()));
+        let other = made("2026-12-24T01:21:29", "2");
+        assert_ne!(what_it_shows(first.as_bytes()), what_it_shows(other.as_bytes()));
+        for odd in ["<svg/>", "<svg><title>", ""] {
+            assert_eq!(what_it_shows(odd.as_bytes()).concat(), odd.as_bytes());
+        }
     }
 
     #[test]

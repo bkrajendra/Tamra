@@ -430,7 +430,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 grep -q broken "$last" && { echo "cannot load" >&2; exit 3; }
-for n in $names; do echo "<svg>$n</svg>" > "$out/$n.svg"; done
+for n in $names; do echo "<svg><title>made $$</title>$n</svg>" > "$out/$n.svg"; done
 case "$names" in *Cu*) grep -o 'title "[^"]*"' "$last" >> "$out/mixer-F_Cu.svg";; esac
 exit 0
 "#;

@@ -195,7 +195,7 @@ impl<T: Item> Slot<T> {
     }
 }
 
-/// Names each drawing by its content, so that the browser keeps the ones that did not change.
+/// Names each drawing by what it shows, so that the browser keeps the ones that did not change.
 async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Vec<Option<(String, Drawing)>>, String> {
     let mut out = Vec::with_capacity(files.len());
     for file in files {
@@ -205,7 +205,11 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
                 let content = tokio::fs::read(&path)
                     .await
                     .map_err(|e| format!("{}: {e}", path.display()))?;
-                let id = tamra_core::hex(&Sha256::digest(content)[..16]);
+                let mut hash = Sha256::new();
+                for part in export::what_it_shows(&content) {
+                    hash.update(part);
+                }
+                let id = tamra_core::hex(&hash.finalize()[..16]);
                 Some((
                     id,
                     Drawing {

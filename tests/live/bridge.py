@@ -110,6 +110,11 @@ class Mcp(Lines):
             raise SystemExit(f"{tool} failed: {json.dumps(answer)[:1500]}")
         return envelope["result"]
 
+    def end(self):
+        """Closes its input, so that it stops the KiCad servers it started. Killed, it cannot."""
+        self.process.stdin.close()
+        self.process.wait(30)
+
 
 def drawn(view):
     return all(view[k]["status"]["state"] in ("ready", "absent") for k in ("schematic", "board"))
@@ -129,7 +134,7 @@ def digest(folder):
 
 
 def move(mcp, board, reference, by, key):
-    plan = mcp.call("pcb_move_plan", session=board, moves=[{"reference": reference, "dx_mm": by}])
+    plan = mcp.call("pcb_move_plan", session=board, moves=[{"reference": reference, "dx_mm": by, "dy_mm": 0}])
     start = time.monotonic()
     applied = mcp.call("pcb_apply_plan", session=board, plan_id=plan["plan_id"], confirm=True, idempotency_key=key)
     return applied, time.monotonic() - start
@@ -140,6 +145,7 @@ def main():
     parser.add_argument("--tamra", required=True)
     parser.add_argument("--mcp", required=True)
     parser.add_argument("--project", required=True, type=pathlib.Path)
+    parser.add_argument("--keep", action="store_true", help="leave the temporary folder")
     options = parser.parse_args()
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="tamra-live-")).resolve()
@@ -182,7 +188,7 @@ def main():
         check("the drawing is the same once saved", assets(after, "board") == assets(moved, "board"))
 
         # A viewer that dies during an apply.
-        plan = mcp.call("pcb_move_plan", session=board, moves=[{"reference": part, "dx_mm": -1.0}])
+        plan = mcp.call("pcb_move_plan", session=board, moves=[{"reference": part, "dx_mm": -1.0, "dy_mm": 0}])
         threading.Timer(0.05, tamra.process.kill).start()
         start = time.monotonic()
         applied = mcp.call(
@@ -202,19 +208,26 @@ def main():
         back, _ = tamra.wait(lambda v: shows("board", False)(v) and drawn(v))
         check("dropped changes go away", assets(back, "board") == assets(after, "board"))
 
-        # A sheet below the first shows on saving.
+        # A sheet below the first. KiCad may write the files in its own format on the first save, and
+        # refuses the edit while they are not saved.
         sheets = mcp.call("session_open", schematic_path=str(root) + ".kicad_sch")["session_id"]
+        mcp.call("sch_save", session=sheets)
         listed = mcp.call("sch_list_symbols", session=sheets, sheet="all")
         listed = listed["symbols"] if isinstance(listed, dict) else listed
         part = next(s for s in listed if s["sheet_path"] != "/" and re.match(r"[RC]\d", s["reference"]))
-        mcp.call("sch_set_field", session=sheets, symbol=part["id"], field="value", text="TAMRA", confirm=True)
-        unsaved, seconds = tamra.wait(shows("schematic", True))
-        check("a sheet edit is known to be unsaved", True, f"{seconds:.1f} s, {part['reference']}")
-        before = assets(unsaved, "schematic")
+        time.sleep(1)
+        settled, _ = tamra.wait(shows("schematic", False))
+        before = assets(settled, "schematic")
+        edits = [{"reference": part["reference"], "fields": {"Value": "TAMRA"}}]
+        plan = mcp.call("sch_set_fields_plan", session=sheets, edits=edits)
+        mcp.call(
+            "sch_apply_plan", session=sheets, plan_id=plan["plan_id"], confirm=True, idempotency_key="live-test-4"
+        )
         mcp.call("sch_save", session=sheets)
         after, seconds = tamra.wait(lambda v: shows("schematic", False)(v) and assets(v, "schematic") != before)
         changed = [i["name"] for i in after["schematic"]["items"] if i["asset"] != before[i["id"]]]
-        check("a sheet edit shows once saved", len(changed) == 1, f"{seconds:.1f} s; redrawn: {', '.join(changed)}")
+        detail = f"{seconds:.1f} s; redrawn: {', '.join(changed)}"
+        check("an edit of a lower sheet shows, and only there", len(changed) == 1, detail)
         mcp.call("session_close", session=sheets)
 
         # The first sheet shows before saving.
@@ -233,17 +246,22 @@ def main():
         differs = assets(after, "schematic") != assets(first, "schematic")
         check("an unsaved edit of the first sheet shows", differs and digest(small) == saved, f"{seconds:.1f} s")
 
-        mcp.process.stdin.close()
-        mcp.process.wait(30)
+        mcp.end()
         tamra.wait(lambda v: v["live"]["connection"] == "none" and shows("schematic", False)(v))
         check("the viewer returns to the files when the server ends", True)
         check("the original project is untouched", digest(options.project) == original)
     finally:
         for p in started:
             if p.process.poll() is None:
-                p.process.kill()
-                p.process.wait()
-        shutil.rmtree(work, ignore_errors=True)
+                try:
+                    p.end() if isinstance(p, Mcp) else p.process.kill()
+                    p.process.wait(30)
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    p.process.kill()
+        if options.keep:
+            print(f"kept {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
     print(f"{len(failures)} failed" if failures else "all passed")
     return bool(failures)
 
