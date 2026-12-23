@@ -5,6 +5,8 @@ export interface Camera {
   x: number;
   y: number;
   scale: number;
+  /** Set while the view is as Fit left it, so that it can follow the window's size. */
+  fitted?: boolean;
 }
 
 export interface Picture {
@@ -61,6 +63,7 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
       Math.min((view.clientWidth - 2 * MARGIN) / size.width, (view.clientHeight - 2 * MARGIN) / size.height),
     );
     move({
+      fitted: true,
       scale,
       x: (view.clientWidth - size.width * scale) / 2,
       y: (view.clientHeight - size.height * scale) / 2,
@@ -82,8 +85,15 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
     [move],
   );
 
+  // Runs once at the start too, which makes the first fit.
   useEffect(() => {
-    if (size && !latest.current) fit();
+    const view = box.current;
+    if (!view || !size) return;
+    const observer = new ResizeObserver(() => {
+      if (!latest.current || latest.current.fitted) fit();
+    });
+    observer.observe(view);
+    return () => observer.disconnect();
   }, [fit, size]);
 
   // React attaches wheel listeners as passive ones, which cannot stop the page from zooming.
@@ -103,7 +113,7 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
 
   const pan = (dx: number, dy: number) => {
     const from = latest.current;
-    if (from) move({ ...from, x: from.x + dx, y: from.y + dy });
+    if (from) move({ scale: from.scale, x: from.x + dx, y: from.y + dy });
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

@@ -13,7 +13,7 @@ tamra open path/to/project        # a folder, .kicad_pro, .kicad_sch, or .kicad_
 tamra serve path/to/project       # prints the address and starts no browser
 ```
 
-`--port <n>` chooses the port and `--kicad-cli <path>` the KiCad to use. `TAMRA_LOG=debug` logs more. Ctrl+C stops Tamra and removes its temporary files.
+`--port <n>` chooses the port and `--kicad-cli <path>` the KiCad to use; otherwise Tamra takes the newest one it finds. `TAMRA_LOG=debug` logs more. Ctrl+C stops Tamra and removes its temporary files.
 
 The address holds a key that is new on every start, so other pages in your browser cannot read the project. Open the full address as printed.
 
