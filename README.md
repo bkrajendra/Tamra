@@ -19,10 +19,10 @@ The address holds a key that is new on every start, so other pages in your brows
 
 ## Build
 
-You need stable Rust and Node.js 22 or newer. The web interface is built first, then placed inside the program.
+You need stable Rust and Node.js 22 or newer, and [pnpm](https://pnpm.io/installation). The web interface is built first, then placed inside the program.
 
 ```sh
-cd frontend && npm ci && npm run build && cd ..
+cd frontend && pnpm install --frozen-lockfile && pnpm build && cd ..
 cargo build --release
 cargo test --workspace
 ```
