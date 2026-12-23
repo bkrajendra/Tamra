@@ -1,0 +1,19 @@
+[package]
+name = "tamra-kicad"
+description = "The KiCad adapter: finding kicad-cli, reading a project, exporting SVG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+kicad-cli-runner.workspace = true
+kicad-sexpr.workspace = true
+tamra-core = { path = "../tamra-core" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

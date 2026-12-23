@@ -1,0 +1,28 @@
+[package]
+name = "tamra"
+description = "Local viewer for KiCad projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+getrandom = { version = "0.3", features = ["std"] }
+mime_guess = "2"
+opener = "0.7"
+rust-embed = "8"
+serde.workspace = true
+serde_json.workspace = true
+tamra-core = { path = "../tamra-core" }
+tamra-kicad = { path = "../tamra-kicad" }
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
