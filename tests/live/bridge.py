@@ -151,13 +151,16 @@ def main():
     work = pathlib.Path(tempfile.mkdtemp(prefix="tamra-live-")).resolve()
     env = {**os.environ, "TAMRA_VIEWERS_DIR": str(work / "viewers")}
     env.pop("THINGSVU_VIEWER", None)
+    # What a stopped Tamra leaves behind goes with the folder.
+    (work / "tmp").mkdir()
+    own = {**env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(work / "tmp"))}
     original = digest(options.project)
     project = work / "project"
     shutil.copytree(options.project, project, ignore=shutil.ignore_patterns("~*.lck", ".git"))
     root = next(p.with_suffix("") for p in project.glob("*.kicad_pro"))
     started = []
     try:
-        tamra = Tamra(options.tamra, project, env)
+        tamra = Tamra(options.tamra, project, own)
         started.append(tamra)
         first, _ = tamra.wait(drawn, 120)
         mcp = Mcp(options.mcp, env)
@@ -200,7 +203,7 @@ def main():
             f"{time.monotonic() - start:.2f} s, against {took:.2f} s before",
         )
         tamra.process.wait()
-        tamra = Tamra(options.tamra, project, env)
+        tamra = Tamra(options.tamra, project, own)
         started.append(tamra)
         tamra.wait(shows("board", True), 60)
         check("a viewer started later gets the unsaved board", True)
@@ -212,12 +215,15 @@ def main():
         # refuses the edit while they are not saved.
         sheets = mcp.call("session_open", schematic_path=str(root) + ".kicad_sch")["session_id"]
         mcp.call("sch_save", session=sheets)
+        # Started now, it draws the files as KiCad wrote them, and is told of the edit without waiting to be found.
+        tamra.process.kill()
+        tamra.process.wait()
+        tamra = Tamra(options.tamra, project, own)
+        started.append(tamra)
+        before = assets(tamra.wait(drawn, 120)[0], "schematic")
         listed = mcp.call("sch_list_symbols", session=sheets, sheet="all")
         listed = listed["symbols"] if isinstance(listed, dict) else listed
         part = next(s for s in listed if s["sheet_path"] != "/" and re.match(r"[RC]\d", s["reference"]))
-        time.sleep(1)
-        settled, _ = tamra.wait(shows("schematic", False))
-        before = assets(settled, "schematic")
         edits = [{"reference": part["reference"], "fields": {"Value": "TAMRA"}}]
         plan = mcp.call("sch_set_fields_plan", session=sheets, edits=edits)
         mcp.call(
@@ -237,7 +243,7 @@ def main():
         demo = mcp.call("session_open", schematic_path=str(sheet), create=True)["session_id"]
         mcp.call("sch_create_demo_circuit", session=demo, apply=True, confirm=True, idempotency_key="live-test-3")
         mcp.call("sch_save", session=demo)
-        tamra = Tamra(options.tamra, sheet, env)
+        tamra = Tamra(options.tamra, sheet, own)
         started.append(tamra)
         first, _ = tamra.wait(lambda v: drawn(v) and v["live"]["connection"] == "connected")
         saved = digest(small)
