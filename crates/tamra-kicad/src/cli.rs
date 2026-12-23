@@ -92,6 +92,18 @@ mod tests {
     use super::*;
     use kicad_cli_runner::KicadVersion;
 
+    /// Writes a script that can be run at once. The shell writes it, because a file this process has
+    /// open for writing passes to whatever another test starts meanwhile, and cannot run until then.
+    #[cfg(unix)]
+    fn write_script(path: &std::path::Path, text: &str) {
+        let done = std::process::Command::new("sh")
+            .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+            .arg(path)
+            .arg(text)
+            .status();
+        assert!(done.unwrap().success());
+    }
+
     #[tokio::test]
     async fn explains_a_configured_path_that_is_not_there() {
         let search = find_in(&DiscoveryEnv::default(), &["/nowhere/kicad-cli".into()]).await;
@@ -104,12 +116,10 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn passes_over_a_broken_cli_and_says_why() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = |name: &str, body: &str| {
             let path = dir.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_script(&path, &format!("#!/bin/sh\n{body}\n"));
             path
         };
         let broken = script("broken", "echo nonsense");
@@ -141,13 +151,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_configured_cli_wins_over_a_newer_one() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = |name: &str, version: &str| {
             let path = dir.path().join(name).join("bin").join("kicad-cli");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, format!("#!/bin/sh\necho 'Version: {version}'\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_script(&path, &format!("#!/bin/sh\necho 'Version: {version}'\n"));
             path
         };
         let old = script("10.99", "10.99.0");

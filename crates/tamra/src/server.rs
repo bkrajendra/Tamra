@@ -281,6 +281,18 @@ mod tests {
         (parts.status, serde_json::from_slice(&body).unwrap_or_default())
     }
 
+    /// Writes a script that can be run at once. The shell writes it, because a file this process has
+    /// open for writing passes to whatever another test starts meanwhile, and cannot run until then.
+    #[cfg(unix)]
+    fn write_script(path: &std::path::Path, text: &str) {
+        let done = std::process::Command::new("sh")
+            .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+            .arg(path)
+            .arg(text)
+            .status();
+        assert!(done.unwrap().success());
+    }
+
     const TOOL: (&str, &str) = ("authorization", "Bearer bridge secret");
 
     fn attach() -> Value {
@@ -320,7 +332,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn draws_the_project_and_leaves_it_untouched() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let cli = dir.path().join("kicad-cli");
         // Stands in for kicad-cli: writes the files KiCad would, and refuses to work on the source.
@@ -340,8 +351,7 @@ for n in $names; do echo "<svg xmlns='http://www.w3.org/2000/svg'><title>$n</tit
 "#,
             source = fixture().canonicalize().unwrap().display()
         );
-        std::fs::write(&cli, script).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&cli, &script);
         let contents = || {
             let mut files: Vec<_> = std::fs::read_dir(fixture())
                 .unwrap()
@@ -405,7 +415,6 @@ for n in $names; do echo "<svg xmlns='http://www.w3.org/2000/svg'><title>$n</tit
     #[cfg(unix)]
     #[tokio::test]
     async fn an_unsaved_board_is_shown_until_it_is_saved_and_leaves_the_sheets_alone() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let cli = dir.path().join("kicad-cli");
         // Draws the title of the document it is given, and fails on one it cannot read.
@@ -425,8 +434,7 @@ for n in $names; do echo "<svg>$n</svg>" > "$out/$n.svg"; done
 case "$names" in *Cu*) grep -o 'title "[^"]*"' "$last" >> "$out/mixer-F_Cu.svg";; esac
 exit 0
 "#;
-        std::fs::write(&cli, script).unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&cli, script);
         let project = dir.path().join("project");
         std::fs::create_dir(&project).unwrap();
         for f in std::fs::read_dir(fixture()).unwrap().flatten() {
