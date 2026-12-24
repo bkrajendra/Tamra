@@ -3,6 +3,7 @@
 //! source files, and the project as the browser sees it.
 
 pub mod bridge;
+pub mod checks;
 pub mod details;
 pub mod model;
 pub mod snapshot;

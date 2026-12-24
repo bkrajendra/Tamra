@@ -4,7 +4,7 @@ import { readDetails } from './api';
 const RETRY_MS = 2000;
 
 /** What the document held when its drawings were made. The last known stays until newer is read. */
-export function useDetails<T>(id: string | null): { details: T | null; failed: boolean } {
+export function useDetails<T>(id: string | null): { details: T | null; failed: boolean; current: boolean } {
   const [read, setRead] = useState<{ id: string; details: T | null } | null>(null);
   useEffect(() => {
     if (!id) return;
@@ -24,6 +24,6 @@ export function useDetails<T>(id: string | null): { details: T | null; failed: b
       window.clearTimeout(timer);
     };
   }, [id]);
-  if (!id) return { details: null, failed: false };
-  return { details: read?.details ?? null, failed: read?.id === id && read.details === null };
+  if (!id) return { details: null, failed: false, current: true };
+  return { details: read?.details ?? null, failed: read?.id === id && read.details === null, current: read?.id === id };
 }

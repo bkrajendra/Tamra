@@ -23,6 +23,8 @@ In the sheet list, the up and down arrows go from sheet to sheet. "Properties" s
 
 Click a part, pin, wire, pad or track to pick it. The panel then shows what it is, lists its pins and nets, and has buttons that bring its counterpart into view on the PCB or on the right sheet. Parts and nets can also be found by name in the panel. A net is highlighted on the layers you have on. Escape clears the choice.
 
+"Checks" shows what KiCad's own rule checks find: ERC for the schematic, DRC for the board, which also compares it with the schematic. They run when you press "Run", on what is shown, with unsaved changes included. Pick a finding to go to the place. Results are marked "Out of date" once the design changes; a change in a library is not noticed. Zones are checked as they were last filled.
+
 ### Watch an AI assistant work
 
 Tamra can show each change that [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools) applies, before it is saved. This is off by default. Turn it on with `"viewer": true` in the server's `config.json`, or with `--viewer` in its arguments, and restart the assistant. Then start Tamra on the same project. "AI connected" appears within five seconds of the assistant opening it.
@@ -43,7 +45,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
+`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, and `tests/live/checks.py` compares ERC and DRC with KiCad's own run. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
 
 | Folder | What it holds |
 | --- | --- |

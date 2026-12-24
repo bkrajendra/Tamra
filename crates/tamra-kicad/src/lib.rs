@@ -2,6 +2,7 @@
 //! Everything Tamra knows about KiCad: finding `kicad-cli`, reading a project's files, and having
 //! KiCad draw them.
 
+pub mod checks;
 pub mod cli;
 pub mod export;
 pub mod nets;

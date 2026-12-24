@@ -2,6 +2,7 @@
 //! `tamra`: opens a KiCad project in the browser. It reads the project and never writes to it.
 
 mod bridge;
+mod checks;
 mod live;
 mod render;
 mod server;
@@ -85,6 +86,7 @@ async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::
         options.kicad_cli.into_iter().collect(),
     ));
     tasks.spawn(render::watch_publishers(state.clone()));
+    tasks.spawn(render::keep_checked(state.clone()));
     let watched = state.clone();
     tasks.spawn(watcher.run(move || watched.files_changed()));
 

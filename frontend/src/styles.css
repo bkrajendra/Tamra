@@ -504,3 +504,44 @@ main.message {
     display: none;
   }
 }
+
+.entry[aria-pressed='true'] {
+  background: var(--selected);
+}
+
+.quiet.warn {
+  color: var(--warn);
+}
+
+.what[data-severity='error'] {
+  color: var(--bad);
+}
+
+.what[data-severity='warning'] {
+  color: var(--warn);
+}
+
+.marks circle {
+  fill: rgb(230 160 0 / 35%);
+  stroke: #e6a000;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.marks circle[data-severity='error'] {
+  fill: rgb(229 57 53 / 35%);
+  stroke: #e53935;
+}
+
+/* Red copper would hide a red ring. */
+.board .marks circle {
+  stroke: #fff;
+}
+
+.marks circle[data-picked='true'] {
+  stroke-width: 4px;
+}
+
+.marks.old {
+  opacity: 0.4;
+}
