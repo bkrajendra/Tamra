@@ -92,6 +92,7 @@ nav button,
 nav button[aria-pressed='true'],
 .toggle[aria-pressed='true'],
 .presets button[aria-pressed='true'],
+.kinds button[aria-pressed='true'],
 .row[aria-current],
 .row[aria-pressed='true'],
 .pin button[aria-pressed='true'] {
@@ -472,6 +473,50 @@ main.message {
 .zoom button {
   min-width: 32px;
   height: 28px;
+}
+
+/* On an update the last scene stays until the new one is there, so the words lie over it. */
+.scene,
+.stage {
+  position: absolute;
+  inset: 0;
+}
+
+.stage canvas {
+  display: block;
+  cursor: grab;
+}
+
+.scene .message {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.again {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+}
+
+.message .again {
+  justify-self: center;
+}
+
+aside .again {
+  margin: 4px 12px 8px;
+}
+
+.missing {
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.zoom.kinds {
+  inset: 12px auto auto 12px;
+  gap: 2px;
+  padding: 2px;
 }
 
 /* The side panel goes below the drawing where there is no room beside it. */

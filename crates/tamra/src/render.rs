@@ -11,12 +11,13 @@ use tamra_core::bridge::Document;
 use tamra_core::checks::{Check, Findings};
 use tamra_core::details::Details;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
-use tamra_kicad::{checks, export, nets, Contents, KicadInstall, Loaded, Netlist, Project};
+use tamra_kicad::{checks, export, nets, scene, Contents, KicadInstall, Loaded, Netlist, Project};
 use tempfile::TempDir;
 use tokio::sync::{watch, Notify};
 
 use crate::checks::{Checks, Design};
 use crate::live::Live;
+use crate::scene::{Made, Scenes};
 
 /// How often to look for design tools that went silent.
 const CHECK: Duration = Duration::from_secs(5);
@@ -35,6 +36,7 @@ pub struct State {
     board: Slot<LayerView>,
     netlist: Mutex<LastNetlist>,
     checks: Checks,
+    scenes: Scenes,
     live: Mutex<Live>,
     redraw: Notify,
     /// Counts changes to what [`State::view`] returns.
@@ -204,10 +206,7 @@ impl<T: Item> Slot<T> {
         let started = Instant::now();
         let mut details = details.clone();
         let drawn = async {
-            let dir = tempfile::Builder::new()
-                .prefix("tamra-out-")
-                .tempdir()
-                .map_err(|e| format!("could not make a folder for the drawings: {e}"))?;
+            let dir = work_folder()?;
             let files = export(items, &mut details, dir.path()).await?;
             identified(files, Arc::new(dir)).await
         }
@@ -288,6 +287,14 @@ pub fn short_hash(parts: &[&[u8]]) -> String {
     tamra_core::hex(&hash.finalize()[..16])
 }
 
+/// A folder for KiCad to write into, removed when dropped.
+fn work_folder() -> Result<TempDir, String> {
+    tempfile::Builder::new()
+        .prefix("tamra-out-")
+        .tempdir()
+        .map_err(|e| format!("could not make a temporary folder: {e}"))
+}
+
 fn notify(changed: &watch::Sender<u64>) {
     changed.send_modify(|n| *n = n.wrapping_add(1));
 }
@@ -303,6 +310,7 @@ impl State {
             board: Slot::new(&loaded.layers),
             netlist: Mutex::default(),
             checks: Checks::default(),
+            scenes: Scenes::default(),
             live: Mutex::default(),
             redraw: Notify::new(),
             changed: watch::Sender::new(0),
@@ -326,6 +334,7 @@ impl State {
             .checks
             .view(Document::Board, (newest == [true; 2]).then_some(&design));
         ProjectView {
+            scene: self.scenes.view(board.snapshot.as_ref(), newest[1]),
             name: self.project.name.clone(),
             exporter: self.exporter.read().unwrap().clone().unwrap_or(Exporter::Searching),
             schematic,
@@ -358,8 +367,46 @@ impl State {
         new
     }
 
-    /// Checks the project as it is now, with the changes that are not saved.
-    async fn check(&self, document: Document) -> Result<(Findings, Design), String> {
+    /// Has the board made in 3D. Returns false if that is being done already.
+    pub fn want_scene(&self) -> bool {
+        let new = self.scenes.want();
+        notify(&self.changed);
+        new
+    }
+
+    /// A GLB file by its asset id.
+    pub async fn scene_file(&self, id: &str) -> Option<std::io::Result<Vec<u8>>> {
+        // Held while reading, so that the file is not removed meanwhile.
+        let (file, _dir) = self.scenes.file(id)?;
+        Some(tokio::fs::read(file).await)
+    }
+
+    /// `of` becomes the snapshot that this is about, as soon as that is known.
+    async fn make_scene(&self, of: &mut Option<String>) -> Result<Made, String> {
+        let started = Instant::now();
+        let (install, loaded) = self.for_kicad().await?;
+        let snapshot = loaded.snapshot.hash(&BOARD_FILES);
+        *of = Some(snapshot.clone());
+        match &loaded.layers {
+            None => return Err("This project has no board.".into()),
+            Some(Err(message)) => return Err(message.clone()),
+            Some(Ok(_)) => {}
+        }
+        let dir = work_folder()?;
+        let made = scene::glb(install, &loaded.board_path(), &self.project.dir, dir.path()).await?;
+        let content = tokio::fs::read(&made.file).await.map_err(|e| e.to_string())?;
+        Ok(Made {
+            asset: short_hash(&[&content]),
+            snapshot,
+            export_ms: started.elapsed().as_millis() as u64,
+            missing_models: made.missing_models,
+            file: made.file,
+            dir: Arc::new(dir),
+        })
+    }
+
+    /// The project as it is now, with the changes that are not saved, for KiCad to work on.
+    async fn for_kicad(&self) -> Result<(&KicadInstall, Loaded), String> {
         let install = self
             .install
             .get()
@@ -370,6 +417,11 @@ impl State {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
+        Ok((install, loaded))
+    }
+
+    async fn check(&self, document: Document) -> Result<(Findings, Design), String> {
+        let (install, loaded) = self.for_kicad().await?;
         if let Some(message) = loaded.libraries_unread {
             return Err(message);
         }
@@ -378,10 +430,7 @@ impl State {
             Some(Some(message)) => Err(message.clone()),
             None => Err(format!("This project has no {what}.")),
         };
-        let out = tempfile::Builder::new()
-            .prefix("tamra-out-")
-            .tempdir()
-            .map_err(|e| e.to_string())?;
+        let out = work_folder()?;
         let sheets = loaded.sheets.as_ref().map(|s| s.as_ref().err());
         let findings = match document {
             Document::Schematic => {
@@ -437,10 +486,7 @@ impl State {
         }
         let root = loaded.schematic_path();
         let ask = async {
-            let dir = tempfile::Builder::new()
-                .prefix("tamra-out-")
-                .tempdir()
-                .map_err(|e| e.to_string())?;
+            let dir = work_folder()?;
             export::schematic_netlist(install, &root, dir.path()).await
         };
         let answer = tokio::select! {
@@ -560,6 +606,22 @@ pub async fn keep_checked(state: Arc<State>) {
             Err(message) => tracing::warn!(?document, message, "the check did not run"),
         }
         state.checks.finish(document, result);
+        notify(&state.changed);
+    }
+}
+
+/// Makes the board in 3D whenever that is asked for. Runs until dropped.
+pub async fn keep_scene(state: Arc<State>) {
+    loop {
+        state.scenes.next().await;
+        // The board can change meanwhile. A failure is only about the one that was tried.
+        let mut of = state.board.0.read().unwrap().section.snapshot.clone();
+        let result = state.make_scene(&mut of).await;
+        match &result {
+            Ok(made) => tracing::info!(ms = made.export_ms, missing = made.missing_models.len(), "made in 3D"),
+            Err(message) => tracing::warn!(message, "could not make the board in 3D"),
+        }
+        state.scenes.finish(result, of);
         notify(&state.changed);
     }
 }

@@ -5,6 +5,7 @@ mod bridge;
 mod checks;
 mod live;
 mod render;
+mod scene;
 mod server;
 mod watch;
 
@@ -87,6 +88,7 @@ async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::
     ));
     tasks.spawn(render::watch_publishers(state.clone()));
     tasks.spawn(render::keep_checked(state.clone()));
+    tasks.spawn(render::keep_scene(state.clone()));
     let watched = state.clone();
     tasks.spawn(watcher.run(move || watched.files_changed()));
 

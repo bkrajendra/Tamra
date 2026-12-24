@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::bridge::{Document, Outcome};
 use crate::checks::Check;
+use crate::scene::SceneView;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +14,7 @@ pub struct ProjectView {
     pub exporter: Exporter,
     pub schematic: Section<SheetView>,
     pub board: Section<LayerView>,
+    pub scene: SceneView,
     pub live: LiveView,
 }
 

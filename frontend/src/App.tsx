@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { ActivityList } from './ActivityList';
+import { BoardScene, SceneFacts } from './BoardScene';
 import {
   assetUrl,
   type BoardDetails,
@@ -25,7 +26,7 @@ import { ancestors, Sheets } from './SheetList';
 import { useDetails } from './useDetails';
 import { useProject } from './useProject';
 
-type View = 'schematic' | 'board';
+type View = 'schematic' | 'board' | 'scene';
 
 /** Brings a place in one of the views into sight. */
 export type Show = (place: { view: View; sheet?: string; box: Box | null; room: number }) => void;
@@ -33,6 +34,7 @@ export type Show = (place: { view: View; sheet?: string; box: Box | null; room: 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'schematic', label: 'Schematic' },
   { id: 'board', label: 'PCB' },
+  { id: 'scene', label: '3D' },
 ];
 
 function describe(status: Status, thing: string): string {
@@ -71,6 +73,16 @@ function freshness(section: Section<unknown>, manySheets: boolean): Freshness | 
   };
 }
 
+/** The same for the board in 3D, which is made only once it is looked at. */
+function sceneFreshness({ scene, board }: Project): Freshness | null {
+  if (board.status.state === 'absent') return null;
+  if (scene.making) return { state: 'updating', label: scene.shown ? 'Updating…' : 'Drawing…' };
+  if (scene.failed) return { state: 'stale', label: scene.shown ? 'Out of date' : 'Failed', detail: scene.failed.message };
+  if (!scene.shown) return null;
+  if (!scene.shown.current) return { state: 'stale', label: 'Out of date' };
+  return freshness(board, false);
+}
+
 const CONNECTION = { none: null, connected: 'AI connected', lost: 'AI connection lost' } as const;
 
 function exporterLabel(exporter: Project['exporter']): string {
@@ -86,6 +98,8 @@ function exporterLabel(exporter: Project['exporter']): string {
 
 const sectionOf = (view: View, project: Project): Section<unknown> =>
   view === 'schematic' ? project.schematic : project.board;
+
+const ASIDE = { schematic: 'Sheets', board: 'Layers', scene: '3D view' } as const;
 
 const sheetKey = (id: string) => `sheet:${id}`;
 
@@ -119,8 +133,12 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const [finding, setFinding] = useState<Finding | null>(null);
   const section = sectionOf(view, project);
   const { check } = section;
-  const { details: found, current: foundCurrent } = useDetails<{ findings: Finding[] }>(check.state === 'done' ? check.findings : null);
-  const net = netOf(selection, documents, view);
+  const { details: found, current: foundCurrent } = useDetails<{ findings: Finding[] }>(
+    check.state === 'done' ? check.findings : null,
+  );
+  /** The document that the view shows. */
+  const kind = view === 'schematic' ? 'schematic' : 'board';
+  const net = netOf(selection, documents, kind);
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
   const shown = chosen ?? shownAtFirst(board.items);
@@ -128,6 +146,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const freshOf = {
     schematic: freshness(schematic, schematic.items.length > 1),
     board: freshness(board, false),
+    scene: sceneFreshness(project),
   };
   const fresh = freshOf[view];
   const connection = CONNECTION[project.live.connection];
@@ -161,7 +180,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
     selection,
     onPart: (part: Part) => {
       setSelection(selectPart(part));
-      show({ view, sheet: view === 'schematic' ? sheet?.id : undefined, box: partBox(part), room: 5 });
+      show({ view: kind, sheet: view === 'schematic' ? sheet?.id : undefined, box: partBox(part), room: 5 });
     },
     onNet: (name: string) => setSelection({ kind: 'net', name }),
   };
@@ -177,9 +196,9 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const onFinding = (picked: Finding) => {
     setFinding(picked);
     const at = boxOf(placesOf(picked));
-    const around = view === 'board' ? 2 : 8;
+    const around = kind === 'board' ? 2 : 8;
     const on = view === 'schematic' ? (picked.sheet ?? sheet?.id) : undefined;
-    show({ view, sheet: on, box: at && [at[0] - around, at[1] - around, at[2] + around, at[3] + around], room: 4 });
+    show({ view: kind, sheet: on, box: at && [at[0] - around, at[1] - around, at[2] + around, at[3] + around], room: 4 });
   };
   const netIn = (nets: string[]) => (net === null ? -1 : nets.indexOf(net));
   let overlay = null;
@@ -190,7 +209,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
     overlay = <SheetOverlay held={held} net={netIn(documents.schematic.nets)} selection={selection} />;
   }
 
-  const here = findings.filter((f) => view === 'board' || f.sheet === sheet?.id);
+  const here = findings.filter((f) => kind === 'board' || f.sheet === sheet?.id);
   if (here.length > 0) {
     overlay = (
       <>
@@ -200,8 +219,10 @@ function Workspace({ project, error }: { project: Project; error: string | null 
     );
   }
 
+  const made = view === 'scene' ? project.scene.shown : null;
+  const drawn: Status = made ? { state: 'ready', exportMs: made.exportMs } : status;
   let empty: string | null = null;
-  if (status.state !== 'ready') empty = describe(status, view === 'schematic' ? 'schematic' : 'board');
+  if (status.state !== 'ready') empty = describe(status, kind);
   else if (view === 'schematic' && !sheet?.asset) empty = 'KiCad wrote no drawing that is certainly this sheet.';
   else if (pictures.length === 0) empty = 'Choose a layer to show.';
 
@@ -220,7 +241,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
             <button key={v.id} type="button" aria-pressed={view === v.id} onClick={() => setView(v.id)}>
               {v.label}
               {/* The view that is shown has its own label beside the buttons. */}
-              {v.id !== view && freshOf[v.id] && freshOf[v.id]?.state !== 'saved' && (
+              {v.id !== view && v.id !== 'scene' && freshOf[v.id] && freshOf[v.id]?.state !== 'saved' && (
                 <span className="fresh" data-state={freshOf[v.id]?.state}>
                   {' '}
                   · {freshOf[v.id]?.label}
@@ -253,9 +274,11 @@ function Workspace({ project, error }: { project: Project; error: string | null 
         </button>
       </header>
 
-      <aside aria-label={view === 'schematic' ? 'Sheets' : 'Layers'}>
-        <h2>{view === 'schematic' ? 'Sheets' : 'Layers'}</h2>
-        {view === 'schematic' ? (
+      <aside aria-label={ASIDE[view]}>
+        <h2>{ASIDE[view]}</h2>
+        {view === 'scene' ? (
+          <SceneFacts project={project} />
+        ) : view === 'schematic' ? (
           <Sheets sheets={schematic.items} current={sheet} onSheet={setSheetId} />
         ) : (
           <Layers layers={board.items} shown={shown} drawn={status.state === 'ready'} onShown={setChosen} />
@@ -276,7 +299,9 @@ function Workspace({ project, error }: { project: Project; error: string | null 
             <span aria-current="page">{sheet.name}</span>
           </nav>
         )}
-        {empty !== null ? (
+        {view === 'scene' && board.status.state !== 'absent' ? (
+          <BoardScene project={project} />
+        ) : empty !== null ? (
           <p className="message" role={status.state === 'failed' ? 'alert' : 'status'}>
             {empty}
           </p>
@@ -303,7 +328,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
             <Selected
               selection={selection}
               net={net}
-              view={view}
+              view={kind}
               documents={documents}
               sheets={schematic.items}
               onSelect={setSelection}
@@ -312,8 +337,8 @@ function Workspace({ project, error }: { project: Project; error: string | null 
           )}
           {showChecks && (
             <Checks
-              key={view}
-              view={view}
+              key={kind}
+              view={kind}
               check={check}
               ready={project.exporter.state !== 'searching'}
               findings={findings}
@@ -333,7 +358,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
       )}
 
       <footer role="status">
-        <span>{error ?? fresh?.detail ?? describe(status, view === 'schematic' ? 'schematic' : 'board')}</span>
+        <span>{error ?? fresh?.detail ?? describe(drawn, kind)}</span>
         {section.snapshot && (
           <span className="number" title="Content hash of the files shown">
             Snapshot {section.snapshot.slice(0, 12)}

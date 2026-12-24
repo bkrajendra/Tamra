@@ -6,6 +6,7 @@ pub mod bridge;
 pub mod checks;
 pub mod details;
 pub mod model;
+pub mod scene;
 pub mod snapshot;
 
 pub use snapshot::{hex, Snapshot, SnapshotError, SourceFile};

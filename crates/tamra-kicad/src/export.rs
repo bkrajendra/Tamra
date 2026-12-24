@@ -31,7 +31,7 @@ pub async fn schematic_svg(
         out.into(),
         root.into(),
     ];
-    run(&install.cli, &args).await?;
+    run(&install.cli, &args, LIMIT).await?;
     let stem = root.file_stem().unwrap_or_default().to_string_lossy();
     let names = sheets.iter().map(|s| sheet_file_name(&stem, &s.path)).collect();
     matched(out, names)
@@ -128,20 +128,21 @@ pub fn what_it_shows(svg: &[u8]) -> [&[u8]; 2] {
     }
 }
 
-/// Runs `cli` directly, never through a shell. The process is ended at the time limit, or when the
+/// Runs `cli` directly, never through a shell, and returns what it said. The process is ended at the time limit, or when the
 /// future is dropped.
-async fn run(cli: &Path, args: &[OsString]) -> Result<(), String> {
+pub(crate) async fn run(cli: &Path, args: &[OsString], limit: Duration) -> Result<String, String> {
     let output = tokio::process::Command::new(cli)
         .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true)
         .output();
-    let output = tokio::time::timeout(LIMIT, output)
+    let output = tokio::time::timeout(limit, output)
         .await
-        .map_err(|_| format!("kicad-cli did not finish within {} s", LIMIT.as_secs()))?
+        .map_err(|_| format!("kicad-cli did not finish within {} s", limit.as_secs()))?
         .map_err(|e| format!("could not start {}: {e}", cli.display()))?;
     if output.status.success() {
-        return Ok(());
+        let said = [output.stdout, output.stderr].concat();
+        return Ok(String::from_utf8_lossy(&said).into_owned());
     }
     let text = if output.stderr.is_empty() {
         output.stdout

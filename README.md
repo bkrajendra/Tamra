@@ -25,6 +25,8 @@ Click a part, pin, wire, pad or track to pick it. The panel then shows what it i
 
 "Checks" shows what KiCad's own rule checks find: ERC for the schematic, DRC for the board, which also compares it with the schematic. They run when you press "Run", on what is shown, with unsaved changes included. Pick a finding to go to the place. Results are marked "Out of date" once the design changes; a change in a library is not noticed. Zones are checked as they were last filled.
 
+"3D" shows the board as KiCad exports it, to turn with the mouse. It is made when you open the view, which takes some seconds, and again after changes while the view is open. Models that KiCad did not find are listed beside it. Parts, silkscreen, solder mask, copper and the board itself can be hidden. A change in the file of a 3D model is not noticed: use "Make again" after one.
+
 ### Watch an AI assistant work
 
 Tamra can show each change that [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools) applies, before it is saved. This is off by default. Turn it on with `"viewer": true` in the server's `config.json`, or with `--viewer` in its arguments, and restart the assistant. Then start Tamra on the same project. "AI connected" appears within five seconds of the assistant opening it.
@@ -45,7 +47,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, and `tests/live/checks.py` compares ERC and DRC with KiCad's own run. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
+`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, `tests/live/checks.py` compares ERC and DRC with KiCad's own run, and `tests/live/scene.py` the board in 3D. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
 
 | Folder | What it holds |
 | --- | --- |
