@@ -79,6 +79,8 @@ pub fn router(state: Arc<State>, port: u16, token: String, bridge: Bridge) -> Ro
         .route("/assets/{id}", get(asset))
         .route("/details/{id}", get(details))
         .route("/checks/{document}", post(check))
+        .route("/scene", post(make_scene))
+        .route("/scene/{id}", get(scene))
         .with_state(state)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -201,6 +203,26 @@ async fn details(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> R
     match state.details(&id) {
         Some(json) => ([(header::CONTENT_TYPE, "application/json")], json.to_string()).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Starts making the board in 3D. The result comes with the project's view.
+async fn make_scene(Shared(state): Shared<Arc<State>>) -> StatusCode {
+    if state.want_scene() {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::CONFLICT
+    }
+}
+
+async fn scene(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Response {
+    match state.scene_file(&id).await {
+        None => StatusCode::NOT_FOUND.into_response(),
+        Some(Ok(glb)) => ([(header::CONTENT_TYPE, "model/gltf-binary")], glb).into_response(),
+        Some(Err(error)) => {
+            tracing::warn!(id, %error, "could not read the board in 3D");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
 
@@ -694,6 +716,79 @@ exit 0
         assert_eq!(later["board"]["check"]["current"], false);
         drawing.abort();
         checking.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_board_is_made_in_3d_when_asked_and_a_failure_keeps_the_last_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        let arms = r#"--help) echo "--subst-models"; exit 0;;
+    glb) glb=1;;
+    netlist)"#;
+        let script = TITLES.replace("netlist)", arms).replace(
+            "for n in $names",
+            r#"[ -z "$glb" ] || { printf 'glTF\002\000\000\000\014\000\000\000' > "$out"; echo "File not found: /x/r.step"; exit 0; }
+for n in $names"#,
+        );
+        write_script(&cli, &script);
+        let project = copied(dir.path());
+        let s = opened(&project);
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli.clone()]));
+        let making = tokio::spawn(crate::render::keep_scene(s.clone()));
+        let first = settled(&s).await;
+        assert_eq!(
+            first["scene"],
+            json!({ "making": false, "shown": null, "failed": null })
+        );
+
+        let cookie = [("cookie", "tamra_4100=secret")];
+        let make = async || {
+            assert_eq!(
+                post(&s, "/api/v1/scene", &cookie, json!({})).await.0,
+                StatusCode::ACCEPTED
+            );
+            let mut changes = s.changes();
+            let wait = async {
+                while s.view().scene.making {
+                    changes.changed().await.unwrap();
+                }
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(20), wait)
+                .await
+                .unwrap();
+            s.view().scene
+        };
+        assert_eq!(
+            post(&s, "/api/v1/scene", &[], json!({})).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let shown = make().await.shown.unwrap();
+        assert!(shown.current);
+        assert_eq!(shown.missing_models, ["/x/r.step"]);
+        let path = format!("/api/v1/scene/{}", shown.asset);
+        let (status, headers, body) = get(&s, &path, &[("host", HOST), cookie[0]]).await;
+        assert_eq!((status, body.len()), (StatusCode::OK, 12));
+        assert_eq!(headers["content-type"], "model/gltf-binary");
+
+        write_script(&cli, &script.replace("glb=1", "echo no >&2; exit 4"));
+        let file = project.join("mixer.kicad_pcb");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replacen("(layers", "(title_block (title \"new\"))\n(layers", 1),
+        )
+        .unwrap();
+        s.files_changed();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        settled(&s).await;
+        let after = make().await;
+        let old = after.shown.unwrap();
+        assert_eq!((old.asset, old.current), (shown.asset, false));
+        let failed = after.failed.unwrap();
+        assert!(failed.current && failed.message.contains("no"), "{failed:?}");
+        drawing.abort();
+        making.abort();
     }
 
     #[cfg(unix)]

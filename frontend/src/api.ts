@@ -67,6 +67,12 @@ export interface Project {
     | { state: 'missing'; message: string };
   schematic: Section<Sheet>;
   board: Section<Layer>;
+  /** The board in 3D. It is only made when asked for. */
+  scene: {
+    making: boolean;
+    shown: { asset: string; current: boolean; exportMs: number; missingModels: string[] } | null;
+    failed: { message: string; current: boolean } | null;
+  };
   live: { connection: 'none' | 'connected' | 'lost'; activity: Activity[] };
 }
 
@@ -160,8 +166,13 @@ export async function readDetails<T>(id: string): Promise<T> {
 }
 
 /** Asks for KiCad's check of a document. How it goes comes with the project. */
-export async function runCheck(document: 'schematic' | 'board'): Promise<void> {
-  const response = await fetch(`/api/v1/checks/${document}`, { method: 'POST' });
+export const runCheck = (document: 'schematic' | 'board') => start(`checks/${document}`);
+
+/** Asks for the board in 3D. How it goes comes with the project. */
+export const makeScene = () => start('scene');
+
+async function start(work: string): Promise<void> {
+  const response = await fetch(`/api/v1/${work}`, { method: 'POST' });
   // 409: it is running already.
   if (!response.ok && response.status !== 409) throw new Error(`the server answered ${response.status}`);
 }
@@ -171,5 +182,7 @@ export async function isSignedIn(): Promise<boolean> {
   const response = await fetch('/api/v1/project');
   return response.status !== 401;
 }
+
+export const sceneUrl = (id: string) => `/api/v1/scene/${encodeURIComponent(id)}`;
 
 export const assetUrl = (id: string) => `/api/v1/assets/${encodeURIComponent(id)}`;

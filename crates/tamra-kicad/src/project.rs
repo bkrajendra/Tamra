@@ -180,13 +180,10 @@ impl Project {
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             text => text?,
         };
-        let dir = self.dir.to_string_lossy();
-        // KiCad does not understand Windows' verbatim paths, and takes forward slashes everywhere.
-        let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir).replace('\\', "/");
         Ok(Some(SourceFile {
             path,
             relative: name.into(),
-            content: Some(text.replace("${KIPRJMOD}", &dir).into()),
+            content: Some(text.replace("${KIPRJMOD}", &for_kicad(&self.dir)).into()),
         }))
     }
 
@@ -510,6 +507,13 @@ fn page(sheet: &Path) -> SheetDetails {
 fn other_fields(mut fields: BTreeMap<String, String>) -> BTreeMap<String, String> {
     fields.retain(|name, text| !text.trim().is_empty() && text != "~" && name != "Reference" && name != "Value");
     fields
+}
+
+/// A folder's path as it can stand in KiCad's files. KiCad does not understand Windows' verbatim
+/// paths, and takes forward slashes everywhere.
+pub(crate) fn for_kicad(dir: &Path) -> String {
+    let dir = dir.to_string_lossy();
+    dir.strip_prefix(r"\\?\").unwrap_or(&dir).replace('\\', "/")
 }
 
 /// By reference as people count: R2 before R10.
