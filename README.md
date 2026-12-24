@@ -47,7 +47,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, and `tests/live/checks.py` compares ERC and DRC with KiCad's own run. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
+`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, `tests/live/checks.py` compares ERC and DRC with KiCad's own run, and `tests/live/scene.py` the board in 3D. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
 
 | Folder | What it holds |
 | --- | --- |

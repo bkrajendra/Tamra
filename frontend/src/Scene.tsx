@@ -67,7 +67,8 @@ function joined(model: Object3D, nameOf: (part: Object3D) => string): Group {
   model.updateMatrixWorld(true);
   model.traverse((part) => {
     if (!(part instanceof Mesh)) return;
-    const geometry: BufferGeometry = part.geometry.applyMatrix4(part.matrixWorld);
+    // Parts of the same kind can share one geometry, and each stands somewhere else.
+    const geometry: BufferGeometry = part.geometry.clone().applyMatrix4(part.matrixWorld);
     const own: Material = [part.material].flat()[0];
     // GLTFLoader gives a material without a name to what has none in the file.
     const material = own.name === '' ? plain : own;
