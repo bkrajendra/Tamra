@@ -10,6 +10,8 @@ import {
 } from './api';
 import { children } from './SheetList';
 
+const RETRY_MS = 2000;
+
 type Row = [name: string, value: ReactNode];
 
 /** What the document held when its drawings were made. The last known stays until newer is read. */
@@ -18,11 +20,19 @@ function useDetails<T>(id: string | null): { details: T | null; failed: boolean 
   useEffect(() => {
     if (!id) return;
     let done = false;
-    readDetails<T>(id)
-      .then((details) => !done && setRead({ id, details }))
-      .catch(() => !done && setRead({ id, details: null }));
+    let timer: number | undefined;
+    const load = () =>
+      readDetails<T>(id)
+        .then((details) => !done && setRead({ id, details }))
+        .catch(() => {
+          if (done) return;
+          setRead({ id, details: null });
+          timer = window.setTimeout(load, RETRY_MS);
+        });
+    void load();
     return () => {
       done = true;
+      window.clearTimeout(timer);
     };
   }, [id]);
   if (!id) return { details: null, failed: false };
@@ -70,7 +80,7 @@ function Parts({ parts }: { parts: Part[] }) {
   const [filter, setFilter] = useState('');
   const wanted = filter.trim().toLowerCase();
   const found = wanted
-    ? parts.filter((p) => [p.reference, p.value, p.library].some((text) => text.toLowerCase().includes(wanted)))
+    ? parts.filter((p) => [p.reference, p.value, p.library, ...Object.values(p.fields)].some((text) => text.toLowerCase().includes(wanted)))
     : parts;
   if (parts.length === 0) return <p className="quiet">No parts.</p>;
   return (
@@ -79,7 +89,7 @@ function Parts({ parts }: { parts: Part[] }) {
         type="search"
         className="filter"
         placeholder="Find a part"
-        aria-label="Find a part by reference, value or library"
+        aria-label="Find a part by reference, value, library or field"
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />

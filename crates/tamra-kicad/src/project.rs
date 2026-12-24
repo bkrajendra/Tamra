@@ -329,10 +329,18 @@ fn board_details(text: &str, root: &kicad_sexpr::Node) -> Option<Details> {
     let board = kicad_sexpr::pcb::read_board(text)
         .inspect_err(|error| tracing::warn!(%error, "could not read what the board holds"))
         .ok()?;
+    let mut fields: BTreeMap<&str, BTreeMap<String, String>> = root
+        .children("footprint")
+        .filter_map(|f| {
+            let of = |p: &kicad_sexpr::Node| Some((p.arg_text(0)?.to_owned(), p.arg_text(1)?.to_owned()));
+            Some((f.child_text("uuid")?, f.children("property").filter_map(of).collect()))
+        })
+        .collect();
     let mut parts: Vec<Part> = board
         .footprints
         .into_iter()
         .map(|f| Part {
+            fields: other_fields(fields.remove(f.id.as_str()).unwrap_or_default()),
             id: f.id,
             reference: f.reference,
             value: f.value,
@@ -342,7 +350,6 @@ fn board_details(text: &str, root: &kicad_sexpr::Node) -> Option<Details> {
             at_mm: [f.position.x.to_mm(), f.position.y.to_mm()],
             rotation_deg: f.rotation_deg,
             not_fitted: f.dnp,
-            fields: BTreeMap::new(),
         })
         .collect();
     sort(&mut parts);
@@ -509,7 +516,7 @@ mod tests {
             "mixer.kicad_pcb",
             "(segment",
             r#"(footprint "Resistor_SMD:R_0603" (layer "B.Cu") (uuid "f1") (at 110 90 45)
-            (property "Reference" "R2" (at 0 0 0)) (property "Value" "10k" (at 0 0 0)))
+            (property "Reference" "R2" (at 0 0 0)) (property "Value" "10k" (at 0 0 0)) (property "MPN" "RC0603" (at 0 0 0)))
             (segment"#,
         );
         let loaded = Project::locate(dir.path()).unwrap().load(&Unsaved::default()).unwrap();
@@ -544,6 +551,7 @@ mod tests {
         let part = &board.parts[0];
         assert_eq!((part.reference.as_str(), part.layer.as_deref()), ("R2", Some("B.Cu")));
         assert_eq!((part.at_mm, part.rotation_deg), ([110.0, 90.0], 45.0));
+        assert_eq!(part.fields, sheet.parts[0].fields);
     }
 
     #[test]

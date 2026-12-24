@@ -11,12 +11,9 @@ use std::time::Duration;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use tamra_kicad::watch::{matters, scan, Files};
 use tokio::sync::Notify;
-use tokio::time::Instant;
 
 /// How long the files must stay as they are before they are read.
 const SETTLE: Duration = Duration::from_millis(300);
-/// Files that never settle are read after this long all the same.
-const PATIENCE: Duration = Duration::from_secs(10);
 /// How often to look without a notice, and where the system sends none.
 const RECHECK: Duration = Duration::from_secs(10);
 const RECHECK_ALONE: Duration = Duration::from_secs(2);
@@ -54,15 +51,13 @@ impl Watcher {
             if files == self.seen {
                 continue;
             }
-            let started = Instant::now();
             loop {
                 tokio::time::sleep(SETTLE).await;
                 let later = self.scan().await;
-                let settled = later == files;
-                files = later;
-                if settled || started.elapsed() > PATIENCE {
+                if later == files {
                     break;
                 }
+                files = later;
             }
             if files != self.seen {
                 tracing::debug!("the project's files changed");
@@ -137,6 +132,8 @@ mod tests {
             assert_eq!(reported(), 0, "read while it was being written");
         }
         wait(1).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(reported(), 1, "one save, one report");
 
         // Written beside the file and moved over it, as KiCad does.
         let beside = root.join("a.kicad_pcb.tmp");
