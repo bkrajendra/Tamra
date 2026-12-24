@@ -29,6 +29,8 @@ function summary(check: Check, name: string): string {
 interface Props {
   view: 'schematic' | 'board';
   check: Check;
+  /** Whether KiCad has been looked for. */
+  ready: boolean;
   findings: Finding[];
   sheets: Sheet[];
   picked: Finding | null;
@@ -36,7 +38,7 @@ interface Props {
 }
 
 /** What KiCad's own check of the document found. */
-export function Checks({ view, check, findings, sheets, picked, onPick }: Props) {
+export function Checks({ view, check, ready, findings, sheets, picked, onPick }: Props) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set(['excluded']));
   const [refused, setRefused] = useState(false);
   const name = view === 'board' ? 'DRC' : 'ERC';
@@ -56,7 +58,7 @@ export function Checks({ view, check, findings, sheets, picked, onPick }: Props)
     <section className="properties" aria-labelledby="checks-heading">
       <div className="heading">
         <h2 id="checks-heading">{view === 'board' ? 'Design rules (DRC)' : 'Electrical rules (ERC)'}</h2>
-        <button type="button" disabled={check.state === 'running'} onClick={run}>
+        <button type="button" disabled={!ready || check.state === 'running'} onClick={run}>
           {check.state === 'done' ? 'Run again' : 'Run'}
         </button>
       </div>

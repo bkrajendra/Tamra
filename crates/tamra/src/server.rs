@@ -672,6 +672,18 @@ exit 0
         let found = s.details(check["findings"].as_str().unwrap()).unwrap();
         assert!(found.contains("Too close"));
 
+        // A newer board that cannot be read is not the one that was checked.
+        let file = project.join("mixer.kicad_pcb");
+        let whole = std::fs::read_to_string(&file).unwrap();
+        let written = async |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            s.files_changed();
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            settled(&s).await["board"]["check"]["current"].clone()
+        };
+        assert_eq!(written(&whole[..whole.len() / 2]).await, false);
+        assert_eq!(written(&whole).await, true);
+
         // DRC compares with the schematic, so a change there counts too.
         let sheet = project.join("channel.kicad_sch");
         let text = std::fs::read_to_string(&sheet).unwrap();

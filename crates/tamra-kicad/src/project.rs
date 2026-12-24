@@ -70,6 +70,8 @@ pub struct Loaded {
     /// `None` when the project has no schematic; an error when it could not be read.
     pub sheets: Option<Result<Contents<SheetView>, String>>,
     pub layers: Option<Result<Contents<LayerView>, String>>,
+    /// Why a table of the project's libraries is not in the snapshot. Only rule checks need them.
+    pub libraries_unread: Option<String>,
 }
 
 impl Loaded {
@@ -144,7 +146,13 @@ impl Project {
                 path,
             })
             .collect();
-        sources.extend(LIBRARY_TABLES.iter().filter_map(|name| self.library_table(name)));
+        let mut libraries_unread = None;
+        for name in LIBRARY_TABLES {
+            match self.library_table(name) {
+                Ok(table) => sources.extend(table),
+                Err(why) => libraries_unread = Some(format!("{name} could not be read: {why}")),
+            }
+        }
         let snapshot = Snapshot::capture(&sources)?;
 
         let copy = |path: &Path| snapshot.dir().join(path.file_name().unwrap_or_default());
@@ -160,22 +168,26 @@ impl Project {
             snapshot,
             sheets,
             layers,
+            libraries_unread,
         })
     }
 
     /// A table of the project's own libraries, which rule checks look things up in. The libraries
     /// stay where they are, so the copy points at the project's folder and not at its own.
-    fn library_table(&self, name: &str) -> Option<SourceFile> {
+    fn library_table(&self, name: &str) -> std::io::Result<Option<SourceFile>> {
         let path = self.dir.join(name);
-        let text = std::fs::read_to_string(&path).ok()?;
+        let text = match std::fs::read_to_string(&path) {
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            text => text?,
+        };
         let dir = self.dir.to_string_lossy();
         // KiCad does not understand Windows' verbatim paths, and takes forward slashes everywhere.
         let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir).replace('\\', "/");
-        Some(SourceFile {
+        Ok(Some(SourceFile {
             path,
             relative: name.into(),
             content: Some(text.replace("${KIPRJMOD}", &dir).into()),
-        })
+        }))
     }
 
     /// Every sheet file of the schematic. `unsaved` is the root sheet's content, if not the file's.
@@ -910,6 +922,12 @@ mod tests {
                 .unwrap(),
             project
         );
+        assert_eq!(loaded.libraries_unread, None);
+
+        std::fs::write(project.join("sym-lib-table"), b"\xff").unwrap();
+        let loaded = Project::locate(&project).unwrap().load(&Unsaved::default()).unwrap();
+        assert!(loaded.libraries_unread.unwrap().starts_with("sym-lib-table"));
+        assert!(loaded.layers.unwrap().is_ok(), "the drawings do not need it");
     }
 
     #[test]

@@ -320,8 +320,11 @@ impl State {
         };
         let (mut schematic, mut board) = (self.schematic.view(schematic), self.board.view(board));
         let design: Design = [schematic.snapshot.clone(), board.snapshot.clone()];
-        schematic.check = self.checks.view(Document::Schematic, &design);
-        board.check = self.checks.view(Document::Board, &design);
+        let newest = [&schematic.update, &board.update].map(|u| *u == Update::Current);
+        schematic.check = self.checks.view(Document::Schematic, newest[0].then_some(&design));
+        board.check = self
+            .checks
+            .view(Document::Board, (newest == [true; 2]).then_some(&design));
         ProjectView {
             name: self.project.name.clone(),
             exporter: self.exporter.read().unwrap().clone().unwrap_or(Exporter::Searching),
@@ -367,6 +370,9 @@ impl State {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
+        if let Some(message) = loaded.libraries_unread {
+            return Err(message);
+        }
         let usable = |contents: Option<Option<&String>>, what: &str| match contents {
             Some(None) => Ok(()),
             Some(Some(message)) => Err(message.clone()),
@@ -384,7 +390,10 @@ impl State {
             }
             Document::Board => {
                 usable(loaded.layers.as_ref().map(|l| l.as_ref().err()), "board")?;
-                checks::drc(install, &loaded.board_path(), sheets == Some(None), out.path()).await?
+                if let Some(Some(message)) = sheets {
+                    return Err(format!("The board cannot be compared with the schematic: {message}"));
+                }
+                checks::drc(install, &loaded.board_path(), sheets.is_some(), out.path()).await?
             }
         };
         let hash = |there: bool, files: &[&str]| there.then(|| loaded.snapshot.hash(files));

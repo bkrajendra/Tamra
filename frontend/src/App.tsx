@@ -119,7 +119,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const [finding, setFinding] = useState<Finding | null>(null);
   const section = sectionOf(view, project);
   const { check } = section;
-  const { details: found } = useDetails<{ findings: Finding[] }>(check.state === 'done' ? check.findings : null);
+  const { details: found, current: foundCurrent } = useDetails<{ findings: Finding[] }>(check.state === 'done' ? check.findings : null);
   const net = netOf(selection, documents, view);
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
@@ -173,7 +173,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
       setSelection(pickOnSheet(held, documents.schematic.nets, at, reach));
     }
   };
-  const findings = showChecks && check.state === 'done' ? (found?.findings ?? []) : [];
+  const findings = showChecks && foundCurrent && check.state === 'done' ? (found?.findings ?? []) : [];
   const onFinding = (picked: Finding) => {
     setFinding(picked);
     const at = boxOf(placesOf(picked));
@@ -315,6 +315,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
               key={view}
               view={view}
               check={check}
+              ready={project.exporter.state !== 'searching'}
               findings={findings}
               sheets={schematic.items}
               picked={finding}

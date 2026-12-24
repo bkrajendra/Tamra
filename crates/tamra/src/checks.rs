@@ -23,6 +23,8 @@ struct Checked {
     design: Design,
     /// The findings as JSON, by asset id.
     findings: Option<(String, Arc<str>)>,
+    /// The ones before, which a browser may still be asking for.
+    previous: Option<(String, Arc<str>)>,
 }
 
 impl Checks {
@@ -33,15 +35,15 @@ impl Checks {
         }
     }
 
-    /// `design` is what the project holds now.
-    pub fn view(&self, document: Document, design: &Design) -> Check {
+    /// `design` is what is shown of the project, or `None` where that is not its newest state.
+    pub fn view(&self, document: Document, design: Option<&Design>) -> Check {
         let checked = self.of(document).lock().unwrap();
         let mut check = checked.check.clone();
         if let Check::Done { current, .. } = &mut check {
-            *current = match document {
+            *current = design.is_some_and(|design| match document {
                 Document::Schematic => checked.design[0] == design[0],
                 Document::Board => checked.design == *design,
-            };
+            });
         }
         check
     }
@@ -86,7 +88,7 @@ impl Checks {
                     current: true,
                 };
                 checked.design = design;
-                checked.findings = Some((id, json.into()));
+                checked.previous = checked.findings.replace((id, json.into()));
             }
         }
     }
@@ -94,8 +96,8 @@ impl Checks {
     pub fn findings(&self, id: &str) -> Option<Arc<str>> {
         [&self.schematic, &self.board].into_iter().find_map(|checked| {
             let checked = checked.lock().unwrap();
-            let (known, json) = checked.findings.as_ref()?;
-            (known == id).then(|| json.clone())
+            let mut known = checked.findings.iter().chain(&checked.previous);
+            known.find(|(known, _)| known == id).map(|(_, json)| json.clone())
         })
     }
 }
