@@ -428,14 +428,16 @@ for last; do :; done
 while [ $# -gt 0 ]; do
   case "$1" in
     version) echo "Version: 11.0.0, release build"; exit 0;;
-    sch) names="mixer mixer-CH1 mixer-CH2"; echo sch >> "${0%/*}/calls";;
-    pcb) names="mixer-F_Cu mixer-B_Cu"; echo pcb >> "${0%/*}/calls";;
+    netlist) echo '(export (nets (net (name "/IN"))))' > "$5"; exit 0;;
+    sch) kind=sch; names="mixer mixer-CH1 mixer-CH2";;
+    pcb) kind=pcb; names="mixer-F_Cu mixer-B_Cu";;
+    svg) echo $kind >> "${0%/*}/calls";;
     --output) out="$2";;
   esac
   shift
 done
 grep -q broken "$last" && { echo "cannot load" >&2; exit 3; }
-for n in $names; do echo "<svg><title>made $$</title>$n</svg>" > "$out/$n.svg"; done
+for n in $names; do echo "<svg viewBox='100 80 40 30'><title>made $$</title>$n</svg>" > "$out/$n.svg"; done
 case "$names" in *Cu*) grep -o 'title "[^"]*"' "$last" >> "$out/mixer-F_Cu.svg";; esac
 exit 0
 "#;
@@ -589,8 +591,47 @@ exit 0
             serde_json::from_str(&body).unwrap()
         };
         assert_eq!(read("board").await["sizeMm"], json!([40.0, 30.0]));
+        assert_eq!(view["board"]["items"][0]["viewBox"], json!([100.0, 80.0, 40.0, 30.0]));
         let id = view["schematic"]["items"][1]["id"].as_str().unwrap();
         assert_eq!(read("schematic").await["sheets"][id]["paper"], "A4 landscape");
+        assert_eq!(read("schematic").await["nets"], json!([]), "a net without pins is none");
+        drawing.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_drawings_do_not_wait_for_the_names_of_nets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        let named = r#"(export (nets (net (name "/IN") (node (ref "R1") (pin "1")))))"#;
+        let slow = TITLES
+            .replace(
+                "netlist) echo",
+                "netlist) while [ ! -e \"${0%/*}/go\" ]; do sleep 0.05; done; echo",
+            )
+            .replace(r#"(export (nets (net (name "/IN"))))"#, named);
+        assert!(slow.contains("/go") && slow.contains("R1"));
+        write_script(&cli, &slow);
+        let s = opened(&copied(dir.path()));
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let nets = |view: &Value| {
+            let details = s.details(view["schematic"]["details"].as_str().unwrap()).unwrap();
+            serde_json::from_str::<Value>(&details).unwrap()["nets"].clone()
+        };
+        let first = settled(&s).await;
+        assert_eq!(nets(&first), json!([]));
+        let mut changes = s.changes();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        let wait = async {
+            while nets(&serde_json::to_value(s.view()).unwrap()) != json!(["/IN"]) {
+                changes.changed().await.unwrap();
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), wait)
+            .await
+            .unwrap();
+        let later = serde_json::to_value(s.view()).unwrap();
+        assert_eq!(first["schematic"]["items"], later["schematic"]["items"]);
         drawing.abort();
     }
 }

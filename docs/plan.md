@@ -1,6 +1,6 @@
 # Tamra: plan to first useful release
 
-23 December 2026. Steps 1 and 2 are done. Step 3 is built and waits for review. The product specification is [spec.md](spec.md).
+24 December 2026. Steps 1 to 3 are done. Step 4 is being built in parts. The product specification is [spec.md](spec.md).
 
 ## Goal
 
@@ -31,13 +31,20 @@ Fix the versioned event contract, add the optional publisher to `thingsvu-tools`
 
 Add sheet navigation, layer controls, basic properties, and refresh on saved changes. Each view shows whether it is saved, updating, stale or failed.
 
-Parts are listed with their properties. Selecting them on the drawing belongs to step 4.
+Parts are listed with their properties. Selecting them on the drawing came with step 4.
 
 **Done when:** saving in KiCad updates only the affected view, and a half-written file never appears.
 
 ### 4. Add inspection depth and package it
 
-Add selection, net highlighting, cross-probing, the 3D view, ERC and DRC results, and builds for macOS, Windows and Linux.
+In four parts, each a pull request:
+
+1. Selection, net highlighting and cross-probing. Built, waits for review.
+2. ERC and DRC results.
+3. The 3D view.
+4. Builds for macOS, Windows and Linux.
+
+The nets of a schematic are named by KiCad's own netlist. Tamra only works out which wires touch which pins, and gives a wire no net where that does not agree with KiCad. Symbols and footprints are matched by the path KiCad records with the footprint, never by reference alone.
 
 **Done when:** the section 22 checklist passes on all three platforms.
 

@@ -1,43 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import {
-  readDetails,
-  type BoardDetails,
-  type Layer,
-  type Part,
-  type SchematicDetails,
-  type Section,
-  type Sheet,
-} from './api';
+import { useState, type ReactNode } from 'react';
+import type { BoardDetails, Layer, Part, SchematicDetails, Section, Sheet } from './api';
+import { mm, partName, Rows } from './facts';
+import { isSelected, type Selection } from './selection';
 import { children } from './SheetList';
-
-const RETRY_MS = 2000;
-
-type Row = [name: string, value: ReactNode];
-
-/** What the document held when its drawings were made. The last known stays until newer is read. */
-function useDetails<T>(id: string | null): { details: T | null; failed: boolean } {
-  const [read, setRead] = useState<{ id: string; details: T | null } | null>(null);
-  useEffect(() => {
-    if (!id) return;
-    let done = false;
-    let timer: number | undefined;
-    const load = () =>
-      readDetails<T>(id)
-        .then((details) => !done && setRead({ id, details }))
-        .catch(() => {
-          if (done) return;
-          setRead({ id, details: null });
-          timer = window.setTimeout(load, RETRY_MS);
-        });
-    void load();
-    return () => {
-      done = true;
-      window.clearTimeout(timer);
-    };
-  }, [id]);
-  if (!id) return { details: null, failed: false };
-  return { details: read?.details ?? null, failed: read?.id === id && read.details === null };
-}
 
 /** What to say where there are no details to show. */
 function missing(section: Section<unknown>, failed: boolean): string {
@@ -46,71 +11,87 @@ function missing(section: Section<unknown>, failed: boolean): string {
   return 'Nothing to show.';
 }
 
-const mm = (value: number) => Number(value.toFixed(3)).toString();
-
-function Rows({ rows }: { rows: Row[] }) {
-  return (
-    <dl>
-      {rows
-        .filter(([, value]) => value !== '' && value !== null)
-        .map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-    </dl>
-  );
+interface FindProps<T> {
+  /** What is being looked for, such as "part". */
+  thing: string;
+  hint: string;
+  items: T[];
+  /** The texts an item is found by. */
+  texts: (item: T) => string[];
+  row: (item: T) => ReactNode;
 }
 
-function facts(part: Part): Row[] {
-  return [
-    ['Side', part.layer === null ? null : part.layer === 'B.Cu' ? 'Back' : 'Front'],
-    [part.layer === null ? 'Symbol' : 'Footprint', part.library],
-    ['Position', `${mm(part.atMm[0])}, ${mm(part.atMm[1])} mm`],
-    ['Rotation', `${mm(part.rotationDeg)}°`],
-    ['Fitted', part.notFitted ? 'No' : null],
-    ...Object.entries(part.fields),
-  ];
-}
-
-const unitLetter = (unit: number) => (unit <= 26 ? String.fromCharCode(64 + unit) : ` unit ${unit}`);
-
-function Parts({ parts }: { parts: Part[] }) {
+/** A list with a box to search it. */
+function Find<T>({ thing, hint, items, texts, row }: FindProps<T>) {
   const [filter, setFilter] = useState('');
   const wanted = filter.trim().toLowerCase();
-  const found = wanted
-    ? parts.filter((p) => [p.reference, p.value, p.library, ...Object.values(p.fields)].some((text) => text.toLowerCase().includes(wanted)))
-    : parts;
-  if (parts.length === 0) return <p className="quiet">No parts.</p>;
+  const found = wanted ? items.filter((i) => texts(i).some((t) => t.toLowerCase().includes(wanted))) : items;
+  if (items.length === 0) return <p className="quiet">No {thing}s.</p>;
   return (
     <>
       <input
         type="search"
         className="filter"
-        placeholder="Find a part"
-        aria-label="Find a part by reference, value, library or field"
+        placeholder={`Find a ${thing}`}
+        aria-label={`Find a ${thing} by ${hint}`}
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />
-      {found.length === 0 && <p className="quiet">No part matches.</p>}
-      <ul>
-        {found.map((p) => (
-          <li key={p.id}>
-            <details className="part">
-              <summary>
-                <span>
-                  {p.reference || 'No reference'}
-                  {p.unit !== null && unitLetter(p.unit)}
-                </span>
-                <span className="number">{p.value}</span>
-              </summary>
-              <Rows rows={facts(p)} />
-            </details>
-          </li>
-        ))}
-      </ul>
+      {found.length === 0 && <p className="quiet">No {thing} matches.</p>}
+      <ul>{found.map(row)}</ul>
     </>
+  );
+}
+
+interface Picking {
+  selection: Selection | null;
+  onPart: (part: Part) => void;
+  onNet: (name: string) => void;
+}
+
+function Parts({ parts, selection, onPart }: { parts: Part[] } & Picking) {
+  return (
+    <Find
+      thing="part"
+      hint="reference, value, library or field"
+      items={parts}
+      texts={(p) => [p.reference, p.value, p.library, ...Object.values(p.fields)]}
+      row={(p) => (
+        <li key={p.id}>
+          <button type="button" className="row" aria-pressed={isSelected(p, selection)} onClick={() => onPart(p)}>
+            <span>{partName(p)}</span>
+            <span className="number">{p.value}</span>
+          </button>
+        </li>
+      )}
+    />
+  );
+}
+
+function Nets({ nets, selection, onNet }: { nets: string[] } & Picking) {
+  if (nets.length === 0) return null;
+  return (
+    <details>
+      <summary>Nets ({nets.length})</summary>
+      <Find
+        thing="net"
+        hint="name"
+        items={nets}
+        texts={(name) => [name]}
+        row={(name) => (
+          <li key={name}>
+            <button
+              type="button"
+              className="row"
+              aria-pressed={selection?.kind === 'net' && selection.name === name}
+              onClick={() => onNet(name)}
+            >
+              {name}
+            </button>
+          </li>
+        )}
+      />
+    </details>
   );
 }
 
@@ -123,14 +104,14 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-interface SheetProps {
+interface SheetProps extends Picking {
+  read: { details: SchematicDetails | null; failed: boolean };
   section: Section<Sheet>;
   sheet: Sheet | undefined;
   onSheet: (id: string) => void;
 }
 
-export function SheetProperties({ section, sheet, onSheet }: SheetProps) {
-  const { details, failed } = useDetails<SchematicDetails>(section.details);
+export function SheetProperties({ read: { details, failed }, section, sheet, onSheet, ...picking }: SheetProps) {
   const held = sheet && details?.sheets[sheet.id];
   if (!sheet || !held) {
     return (
@@ -170,13 +151,18 @@ export function SheetProperties({ section, sheet, onSheet }: SheetProps) {
         </>
       )}
       <h2>Parts ({held.parts.length})</h2>
-      <Parts key={sheet.id} parts={held.parts} />
+      <Parts key={sheet.id} parts={held.parts} {...picking} />
+      <Nets nets={details.nets} {...picking} />
     </Panel>
   );
 }
 
-export function BoardProperties({ section }: { section: Section<Layer> }) {
-  const { details, failed } = useDetails<BoardDetails>(section.details);
+interface BoardProps extends Picking {
+  read: { details: BoardDetails | null; failed: boolean };
+  section: Section<Layer>;
+}
+
+export function BoardProperties({ read: { details, failed }, section, ...picking }: BoardProps) {
   if (!details) {
     return (
       <Panel title="Board">
@@ -191,14 +177,15 @@ export function BoardProperties({ section }: { section: Section<Layer> }) {
           ['Size', details.sizeMm ? `${mm(details.sizeMm[0])} × ${mm(details.sizeMm[1])} mm` : 'No outline'],
           ['Thickness', details.thicknessMm === null ? null : `${mm(details.thicknessMm)} mm`],
           ['Copper layers', details.copperLayers],
-          ['Nets', details.nets],
-          ['Tracks', details.tracks],
-          ['Vias', details.vias],
+          ['Nets', details.nets.length],
+          ['Tracks', details.tracks.length],
+          ['Vias', details.vias.length],
           ['Zones', details.zones],
         ]}
       />
       <h2>Parts ({details.parts.length})</h2>
-      <Parts parts={details.parts} />
+      <Parts parts={details.parts} {...picking} />
+      <Nets nets={details.nets} {...picking} />
     </Panel>
   );
 }

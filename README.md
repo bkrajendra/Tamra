@@ -2,7 +2,7 @@
 
 Tamra (ताम्र, copper) shows a KiCad project in your browser. It runs on your own machine, never writes to the project, and does not need the KiCad windows to be open.
 
-This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
+This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, highlights parts and nets in both, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
 
 ## Use
 
@@ -20,6 +20,8 @@ The address holds a key that is new on every start, so other pages in your brows
 Tamra redraws what you save, usually within two seconds, and only the sheets and layers that changed. Your view stays where it is. While a file is half-written or KiCad cannot draw it, the last good drawing stays, marked "Out of date" with the reason. Changes you have not saved in the KiCad window do not show.
 
 In the sheet list, the up and down arrows go from sheet to sheet. "Properties" shows or hides the panel with the title block, the board's figures and the parts.
+
+Click a part, pin, wire, pad or track to pick it. The panel then shows what it is, lists its pins and nets, and has buttons that bring its counterpart into view on the PCB or on the right sheet. Parts and nets can also be found by name in the panel. A net is highlighted on the layers you have on. Escape clears the choice.
 
 ### Watch an AI assistant work
 
@@ -41,7 +43,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. CI has no KiCad, so run them by hand after changing the bridge or how files are followed.
+`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
 
 | Folder | What it holds |
 | --- | --- |

@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tamra_core::bridge::Document;
+use tamra_core::details::Details;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
-use tamra_kicad::{export, Contents, KicadInstall, Loaded, Project};
+use tamra_kicad::{export, nets, Contents, KicadInstall, Loaded, Netlist, Project};
 use tempfile::TempDir;
 use tokio::sync::{watch, Notify};
 
@@ -18,16 +19,29 @@ use crate::live::Live;
 /// How often to look for design tools that went silent.
 const CHECK: Duration = Duration::from_secs(5);
 
+/// The files that a schematic's drawings and nets depend on.
+const SCHEMATIC_FILES: [&str; 2] = ["kicad_sch", "kicad_pro"];
+
 pub struct State {
     project: Project,
     /// `None` until KiCad has been looked for.
     exporter: RwLock<Option<Exporter>>,
     schematic: Slot<SheetView>,
     board: Slot<LayerView>,
+    netlist: Mutex<LastNetlist>,
     live: Mutex<Live>,
     redraw: Notify,
     /// Counts changes to what [`State::view`] returns.
     changed: watch::Sender<u64>,
+}
+
+/// What KiCad last said about the schematic's nets.
+#[derive(Default)]
+struct LastNetlist {
+    /// The snapshot it was asked about.
+    snapshot: Option<String>,
+    /// `None` when it had no answer.
+    netlist: Option<Netlist>,
 }
 
 /// One kind of document: what is shown of it.
@@ -47,23 +61,24 @@ struct Shown<T> {
 #[derive(Clone)]
 struct Drawing {
     path: PathBuf,
+    view_box: Option<[f64; 4]>,
     /// The folder of the export, removed with its last drawing.
     _dir: Arc<TempDir>,
 }
 
 pub trait Item: Clone {
-    fn asset(&mut self) -> &mut Option<String>;
+    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>);
 }
 
 impl Item for SheetView {
-    fn asset(&mut self) -> &mut Option<String> {
-        &mut self.asset
+    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>) {
+        (self.asset, self.view_box) = (asset, view_box);
     }
 }
 
 impl Item for LayerView {
-    fn asset(&mut self) -> &mut Option<String> {
-        &mut self.asset
+    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>) {
+        (self.asset, self.view_box) = (asset, view_box);
     }
 }
 
@@ -121,6 +136,18 @@ impl<T: Item> Slot<T> {
         known.find(|(known, _)| known == id).map(|(_, json)| json.clone())
     }
 
+    /// Replaces what is known of the document, if `snapshot` is still what is shown.
+    fn set_details(&self, snapshot: &str, details: &Details) {
+        let Some(details) = as_json(details) else { return };
+        let mut shown = self.0.write().unwrap();
+        let known = shown.details.as_ref().is_some_and(|(id, _)| *id == details.0);
+        if known || shown.section.snapshot.as_deref() != Some(snapshot) {
+            return;
+        }
+        shown.section.details = Some(details.0.clone());
+        shown.previous_details = shown.details.replace(details);
+    }
+
     /// Records that there is no newer drawing. One that was made before stays, marked as old.
     fn fail(&self, message: String) {
         let section = &mut self.0.write().unwrap().section;
@@ -132,10 +159,10 @@ impl<T: Item> Slot<T> {
     }
 
     /// Brings the drawings up to date with `source`, if they are not. `export` writes them into the
-    /// folder it is given; until it is done, the old ones stay.
+    /// folder it is given, and may complete the details; until it is done, the old ones stay.
     async fn update<F>(&self, what: &str, source: Source<'_, T>, changed: &watch::Sender<u64>, export: F)
     where
-        F: AsyncFnOnce(&[T], &Path) -> Result<Vec<Option<PathBuf>>, String>,
+        F: AsyncFnOnce(&[T], &mut Option<Details>, &Path) -> Result<Vec<Option<PathBuf>>, String>,
     {
         let Contents { items, details } = match source.contents {
             Some(Ok(contents)) => contents,
@@ -168,12 +195,13 @@ impl<T: Item> Slot<T> {
         notify(changed);
 
         let started = Instant::now();
+        let mut details = details.clone();
         let drawn = async {
             let dir = tempfile::Builder::new()
                 .prefix("tamra-out-")
                 .tempdir()
                 .map_err(|e| format!("could not make a folder for the drawings: {e}"))?;
-            let files = export(items, dir.path()).await?;
+            let files = export(items, &mut details, dir.path()).await?;
             identified(files, Arc::new(dir)).await
         }
         .await;
@@ -192,15 +220,11 @@ impl<T: Item> Slot<T> {
             of = items.len(),
             "exported"
         );
-        let details = details.as_ref().and_then(|d| {
-            let json = serde_json::to_string(d)
-                .inspect_err(|error| tracing::warn!(what, %error, "no details"))
-                .ok()?;
-            Some((short_hash(&[json.as_bytes()]), Arc::from(json)))
-        });
+        let details = details.as_ref().and_then(as_json);
         let mut items = items.clone();
         for (item, drawing) in items.iter_mut().zip(&drawn) {
-            *item.asset() = drawing.as_ref().map(|(id, _)| id.clone());
+            let (asset, view_box) = drawing.as_ref().map(|(id, d)| (id.clone(), d.view_box)).unzip();
+            item.set_drawing(asset, view_box.flatten());
         }
         let mut shown = self.0.write().unwrap();
         shown.previous = std::mem::replace(&mut shown.assets, drawn.into_iter().flatten().collect());
@@ -216,6 +240,13 @@ impl<T: Item> Slot<T> {
     }
 }
 
+fn as_json(details: &Details) -> Option<(String, Arc<str>)> {
+    let json = serde_json::to_string(details)
+        .inspect_err(|error| tracing::warn!(%error, "no details"))
+        .ok()?;
+    Some((short_hash(&[json.as_bytes()]), Arc::from(json)))
+}
+
 /// Names each drawing by what it shows, so that the browser keeps the ones that did not change.
 async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Vec<Option<(String, Drawing)>>, String> {
     let mut out = Vec::with_capacity(files.len());
@@ -229,6 +260,7 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
                 Some((
                     short_hash(&export::what_it_shows(&content)),
                     Drawing {
+                        view_box: export::view_box(&content),
                         path,
                         _dir: dir.clone(),
                     },
@@ -260,6 +292,7 @@ impl State {
             exporter: RwLock::new(None),
             schematic: Slot::new(&loaded.sheets),
             board: Slot::new(&loaded.layers),
+            netlist: Mutex::default(),
             live: Mutex::default(),
             redraw: Notify::new(),
             changed: watch::Sender::new(0),
@@ -316,6 +349,46 @@ impl State {
         answer
     }
 
+    /// Has KiCad name the nets of the schematic that is shown, if it has not. Newer changes to the
+    /// project end this early, and it is done after they are drawn.
+    async fn name_nets(&self, install: &KicadInstall, loaded: &Loaded) {
+        let Some(Ok(Contents {
+            details: Some(Details::Schematic(details)),
+            ..
+        })) = &loaded.sheets
+        else {
+            return;
+        };
+        let snapshot = loaded.snapshot.hash(&SCHEMATIC_FILES);
+        let shown = self.schematic.0.read().unwrap().section.snapshot.as_ref() == Some(&snapshot);
+        if !shown || self.netlist.lock().unwrap().snapshot.as_ref() == Some(&snapshot) {
+            return;
+        }
+        let root = loaded.schematic_path();
+        let ask = async {
+            let dir = tempfile::Builder::new()
+                .prefix("tamra-out-")
+                .tempdir()
+                .map_err(|e| e.to_string())?;
+            export::schematic_netlist(install, &root, dir.path()).await
+        };
+        let answer = tokio::select! {
+            answer = ask => answer,
+            () = self.redraw.notified() => return self.redraw.notify_one(),
+        };
+        let netlist = answer
+            .inspect_err(|error| tracing::warn!(error, "no netlist, so the schematic's nets cannot be shown"))
+            .ok();
+        let mut details = details.clone();
+        nets::name(&mut details, netlist.as_ref());
+        self.schematic.set_details(&snapshot, &Details::Schematic(details));
+        *self.netlist.lock().unwrap() = LastNetlist {
+            // Asked again at the next occasion where there was no answer.
+            snapshot: netlist.is_some().then_some(snapshot),
+            netlist,
+        };
+    }
+
     /// Draws whatever changed since the last time.
     async fn draw(&self, install: &KicadInstall) {
         let unsaved = self.live.lock().unwrap().unsaved();
@@ -335,11 +408,18 @@ impl State {
             "schematic",
             Source {
                 contents: &loaded.sheets,
-                snapshot: loaded.snapshot.hash(&["kicad_sch", "kicad_pro"]),
+                snapshot: loaded.snapshot.hash(&SCHEMATIC_FILES),
                 unsaved: unsaved.schematic.is_some(),
             },
             &self.changed,
-            async |sheets, out| export::schematic_svg(install, &loaded.schematic_path(), sheets, out).await,
+            async |sheets, details, out| {
+                // The names from before do until KiCad has given new ones. Where they no longer
+                // agree with the wires, there is no net.
+                if let Some(Details::Schematic(details)) = details {
+                    nets::name(details, self.netlist.lock().unwrap().netlist.as_ref());
+                }
+                export::schematic_svg(install, &loaded.schematic_path(), sheets, out).await
+            },
         );
         let board = self.board.update(
             "board",
@@ -349,12 +429,14 @@ impl State {
                 unsaved: unsaved.board.is_some(),
             },
             &self.changed,
-            async |layers, out| export::board_svg(install, &loaded.board_path(), layers, out).await,
+            async |layers, _, out| export::board_svg(install, &loaded.board_path(), layers, out).await,
         );
         // Each is shown as soon as it is done.
         tokio::join!(
             async {
                 schematic.await;
+                notify(&self.changed);
+                self.name_nets(install, &loaded).await;
                 notify(&self.changed);
             },
             async {

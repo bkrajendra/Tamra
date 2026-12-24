@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 
-from bridge import Mcp, Tamra, assets, check, digest, drawn, failures, move
+from bridge import Mcp, Tamra, assets, check, digest, drawn, failures, move, same
 
 
 class Watch:
@@ -96,7 +96,7 @@ def main():
         was, now = assets(first, "board"), assets(after, "board")
         changed = [i for i in now if now[i] != was.get(i)]
         check("a board saved by KiCad shows", bool(changed), f"{part}, {seconds:.1f} s; layers: {', '.join(changed)}")
-        check("the sheets stay", after["schematic"] == first["schematic"])
+        check("the sheets stay", same(after, first, "schematic"))
         at = {p["id"]: p["atMm"][0] for p in details(first, "board")["parts"] if p["reference"] == part}
         to = {p["id"]: p["atMm"][0] for p in details(after, "board")["parts"] if p["reference"] == part}
         check("its position follows", all(abs(to[i] - at[i] - 1.0) < 0.001 for i in at), f"{at} to {to}")

@@ -1,14 +1,32 @@
 import { useCallback, useState } from 'react';
 import { ActivityList } from './ActivityList';
-import { assetUrl, type Project, type Section, type Status } from './api';
-import { Canvas, type Camera, type Picture } from './Canvas';
+import {
+  assetUrl,
+  type BoardDetails,
+  type Part,
+  type Point,
+  type Project,
+  type SchematicDetails,
+  type Section,
+  type Status,
+  type ViewBox,
+} from './api';
+import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
+import type { Box } from './geometry';
 import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
+import { BoardOverlay, SheetOverlay } from './Overlay';
 import { BoardProperties, SheetProperties } from './Properties';
+import { Selected } from './Selected';
+import { netOf, partBox, pickOnBoard, pickOnSheet, selectPart, type Selection } from './selection';
 import { ancestors, Sheets } from './SheetList';
+import { useDetails } from './useDetails';
 import { useProject } from './useProject';
 
 type View = 'schematic' | 'board';
+
+/** Brings a place in one of the views into sight. */
+export type Show = (place: { view: View; sheet?: string; box: Box | null; room: number }) => void;
 
 const VIEWS: { id: View; label: string }[] = [
   { id: 'schematic', label: 'Schematic' },
@@ -64,6 +82,8 @@ function exporterLabel(exporter: Project['exporter']): string {
   }
 }
 
+const sheetKey = (id: string) => `sheet:${id}`;
+
 export function App() {
   const { project, error } = useProject();
   if (!project) {
@@ -84,6 +104,13 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [showProperties, setShowProperties] = useState(() => window.matchMedia('(min-width: 901px)').matches);
   const [cameras, setCameras] = useState<Record<string, Camera>>({});
+  const [selection, setSelection] = useState<Selection | null>(null);
+  /** Waits here until the view it is for is on screen. */
+  const [focus, setFocus] = useState<(Focus & { key: string }) | null>(null);
+  const readSchematic = useDetails<SchematicDetails>(schematic.details);
+  const readBoard = useDetails<BoardDetails>(board.details);
+  const documents = { schematic: readSchematic.details, board: readBoard.details };
+  const net = netOf(selection, documents, view);
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
   const shown = chosen ?? shownAtFirst(board.items);
@@ -100,16 +127,51 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   let key = 'board';
   let label = 'Board';
   let pictures: Picture[] = [];
+  let area: ViewBox | null = null;
   if (view === 'schematic' && sheet) {
-    key = `sheet:${sheet.id}`;
+    key = sheetKey(sheet.id);
+    area = sheet.viewBox;
     label = `Sheet ${sheet.name}`;
     if (sheet.asset) pictures = [{ id: sheet.id, src: assetUrl(sheet.asset), label }];
   } else if (view === 'board') {
+    area = board.items.find((l) => l.asset)?.viewBox ?? null;
     pictures = bottomFirst(board.items).flatMap((l) =>
       l.asset && shown.has(l.id) ? [{ id: l.id, src: assetUrl(l.asset), label: l.name }] : [],
     );
   }
   const onCamera = useCallback((camera: Camera) => setCameras((all) => ({ ...all, [key]: camera })), [key]);
+
+  const onFocused = useCallback(() => setFocus(null), []);
+
+  const show: Show = ({ view, sheet, box, room }) => {
+    setView(view);
+    if (sheet) setSheetId(sheet);
+    if (box) setFocus({ key: view === 'board' ? 'board' : sheetKey(sheet ?? ''), box, room });
+  };
+  const picking = {
+    selection,
+    onPart: (part: Part) => {
+      setSelection(selectPart(part));
+      show({ view, sheet: view === 'schematic' ? sheet?.id : undefined, box: partBox(part), room: 5 });
+    },
+    onNet: (name: string) => setSelection({ kind: 'net', name }),
+  };
+  const held = sheet && documents.schematic?.sheets[sheet.id];
+  const onPick = (at: Point, reach: number) => {
+    if (view === 'board') {
+      if (documents.board) setSelection(pickOnBoard(documents.board, shown, at, reach));
+    } else if (documents.schematic && held) {
+      setSelection(pickOnSheet(held, documents.schematic.nets, at, reach));
+    }
+  };
+  const netIn = (nets: string[]) => (net === null ? -1 : nets.indexOf(net));
+  let overlay = null;
+  if (selection && view === 'board' && documents.board) {
+    const index = netIn(documents.board.nets);
+    overlay = <BoardOverlay board={documents.board} net={index} selection={selection} shown={shown} />;
+  } else if (selection && view === 'schematic' && documents.schematic && held) {
+    overlay = <SheetOverlay held={held} net={netIn(documents.schematic.nets)} selection={selection} />;
+  }
 
   let empty: string | null = null;
   if (status.state !== 'ready') empty = describe(status, view === 'schematic' ? 'schematic' : 'board');
@@ -117,7 +179,12 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   else if (pictures.length === 0) empty = 'Choose a layer to show.';
 
   return (
-    <div className={showActivity || showProperties ? 'app with-side' : 'app'}>
+    <div
+      className={showActivity || showProperties || selection ? 'app with-side' : 'app'}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') setSelection(null);
+      }}
+    >
       <header>
         <strong className="brand">Tamra</strong>
         <span className="project">{project.name}</span>
@@ -186,7 +253,12 @@ function Workspace({ project, error }: { project: Project; error: string | null 
         ) : (
           <Canvas
             key={key}
-            className={view}
+            className={net === null ? view : `${view} dimmed`}
+            area={area}
+            overlay={overlay}
+            onPick={onPick}
+            focus={focus?.key === key ? focus : null}
+            onFocused={onFocused}
             label={label}
             pictures={pictures}
             camera={cameras[key]}
@@ -195,13 +267,24 @@ function Workspace({ project, error }: { project: Project; error: string | null 
         )}
       </main>
 
-      {(showActivity || showProperties) && (
+      {(showActivity || showProperties || selection) && (
         <div className="side">
+          {selection && (
+            <Selected
+              selection={selection}
+              net={net}
+              view={view}
+              documents={documents}
+              sheets={schematic.items}
+              onSelect={setSelection}
+              onShow={show}
+            />
+          )}
           {showProperties &&
             (view === 'schematic' ? (
-              <SheetProperties section={schematic} sheet={sheet} onSheet={setSheetId} />
+              <SheetProperties read={readSchematic} section={schematic} sheet={sheet} onSheet={setSheetId} {...picking} />
             ) : (
-              <BoardProperties section={board} />
+              <BoardProperties read={readBoard} section={board} {...picking} />
             ))}
           {showActivity && <ActivityList live={project.live} onShow={setView} />}
         </div>

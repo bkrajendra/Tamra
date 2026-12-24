@@ -1182,6 +1182,7 @@ name = "tamra-kicad"
 version = "0.1.0"
 dependencies = [
  "kicad-cli-runner",
+ "kicad-domain",
  "kicad-sexpr",
  "serde",
  "serde_json",
