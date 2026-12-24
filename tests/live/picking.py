@@ -85,7 +85,7 @@ def main():
         for part in (p for s in held for p in s["parts"]):
             symbols.setdefault(part["links"][0], []).append(part)
         linked = [(f, symbols.get(f["links"][0], [])) for f in board["parts"] if f["links"]]
-        check("each footprint has one symbol", all(len(s) == 1 for _, s in linked), f"{len(linked)} footprints")
+        check("each footprint has one symbol", linked and all(len(s) == 1 for _, s in linked), f"{len(linked)} footprints")
         check("with the same reference", all(s and s[0]["reference"] == f["reference"] for f, s in linked))
 
         name = lambda document, pin: None if pin["net"] is None else document["nets"][pin["net"]]

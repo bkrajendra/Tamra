@@ -110,7 +110,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const readSchematic = useDetails<SchematicDetails>(schematic.details);
   const readBoard = useDetails<BoardDetails>(board.details);
   const documents = { schematic: readSchematic.details, board: readBoard.details };
-  const net = netOf(selection, documents);
+  const net = netOf(selection, documents, view);
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
   const shown = chosen ?? shownAtFirst(board.items);

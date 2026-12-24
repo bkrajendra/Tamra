@@ -383,7 +383,8 @@ impl State {
         nets::name(&mut details, netlist.as_ref());
         self.schematic.set_details(&snapshot, &Details::Schematic(details));
         *self.netlist.lock().unwrap() = LastNetlist {
-            snapshot: Some(snapshot),
+            // Asked again at the next occasion where there was no answer.
+            snapshot: netlist.is_some().then_some(snapshot),
             netlist,
         };
     }

@@ -131,13 +131,18 @@ fn on_segment(p: Point, a: Point, b: Point) -> bool {
 
 /// Replaces the group numbers in `details` by nets. Without a netlist nothing has a net.
 pub fn name(details: &mut SchematicDetails, netlist: Option<&Netlist>) {
-    let mut of_pin: HashMap<(&str, &str), String> = HashMap::new();
+    // `None` for parts that share a reference, such as those without a number yet, on different nets.
+    let mut of_pin: HashMap<(&str, &str), Option<String>> = HashMap::new();
     for net in netlist.map(|n| n.nets.as_slice()).unwrap_or_default() {
         for node in &net.nodes {
-            of_pin.insert((&node.reference, &node.pin), unescaped(&net.name));
+            let name = unescaped(&net.name);
+            of_pin
+                .entry((&node.reference, &node.pin))
+                .and_modify(|known| *known = known.take().filter(|known| *known == name))
+                .or_insert_with(|| Some(name.clone()));
         }
     }
-    let names: BTreeSet<String> = of_pin.values().cloned().collect();
+    let names: BTreeSet<String> = of_pin.values().flatten().cloned().collect();
     details.nets = names.into_iter().collect();
     let index: HashMap<&str, usize> = details.nets.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
 
@@ -147,7 +152,7 @@ pub fn name(details: &mut SchematicDetails, netlist: Option<&Netlist>) {
         for pin in &mut part.pins {
             let known = of_pin
                 .get(&(part.reference.as_str(), pin.number.as_str()))
-                .map(|name| index[name.as_str()]);
+                .and_then(|name| Some(index[name.as_deref()?]));
             let group = std::mem::replace(&mut pin.net, known);
             if let (Some(group), Some(net)) = (group, known) {
                 let agreed = of_group.entry(group).or_insert(Some(net));

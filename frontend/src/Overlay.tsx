@@ -42,7 +42,7 @@ function PadShape({ pin, className }: { pin: Pin; className: string }) {
       y={y - height / 2}
       width={width}
       height={height}
-      rx={pin.pad.round ? Math.min(width, height) / 2 : 0}
+      rx={pin.pad.cornerMm}
       transform={`rotate(${-pin.pad.rotationDeg} ${x} ${y})`}
     />
   );
@@ -77,7 +77,7 @@ export function BoardOverlay({ board, net, selection, shown }: BoardProps) {
         <PadShape key={i} className="picked-copper" pin={p} />
       ))}
       {board.vias
-        .filter((v) => v.net === net)
+        .filter((v) => v.net === net && v.layers.some((l) => shown.has(l)))
         .map((v, i) => (
           <circle key={i} className="picked-copper" cx={v.atMm[0]} cy={v.atMm[1]} r={v.diameterMm / 2} />
         ))}

@@ -82,6 +82,8 @@ pub struct Track {
 #[serde(rename_all = "camelCase")]
 pub struct Via {
     pub net: Option<usize>,
+    /// The copper layers it is on.
+    pub layers: Vec<String>,
     pub at_mm: [f64; 2],
     pub diameter_mm: f64,
 }
@@ -139,7 +141,8 @@ pub struct Pad {
     pub size_mm: [f64; 2],
     /// Counter-clockwise.
     pub rotation_deg: f64,
-    pub round: bool,
+    /// The radius of its corners.
+    pub corner_mm: f64,
     /// The copper layers it is on.
     pub layers: Vec<String>,
 }

@@ -79,7 +79,7 @@ export interface Pin {
   net: NetIndex;
   atMm: Point;
   /** Only for a footprint's. */
-  pad: { sizeMm: Point; rotationDeg: number; round: boolean; layers: string[] } | null;
+  pad: { sizeMm: Point; rotationDeg: number; cornerMm: number; layers: string[] } | null;
 }
 
 export interface Part {
@@ -130,7 +130,7 @@ export interface BoardDetails {
   copperLayers: number;
   nets: string[];
   tracks: Track[];
-  vias: { net: NetIndex; atMm: Point; diameterMm: number }[];
+  vias: { net: NetIndex; layers: string[]; atMm: Point; diameterMm: number }[];
   zones: number;
   fills: { net: NetIndex; layer: string; points: Point[] }[];
   parts: Part[];

@@ -45,17 +45,19 @@ export function area(corners: Point[]): number {
   return Math.abs(twice) / 2;
 }
 
-/** How far `p` is outside the pad; 0 in it. Pads are taken as rectangles. */
+/** How far `p` is outside the pad; 0 in it. Pads are taken as rectangles, with round corners where they have them. */
 export function distanceToPad(p: Point, pin: Pin): number {
   if (!pin.pad) return near(p, pin.atMm);
   const turn = (pin.pad.rotationDeg * Math.PI) / 180;
   const [dx, dy] = [p[0] - pin.atMm[0], p[1] - pin.atMm[1]];
-  const x = Math.abs(dx * Math.cos(turn) - dy * Math.sin(turn)) - pin.pad.sizeMm[0] / 2;
-  const y = Math.abs(dx * Math.sin(turn) + dy * Math.cos(turn)) - pin.pad.sizeMm[1] / 2;
-  return Math.hypot(Math.max(0, x), Math.max(0, y));
+  const corner = pin.pad.cornerMm;
+  const x = Math.abs(dx * Math.cos(turn) - dy * Math.sin(turn)) - pin.pad.sizeMm[0] / 2 + corner;
+  const y = Math.abs(dx * Math.sin(turn) + dy * Math.cos(turn)) - pin.pad.sizeMm[1] / 2 + corner;
+  return Math.max(0, Math.hypot(Math.max(0, x), Math.max(0, y)) - corner);
 }
 
 interface Arc {
+  centre: Point;
   radius: number;
   /** Clockwise on screen. */
   sweep: boolean;
@@ -67,8 +69,13 @@ function arc(a: Point, b: Point, c: Point): Arc | null {
   const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   const [ab, bc, ca] = [near(a, b), near(b, c), near(c, a)];
   if (Math.abs(cross) < 1e-9) return null;
+  const [toB, toC] = [ab * ab, ca * ca];
+  const centre: Point = [
+    a[0] + ((c[1] - a[1]) * toB - (b[1] - a[1]) * toC) / (2 * cross),
+    a[1] + ((b[0] - a[0]) * toC - (c[0] - a[0]) * toB) / (2 * cross),
+  ];
   // The angle at `b` is less than a right one when the arc is more than half a circle.
-  return { radius: (ab * bc * ca) / (2 * Math.abs(cross)), sweep: cross > 0, large: ab * ab + bc * bc > ca * ca };
+  return { centre, radius: (ab * bc * ca) / (2 * Math.abs(cross)), sweep: cross > 0, large: ab * ab + bc * bc > ca * ca };
 }
 
 export function trackPath({ points }: Track): string {
@@ -89,10 +96,23 @@ export function trackLength({ points }: Track): number {
   return bend.radius * (bend.large ? 2 * Math.PI - angle : angle);
 }
 
+const crossing = (a: Point, b: Point, c: Point) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
 export function distanceToTrack(p: Point, { points, widthMm }: Track): number {
-  let least = Infinity;
-  points.slice(1).forEach((end, i) => {
-    least = Math.min(least, distanceToLine(p, points[i] as Point, end));
-  });
+  const [a, b, c] = points;
+  if (!a || !b) return Infinity;
+  const end = c ?? b;
+  const bend = c && arc(a, b, c);
+  let least: number;
+  if (!bend) {
+    least = distanceToLine(p, a, end);
+  } else {
+    const { centre, radius } = bend;
+    const out = near(p, centre);
+    const on: Point = out === 0 ? b : [0, 1].map((i) => centre[i]! + ((p[i]! - centre[i]!) * radius) / out) as Point;
+    // The arc is what lies on the same side of its ends as its middle.
+    const along = crossing(a, end, on) * crossing(a, end, b) >= 0;
+    least = along ? Math.abs(out - radius) : Math.min(near(p, a), near(p, end));
+  }
   return Math.max(0, least - widthMm / 2);
 }

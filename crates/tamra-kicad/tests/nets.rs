@@ -101,7 +101,9 @@ fn write(dir: &Path) {
           (fp_rect (start -2 -1) (end 2 1) (layer "F.CrtYd"))
           (pad "1" smd roundrect (at -1 0 90) (size 0.8 0.9) (layers "F.Cu" "F.Mask") (net "/A{slash}B") (pinfunction "IN"))
           (pad "2" thru_hole circle (at 1 0 90) (size 1.5 1.5) (drill 0.8) (layers "*.Cu") (net "GND")))
-        (footprint "Logo:X" (layer "F.Cu") (uuid "f2") (at 5 5) (property "Reference" "X1" (at 0 0 0)))
+        (footprint "Logo:X" (layer "F.Cu") (uuid "f2") (at 5 5 90) (property "Reference" "X1" (at 0 0 0))
+          (fp_text user "far away" (at 50 50) (layer "F.SilkS"))
+          (fp_poly (pts (xy 0 0) (xy 3 0) (xy 3 1)) (layer "F.SilkS")) (fp_circle (center 0 0) (end 1 0) (layer "F.SilkS")))
         (segment (start 20 31) (end 30 31) (width 0.25) (layer "F.Cu") (net "/A{slash}B") (uuid "t1"))
         (arc (start 30 31) (mid 32 32) (end 33 34) (width 0.25) (layer "F.Cu") (net "/A{slash}B") (uuid "t2"))
         (via (at 33 34) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "GND") (uuid "v1"))
@@ -184,6 +186,12 @@ fn no_net_is_given_where_kicad_does_not_agree() {
     let pin = part(&details, "/root/s2", "r2").pins[0].net.unwrap();
     assert_eq!(details.nets[pin], "/OTHER", "KiCad's word on a pin stands");
 
+    // Two parts with one reference: nobody can tell whose pin the netlist means.
+    let (mut details, _) = read();
+    let twice = NETLIST.replacen("(nets", r#"(nets (net (name "/OTHER") (node (ref "R3") (pin "1")))"#, 1);
+    nets::name(&mut details, Some(&Netlist::parse(&twice).unwrap()));
+    assert_eq!(part(&details, "/root/s2", "r2").pins[0].net, None);
+
     let (mut details, _) = read();
     nets::name(&mut details, None);
     assert!(details.nets.is_empty());
@@ -224,12 +232,15 @@ fn copper_has_its_place_and_net() {
     assert_eq!((one.at_mm, one.net, one.name.as_str()), ([20.0, 31.0], Some(0), "IN"));
     let (a, b) = (one.pad.as_ref().unwrap(), two.pad.as_ref().unwrap());
     assert_eq!(
-        (a.size_mm, a.round, &a.layers[..]),
-        ([0.8, 0.9], false, &["F.Cu".to_owned()][..])
+        (a.size_mm, a.corner_mm, &a.layers[..]),
+        ([0.8, 0.9], 0.2, &["F.Cu".to_owned()][..])
     );
-    assert_eq!((b.round, b.layers.len()), (true, 2));
+    assert_eq!((b.corner_mm, b.layers.len()), (0.75, 2));
     assert_eq!(board.tracks[0].points, [[20.0, 31.0], [30.0, 31.0]]);
     assert_eq!(board.tracks[1].points, [[30.0, 31.0], [32.0, 32.0], [33.0, 34.0]]);
     assert_eq!((board.vias[0].net, board.vias[0].diameter_mm), (Some(1), 0.6));
+    assert_eq!(board.vias[0].layers, ["F.Cu", "B.Cu"]);
+    // A logo has no courtyard or pads, only its shapes.
+    assert_eq!(board.parts[1].outline, [[4.0, 6.0], [4.0, 2.0], [6.0, 2.0], [6.0, 6.0]]);
     assert_eq!((board.fills[0].net, board.fills[0].points.len()), (Some(1), 5));
 }

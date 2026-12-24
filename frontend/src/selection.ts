@@ -33,8 +33,8 @@ export interface OnSheet {
 export const partsOf = (schematic: SchematicDetails | null): OnSheet[] =>
   Object.entries(schematic?.sheets ?? {}).flatMap(([sheet, held]) => held.parts.map((part) => ({ sheet, part })));
 
-/** The net that is picked, by itself or with a pin. */
-export function netOf(selection: Selection | null, { schematic, board }: Documents): string | null {
+/** The net that is picked, by itself or with a pin. For a pin, the document in view has the first word. */
+export function netOf(selection: Selection | null, { schematic, board }: Documents, view: 'schematic' | 'board'): string | null {
   if (selection?.kind === 'net') return selection.name;
   if (!selection?.pin) return null;
   const of = (parts: Part[], nets: string[]) => {
@@ -42,10 +42,9 @@ export function netOf(selection: Selection | null, { schematic, board }: Documen
     const net = pins.find((p) => p.number === selection.pin && p.net !== null)?.net;
     return net == null ? null : (nets[net] ?? null);
   };
-  return (
-    (board && of(board.parts, board.nets)) ??
-    (schematic && of(partsOf(schematic).map((p) => p.part), schematic.nets))
-  );
+  const onBoard = board && of(board.parts, board.nets);
+  const onSheets = schematic && of(partsOf(schematic).map((p) => p.part), schematic.nets);
+  return view === 'board' ? (onBoard ?? onSheets) : (onSheets ?? onBoard);
 }
 
 function nearest<T>(items: Iterable<T>, distance: (item: T) => number, limit: number): T | null {
@@ -94,13 +93,14 @@ export function pickOnBoard(board: BoardDetails, shown: Set<string>, at: Point, 
       .map(({ item }) => item);
   const pads = visible(pinsOf(board.parts), ({ pin }) => pin.pad?.layers ?? []);
   const tracks = visible(board.tracks, (t) => [t.layer]);
+  const vias = visible(board.vias, (v) => v.layers);
   // What is right under the pointer comes before anything beside it.
   for (const limit of [0, reach]) {
     const pad = nearest(pads, ({ pin }) => distanceToPad(at, pin), limit);
     if (pad) return selectPart(pad.part, pad.pin);
     const toVia = (v: BoardDetails['vias'][number]) =>
       Math.max(0, Math.hypot(at[0] - v.atMm[0], at[1] - v.atMm[1]) - v.diameterMm / 2);
-    const via = nearest(board.vias, toVia, limit);
+    const via = nearest(vias, toVia, limit);
     if (via) return net(board.nets, via.net);
     const track = nearest(tracks, (t) => distanceToTrack(at, t), limit);
     if (track) return net(board.nets, track.net);
@@ -122,5 +122,6 @@ export function netBoxOnSheet(held: SheetDetails, index: number): Box | null {
 export function netBoxOnBoard(board: BoardDetails, index: number): Box | null {
   const tracks = board.tracks.filter((t) => t.net === index).flatMap((t) => t.points);
   const vias = board.vias.filter((v) => v.net === index).map((v) => v.atMm);
-  return boxOf([...tracks, ...vias, ...pinsOf(board.parts).flatMap(({ pin }) => (pin.net === index ? [pin.atMm] : []))]);
+  const fills = board.fills.filter((f) => f.net === index).flatMap((f) => f.points);
+  return boxOf([...tracks, ...vias, ...fills, ...pinsOf(board.parts).flatMap(({ pin }) => (pin.net === index ? [pin.atMm] : []))]);
 }

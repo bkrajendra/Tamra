@@ -54,6 +54,9 @@ pub struct Contents<T> {
     /// Its sheets or layers.
     pub items: Vec<T>,
     /// `None` when only the drawings can be shown.
+    /// A schematic's have the number of a group in place of each net, until [`nets::name`] ran.
+    ///
+    /// [`nets::name`]: crate::nets::name
     pub details: Option<Details>,
 }
 
@@ -513,7 +516,7 @@ fn board_details(text: &str, root: &Node) -> Option<Details> {
                     .map(str::to_owned)
                     .into_iter()
                     .collect(),
-                outline: footprint_area(&f),
+                outline: footprint_area(&f, node.copied()),
                 pins: pads(&f, node.copied(), &net),
                 fields: other_fields(fields.unwrap_or_default()),
                 id: f.id,
@@ -543,8 +546,13 @@ fn board_details(text: &str, root: &Node) -> Option<Details> {
             .collect(),
         layer: t.layer.clone(),
     });
+    let spans: HashMap<&str, Vec<String>> = root
+        .children("via")
+        .filter_map(|v| Some((v.child_text("uuid")?, between(&board.copper_layers, v.child("layers")?))))
+        .collect();
     let vias = board.vias.iter().map(|v| Via {
         net: net(&v.net),
+        layers: spans.get(v.id.as_str()).unwrap_or(&board.copper_layers).clone(),
         at_mm: mm(v.at),
         diameter_mm: v.diameter.to_mm(),
     });
@@ -573,14 +581,55 @@ fn board_details(text: &str, root: &Node) -> Option<Details> {
     }))
 }
 
-/// The courtyard turned with the footprint, else a box around its pads.
-fn footprint_area(f: &BoardFootprint) -> Vec<[f64; 2]> {
-    if let Some(r) = f.courtyard_local {
+/// The copper layers from one end of a via to the other.
+fn between(copper: &[String], ends: &Node) -> Vec<String> {
+    let place = |i| copper.iter().position(|l| Some(l.as_str()) == ends.arg_text(i));
+    match (place(0), place(1)) {
+        (Some(a), Some(b)) => copper[a.min(b)..=a.max(b)].to_vec(),
+        _ => copper.to_vec(),
+    }
+}
+
+/// The courtyard turned with the footprint, else a box around its pads, else one around its graphics.
+fn footprint_area(f: &BoardFootprint, node: Option<&Node>) -> Vec<[f64; 2]> {
+    let turned = |r: Rect| {
         let local = [r.min, Point::new(r.max.x, r.min.y), r.max, Point::new(r.min.x, r.max.y)];
-        return local.map(|p| mm(place_point(f.position, f.rotation_deg, p))).to_vec();
+        local.map(|p| mm(place_point(f.position, f.rotation_deg, p))).to_vec()
+    };
+    if let Some(courtyard) = f.courtyard_local {
+        return turned(courtyard);
     }
     let copper = f.pads.iter().filter_map(|p| p.copper()).reduce(Rect::union);
-    copper.map(corners).unwrap_or_default()
+    copper
+        .map(corners)
+        .or_else(|| graphics(node?).map(turned))
+        .unwrap_or_default()
+}
+
+/// A box around a footprint's lines and shapes, before it is turned. Curves count by their points.
+fn graphics(footprint: &Node) -> Option<Rect> {
+    let points = |shape: &Node| -> Vec<[f64; 2]> {
+        let of = |key| shape.child(key).and_then(place);
+        if let (Some([x, y]), Some([ex, ey])) = (of("center"), of("end")) {
+            let r = (ex - x).hypot(ey - y);
+            return vec![[x - r, y - r], [x + r, y + r]];
+        }
+        let corners = shape.child("pts").map(polygon).unwrap_or_default();
+        ["start", "mid", "end"]
+            .into_iter()
+            .filter_map(of)
+            .chain(corners)
+            .collect()
+    };
+    let shapes = footprint.items().iter().filter(|n| {
+        let head = n.head().unwrap_or_default();
+        head.starts_with("fp_") && !head.starts_with("fp_text")
+    });
+    shapes
+        .flat_map(points)
+        .filter_map(|[x, y]| Point::from_mm(x, y).ok())
+        .map(|p| Rect { min: p, max: p })
+        .reduce(Rect::union)
 }
 
 fn pads(f: &BoardFootprint, node: Option<&Node>, net: &impl Fn(&str) -> Option<usize>) -> Vec<Pin> {
@@ -600,7 +649,12 @@ fn pads(f: &BoardFootprint, node: Option<&Node>, net: &impl Fn(&str) -> Option<u
             pad: p.size.map(|(width, height)| Pad {
                 size_mm: [width.to_mm(), height.to_mm()],
                 rotation_deg: p.angle_deg,
-                round: node.is_some_and(|n| matches!(n.arg_text(2), Some("circle" | "oval"))),
+                corner_mm: width.to_mm().min(height.to_mm())
+                    * node.map_or(0.0, |n| match n.arg_text(2) {
+                        Some("circle" | "oval") => 0.5,
+                        Some("roundrect") => n.child_f64("roundrect_rratio").unwrap_or(0.25),
+                        _ => 0.0,
+                    }),
                 layers: p.layers.clone(),
             }),
         })
