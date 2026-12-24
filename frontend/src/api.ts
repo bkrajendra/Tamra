@@ -18,6 +18,23 @@ export interface Section<T> {
   snapshot: string | null;
   /** Where to read what the document holds. */
   details: string | null;
+  check: Check;
+}
+
+/** KiCad's ERC or DRC. Nothing is known until one has run. */
+export type Check =
+  | { state: 'notRun' }
+  | { state: 'running' }
+  | { state: 'done'; findings: string; errors: number; warnings: number; excluded: number; current: boolean }
+  | { state: 'failed'; message: string };
+
+export interface Finding {
+  severity: 'error' | 'warning' | 'excluded';
+  rule: string;
+  message: string;
+  /** The sheet's id, for a schematic. */
+  sheet: string | null;
+  items: { text: string; atMm: Point | null }[];
 }
 
 /** The area a drawing covers: left, top, width and height in the millimetres of the document. */
@@ -140,6 +157,13 @@ export async function readDetails<T>(id: string): Promise<T> {
   const response = await fetch(`/api/v1/details/${encodeURIComponent(id)}`);
   if (!response.ok) throw new Error(`the server answered ${response.status}`);
   return (await response.json()) as T;
+}
+
+/** Asks for KiCad's check of a document. How it goes comes with the project. */
+export async function runCheck(document: 'schematic' | 'board'): Promise<void> {
+  const response = await fetch(`/api/v1/checks/${document}`, { method: 'POST' });
+  // 409: it is running already.
+  if (!response.ok && response.status !== 409) throw new Error(`the server answered ${response.status}`);
 }
 
 /** Whether this browser may see the project: false when the address was opened without its key. */

@@ -3,6 +3,7 @@ import { ActivityList } from './ActivityList';
 import {
   assetUrl,
   type BoardDetails,
+  type Finding,
   type Part,
   type Point,
   type Project,
@@ -12,7 +13,8 @@ import {
   type ViewBox,
 } from './api';
 import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
-import type { Box } from './geometry';
+import { Checks, placesOf, FindingMarks } from './Checks';
+import { boxOf, type Box } from './geometry';
 import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
 import { BoardOverlay, SheetOverlay } from './Overlay';
@@ -82,6 +84,9 @@ function exporterLabel(exporter: Project['exporter']): string {
   }
 }
 
+const sectionOf = (view: View, project: Project): Section<unknown> =>
+  view === 'schematic' ? project.schematic : project.board;
+
 const sheetKey = (id: string) => `sheet:${id}`;
 
 export function App() {
@@ -110,11 +115,15 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const readSchematic = useDetails<SchematicDetails>(schematic.details);
   const readBoard = useDetails<BoardDetails>(board.details);
   const documents = { schematic: readSchematic.details, board: readBoard.details };
+  const [showChecks, setShowChecks] = useState(false);
+  const [finding, setFinding] = useState<Finding | null>(null);
+  const section = sectionOf(view, project);
+  const { check } = section;
+  const { details: found } = useDetails<{ findings: Finding[] }>(check.state === 'done' ? check.findings : null);
   const net = netOf(selection, documents, view);
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
   const shown = chosen ?? shownAtFirst(board.items);
-  const section: Section<unknown> = view === 'schematic' ? schematic : board;
   const { status } = section;
   const freshOf = {
     schematic: freshness(schematic, schematic.items.length > 1),
@@ -164,6 +173,14 @@ function Workspace({ project, error }: { project: Project; error: string | null 
       setSelection(pickOnSheet(held, documents.schematic.nets, at, reach));
     }
   };
+  const findings = showChecks && check.state === 'done' ? (found?.findings ?? []) : [];
+  const onFinding = (picked: Finding) => {
+    setFinding(picked);
+    const at = boxOf(placesOf(picked));
+    const around = view === 'board' ? 2 : 8;
+    const on = view === 'schematic' ? (picked.sheet ?? sheet?.id) : undefined;
+    show({ view, sheet: on, box: at && [at[0] - around, at[1] - around, at[2] + around, at[3] + around], room: 4 });
+  };
   const netIn = (nets: string[]) => (net === null ? -1 : nets.indexOf(net));
   let overlay = null;
   if (selection && view === 'board' && documents.board) {
@@ -173,6 +190,16 @@ function Workspace({ project, error }: { project: Project; error: string | null 
     overlay = <SheetOverlay held={held} net={netIn(documents.schematic.nets)} selection={selection} />;
   }
 
+  const here = findings.filter((f) => view === 'board' || f.sheet === sheet?.id);
+  if (here.length > 0) {
+    overlay = (
+      <>
+        {overlay}
+        <FindingMarks findings={here} picked={finding} old={check.state === 'done' && !check.current} />
+      </>
+    );
+  }
+
   let empty: string | null = null;
   if (status.state !== 'ready') empty = describe(status, view === 'schematic' ? 'schematic' : 'board');
   else if (view === 'schematic' && !sheet?.asset) empty = 'KiCad wrote no drawing that is certainly this sheet.';
@@ -180,7 +207,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
 
   return (
     <div
-      className={showActivity || showProperties || selection ? 'app with-side' : 'app'}
+      className={showActivity || showProperties || showChecks || selection ? 'app with-side' : 'app'}
       onKeyDown={(e) => {
         if (e.key === 'Escape') setSelection(null);
       }}
@@ -220,6 +247,9 @@ function Workspace({ project, error }: { project: Project; error: string | null 
           onClick={() => setShowProperties(!showProperties)}
         >
           Properties
+        </button>
+        <button type="button" className="toggle" aria-pressed={showChecks} onClick={() => setShowChecks(!showChecks)}>
+          Checks
         </button>
       </header>
 
@@ -267,7 +297,7 @@ function Workspace({ project, error }: { project: Project; error: string | null 
         )}
       </main>
 
-      {(showActivity || showProperties || selection) && (
+      {(showActivity || showProperties || showChecks || selection) && (
         <div className="side">
           {selection && (
             <Selected
@@ -278,6 +308,17 @@ function Workspace({ project, error }: { project: Project; error: string | null 
               sheets={schematic.items}
               onSelect={setSelection}
               onShow={show}
+            />
+          )}
+          {showChecks && (
+            <Checks
+              key={view}
+              view={view}
+              check={check}
+              findings={findings}
+              sheets={schematic.items}
+              picked={finding}
+              onPick={onFinding}
             />
           )}
           {showProperties &&

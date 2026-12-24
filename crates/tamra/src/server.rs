@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The browser's side: the embedded web interface and the read-only API behind it.
+//! The browser's side: the embedded web interface and the API behind it, which changes nothing in the project.
 //!
 //! The server listens on loopback, but any page open in the user's browser can send requests there.
 //! So the API needs a cookie that only the printed address hands out, and every request must name
@@ -13,10 +13,12 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
+
+use tamra_core::bridge::Document;
 
 use crate::bridge::{self, Bridge};
 use crate::render::State;
@@ -76,6 +78,7 @@ pub fn router(state: Arc<State>, port: u16, token: String, bridge: Bridge) -> Ro
         .route("/updates", get(updates))
         .route("/assets/{id}", get(asset))
         .route("/details/{id}", get(details))
+        .route("/checks/{document}", post(check))
         .with_state(state)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -108,6 +111,16 @@ async fn guard(Shared(access): Shared<Arc<Access>>, request: Request, next: Next
 }
 
 async fn require_cookie(Shared(access): Shared<Arc<Access>>, request: Request, next: Next) -> Response {
+    // Another port of this machine counts as the same site, so its pages could send the cookie along.
+    let headers = request.headers();
+    let origin = headers.get(header::ORIGIN).map(|o| o.to_str().unwrap_or_default());
+    let host = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or_default();
+    if origin.is_some_and(|o| o != format!("http://{host}")) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if access.signed_in(request.headers()) {
         next.run(request).await
     } else {
@@ -188,6 +201,15 @@ async fn details(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> R
     match state.details(&id) {
         Some(json) => ([(header::CONTENT_TYPE, "application/json")], json.to_string()).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Starts KiCad's check of a document. What it finds comes with the project's view.
+async fn check(Shared(state): Shared<Arc<State>>, Path(document): Path<Document>) -> StatusCode {
+    if state.want_check(document) {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::CONFLICT
     }
 }
 
@@ -596,6 +618,70 @@ exit 0
         assert_eq!(read("schematic").await["sheets"][id]["paper"], "A4 landscape");
         assert_eq!(read("schematic").await["nets"], json!([]), "a net without pins is none");
         drawing.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_runs_when_asked_and_goes_out_of_date_with_the_design() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        let report = r#"{"coordinate_units":"mm","kicad_version":"11","violations":[{"type":"clearance",
+            "severity":"error","description":"Too close","items":[{"description":"Track","pos":{"x":1,"y":2},"uuid":"u"}]}]}"#;
+        let arm = "drc) report=1;;\n    netlist)";
+        let script = TITLES.replace("netlist)", arm).replace(
+            "grep -q broken",
+            &format!("[ -z \"$report\" ] || {{ echo '{report}' > \"$out\"; exit 0; }}\ngrep -q broken"),
+        );
+        write_script(&cli, &script);
+        let project = copied(dir.path());
+        let s = opened(&project);
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let checking = tokio::spawn(crate::render::keep_checked(s.clone()));
+        let first = settled(&s).await;
+        assert_eq!(
+            first["board"]["check"]["state"], "notRun",
+            "nothing is claimed before a check"
+        );
+
+        let path = "/api/v1/checks/board";
+        let cookie = ("cookie", "tamra_4100=secret");
+        assert_eq!(post(&s, path, &[], json!({})).await.0, StatusCode::UNAUTHORIZED);
+        let foreign = [cookie, ("origin", "http://127.0.0.1:9999")];
+        assert_eq!(post(&s, path, &foreign, json!({})).await.0, StatusCode::FORBIDDEN);
+        assert!(!s.view().board.check.is_running());
+        let own = [cookie, ("origin", "http://127.0.0.1:4100")];
+        assert_eq!(post(&s, path, &own, json!({})).await.0, StatusCode::ACCEPTED);
+        assert_eq!(post(&s, path, &own, json!({})).await.0, StatusCode::CONFLICT);
+        let mut changes = s.changes();
+        let wait = async {
+            while s.view().board.check.is_running() {
+                changes.changed().await.unwrap();
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), wait)
+            .await
+            .unwrap();
+        let done = serde_json::to_value(s.view()).unwrap();
+        let check = &done["board"]["check"];
+        assert_eq!(
+            (&check["errors"], &check["current"]),
+            (&json!(1), &json!(true)),
+            "{check}"
+        );
+        assert_eq!(done["schematic"]["check"]["state"], "notRun");
+        let found = s.details(check["findings"].as_str().unwrap()).unwrap();
+        assert!(found.contains("Too close"));
+
+        // DRC compares with the schematic, so a change there counts too.
+        let sheet = project.join("channel.kicad_sch");
+        let text = std::fs::read_to_string(&sheet).unwrap();
+        std::fs::write(&sheet, text.replace("IN", "OUT")).unwrap();
+        s.files_changed();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let later = settled(&s).await;
+        assert_eq!(later["board"]["check"]["current"], false);
+        drawing.abort();
+        checking.abort();
     }
 
     #[cfg(unix)]

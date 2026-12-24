@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::bridge::{Document, Outcome};
+use crate::checks::Check;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +45,8 @@ pub struct Section<T> {
     pub snapshot: Option<String>,
     /// The asset id of what the document holds, as JSON (see [`crate::details`]).
     pub details: Option<String>,
+    /// KiCad's ERC of the schematic, or its DRC of the board.
+    pub check: Check,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -3,17 +3,19 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tamra_core::bridge::Document;
+use tamra_core::checks::{Check, Findings};
 use tamra_core::details::Details;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
-use tamra_kicad::{export, nets, Contents, KicadInstall, Loaded, Netlist, Project};
+use tamra_kicad::{checks, export, nets, Contents, KicadInstall, Loaded, Netlist, Project};
 use tempfile::TempDir;
 use tokio::sync::{watch, Notify};
 
+use crate::checks::{Checks, Design};
 use crate::live::Live;
 
 /// How often to look for design tools that went silent.
@@ -21,14 +23,18 @@ const CHECK: Duration = Duration::from_secs(5);
 
 /// The files that a schematic's drawings and nets depend on.
 const SCHEMATIC_FILES: [&str; 2] = ["kicad_sch", "kicad_pro"];
+/// The same for a board.
+const BOARD_FILES: [&str; 3] = ["kicad_pcb", "kicad_pro", "kicad_dru"];
 
 pub struct State {
     project: Project,
     /// `None` until KiCad has been looked for.
     exporter: RwLock<Option<Exporter>>,
+    install: OnceLock<KicadInstall>,
     schematic: Slot<SheetView>,
     board: Slot<LayerView>,
     netlist: Mutex<LastNetlist>,
+    checks: Checks,
     live: Mutex<Live>,
     redraw: Notify,
     /// Counts changes to what [`State::view`] returns.
@@ -109,6 +115,7 @@ impl<T: Item> Slot<T> {
                 unsaved: false,
                 snapshot: None,
                 details: None,
+                check: Check::NotRun,
             },
             assets: HashMap::new(),
             previous: HashMap::new(),
@@ -236,6 +243,7 @@ impl<T: Item> Slot<T> {
             unsaved: source.unsaved,
             snapshot: Some(source.snapshot),
             details: shown.details.as_ref().map(|(id, _)| id.clone()),
+            check: Check::NotRun,
         };
     }
 }
@@ -272,7 +280,7 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
 }
 
 /// A name for content, made from all of its parts.
-fn short_hash(parts: &[&[u8]]) -> String {
+pub fn short_hash(parts: &[&[u8]]) -> String {
     let mut hash = Sha256::new();
     for part in parts {
         hash.update(part);
@@ -290,9 +298,11 @@ impl State {
         Self {
             project,
             exporter: RwLock::new(None),
+            install: OnceLock::new(),
             schematic: Slot::new(&loaded.sheets),
             board: Slot::new(&loaded.layers),
             netlist: Mutex::default(),
+            checks: Checks::default(),
             live: Mutex::default(),
             redraw: Notify::new(),
             changed: watch::Sender::new(0),
@@ -308,11 +318,15 @@ impl State {
                 live.view(),
             )
         };
+        let (mut schematic, mut board) = (self.schematic.view(schematic), self.board.view(board));
+        let design: Design = [schematic.snapshot.clone(), board.snapshot.clone()];
+        schematic.check = self.checks.view(Document::Schematic, &design);
+        board.check = self.checks.view(Document::Board, &design);
         ProjectView {
             name: self.project.name.clone(),
             exporter: self.exporter.read().unwrap().clone().unwrap_or(Exporter::Searching),
-            schematic: self.schematic.view(schematic),
-            board: self.board.view(board),
+            schematic,
+            board,
             live,
         }
     }
@@ -328,9 +342,57 @@ impl State {
         Some(tokio::fs::read(&drawing.path).await)
     }
 
-    /// What a document holds, as JSON.
+    /// What a document holds, or what a check of it found, as JSON.
     pub fn details(&self, id: &str) -> Option<Arc<str>> {
-        self.schematic.details(id).or_else(|| self.board.details(id))
+        let details = self.schematic.details(id).or_else(|| self.board.details(id));
+        details.or_else(|| self.checks.findings(id))
+    }
+
+    /// Has KiCad check a document. Returns false if it does so already.
+    pub fn want_check(&self, document: Document) -> bool {
+        let new = self.checks.want(document);
+        notify(&self.changed);
+        new
+    }
+
+    /// Checks the project as it is now, with the changes that are not saved.
+    async fn check(&self, document: Document) -> Result<(Findings, Design), String> {
+        let install = self
+            .install
+            .get()
+            .ok_or("KiCad is needed for this, and was not found.")?;
+        let unsaved = self.live.lock().unwrap().unsaved();
+        let project = self.project.clone();
+        let loaded = tokio::task::spawn_blocking(move || project.load(&unsaved))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let usable = |contents: Option<Option<&String>>, what: &str| match contents {
+            Some(None) => Ok(()),
+            Some(Some(message)) => Err(message.clone()),
+            None => Err(format!("This project has no {what}.")),
+        };
+        let out = tempfile::Builder::new()
+            .prefix("tamra-out-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let sheets = loaded.sheets.as_ref().map(|s| s.as_ref().err());
+        let findings = match document {
+            Document::Schematic => {
+                usable(sheets, "schematic")?;
+                checks::erc(install, &loaded.schematic_path(), out.path()).await?
+            }
+            Document::Board => {
+                usable(loaded.layers.as_ref().map(|l| l.as_ref().err()), "board")?;
+                checks::drc(install, &loaded.board_path(), sheets == Some(None), out.path()).await?
+            }
+        };
+        let hash = |there: bool, files: &[&str]| there.then(|| loaded.snapshot.hash(files));
+        let design = [
+            hash(loaded.sheets.is_some(), &SCHEMATIC_FILES),
+            hash(loaded.layers.is_some(), &BOARD_FILES),
+        ];
+        Ok((findings, design))
     }
 
     /// Has the project read again, and drawn where it changed.
@@ -425,7 +487,7 @@ impl State {
             "board",
             Source {
                 contents: &loaded.layers,
-                snapshot: loaded.snapshot.hash(&["kicad_pcb", "kicad_pro", "kicad_dru"]),
+                snapshot: loaded.snapshot.hash(&BOARD_FILES),
                 unsaved: unsaved.board.is_some(),
             },
             &self.changed,
@@ -465,12 +527,31 @@ pub async fn keep_drawn(state: Arc<State>, configured: Vec<PathBuf>) {
         name: "KiCad".into(),
         version: install.version.full.clone(),
     });
+    let install = state.install.get_or_init(|| install);
     notify(&state.changed);
 
     loop {
-        state.draw(&install).await;
+        state.draw(install).await;
         // Changes that came while drawing are waiting here as one.
         state.redraw.notified().await;
+    }
+}
+
+/// Runs the checks that are asked for. Runs until dropped.
+pub async fn keep_checked(state: Arc<State>) {
+    loop {
+        let document = state.checks.next().await;
+        let started = Instant::now();
+        let result = state.check(document).await;
+        match &result {
+            Ok((found, _)) => {
+                let ms = started.elapsed().as_millis() as u64;
+                tracing::info!(?document, ms, found = found.findings.len(), "checked");
+            }
+            Err(message) => tracing::warn!(?document, message, "the check did not run"),
+        }
+        state.checks.finish(document, result);
+        notify(&state.changed);
     }
 }
 

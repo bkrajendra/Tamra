@@ -39,8 +39,8 @@ Parts are listed with their properties. Selecting them on the drawing came with 
 
 In four parts, each a pull request:
 
-1. Selection, net highlighting and cross-probing. Built, waits for review.
-2. ERC and DRC results.
+1. Selection, net highlighting and cross-probing. Done.
+2. ERC and DRC results. Built, waits for review.
 3. The 3D view.
 4. Builds for macOS, Windows and Linux.
 
