@@ -5,6 +5,22 @@ const SHOWN_AT_FIRST = new Set(['F.Cu', 'B.Cu', 'F.SilkS', 'Edge.Cuts']);
 export const shownAtFirst = (layers: Layer[]) =>
   new Set(layers.filter((l) => l.asset && SHOWN_AT_FIRST.has(l.id)).map((l) => l.id));
 
+/** Choices of layers that people switch between, each with what is drawn of it. */
+export function presets(layers: Layer[]): { label: string; ids: Set<string> }[] {
+  const of = (wanted: (l: Layer) => boolean) => new Set(layers.filter((l) => l.asset && wanted(l)).map((l) => l.id));
+  const outline = (l: Layer) => l.id === 'Edge.Cuts';
+  return [
+    { label: 'Default', ids: shownAtFirst(layers) },
+    { label: 'Front', ids: of((l) => l.id.startsWith('F.') || outline(l)) },
+    { label: 'Back', ids: of((l) => l.id.startsWith('B.') || outline(l)) },
+    { label: 'Copper', ids: of((l) => l.copper || outline(l)) },
+    { label: 'All', ids: of(() => true) },
+    { label: 'None', ids: new Set<string>() },
+  ];
+}
+
+export const sameLayers = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+
 /** Height in the stack seen from the top: back, inner copper from the lowest up, front, outline. */
 function height(id: string): number {
   if (id === 'Edge.Cuts') return 1000;

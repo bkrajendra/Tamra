@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use tamra_core::bridge::Document;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
-use tamra_kicad::{export, KicadInstall, Loaded, Project};
+use tamra_kicad::{export, Contents, KicadInstall, Loaded, Project};
 use tempfile::TempDir;
 use tokio::sync::{watch, Notify};
 
@@ -39,6 +39,9 @@ struct Shown<T> {
     assets: HashMap<String, Drawing>,
     /// The ones shown before, which a browser may still be asking for.
     previous: HashMap<String, Drawing>,
+    /// What the document holds, as JSON, by asset id.
+    details: Option<(String, Arc<str>)>,
+    previous_details: Option<(String, Arc<str>)>,
 }
 
 #[derive(Clone)]
@@ -66,14 +69,14 @@ impl Item for LayerView {
 
 /// What a snapshot holds of one kind of document.
 struct Source<'a, T> {
-    items: &'a Option<Result<Vec<T>, String>>,
+    contents: &'a Option<Result<Contents<T>, String>>,
     snapshot: String,
     unsaved: bool,
 }
 
 impl<T: Item> Slot<T> {
-    fn new(items: &Option<Result<Vec<T>, String>>) -> Self {
-        let (status, items) = match items {
+    fn new(contents: &Option<Result<Contents<T>, String>>) -> Self {
+        let (status, items) = match contents {
             None => (Status::Absent, vec![]),
             Some(Err(message)) => (
                 Status::Failed {
@@ -81,7 +84,7 @@ impl<T: Item> Slot<T> {
                 },
                 vec![],
             ),
-            Some(Ok(items)) => (Status::Rendering, items.clone()),
+            Some(Ok(contents)) => (Status::Rendering, contents.items.clone()),
         };
         Self(RwLock::new(Shown {
             section: Section {
@@ -90,9 +93,12 @@ impl<T: Item> Slot<T> {
                 update: Update::Current,
                 unsaved: false,
                 snapshot: None,
+                details: None,
             },
             assets: HashMap::new(),
             previous: HashMap::new(),
+            details: None,
+            previous_details: None,
         }))
     }
 
@@ -107,6 +113,12 @@ impl<T: Item> Slot<T> {
     fn asset(&self, id: &str) -> Option<Drawing> {
         let shown = self.0.read().unwrap();
         shown.assets.get(id).or_else(|| shown.previous.get(id)).cloned()
+    }
+
+    fn details(&self, id: &str) -> Option<Arc<str>> {
+        let shown = self.0.read().unwrap();
+        let mut known = shown.details.iter().chain(&shown.previous_details);
+        known.find(|(known, _)| known == id).map(|(_, json)| json.clone())
     }
 
     /// Records that there is no newer drawing. One that was made before stays, marked as old.
@@ -125,8 +137,8 @@ impl<T: Item> Slot<T> {
     where
         F: AsyncFnOnce(&[T], &Path) -> Result<Vec<Option<PathBuf>>, String>,
     {
-        let items = match source.items {
-            Some(Ok(items)) => items,
+        let Contents { items, details } = match source.contents {
+            Some(Ok(contents)) => contents,
             Some(Err(message)) => return self.fail(message.clone()),
             None => {
                 let mut shown = self.0.write().unwrap();
@@ -134,6 +146,7 @@ impl<T: Item> Slot<T> {
                 shown.section.items.clear();
                 shown.section.update = Update::Current;
                 shown.section.snapshot = None;
+                shown.section.details = None;
                 shown.section.unsaved = false;
                 return;
             }
@@ -179,18 +192,26 @@ impl<T: Item> Slot<T> {
             of = items.len(),
             "exported"
         );
+        let details = details.as_ref().and_then(|d| {
+            let json = serde_json::to_string(d)
+                .inspect_err(|error| tracing::warn!(what, %error, "no details"))
+                .ok()?;
+            Some((short_hash(&[json.as_bytes()]), Arc::from(json)))
+        });
         let mut items = items.clone();
         for (item, drawing) in items.iter_mut().zip(&drawn) {
             *item.asset() = drawing.as_ref().map(|(id, _)| id.clone());
         }
         let mut shown = self.0.write().unwrap();
         shown.previous = std::mem::replace(&mut shown.assets, drawn.into_iter().flatten().collect());
+        shown.previous_details = std::mem::replace(&mut shown.details, details);
         shown.section = Section {
             status: Status::Ready { export_ms },
             items,
             update: Update::Current,
             unsaved: source.unsaved,
             snapshot: Some(source.snapshot),
+            details: shown.details.as_ref().map(|(id, _)| id.clone()),
         };
     }
 }
@@ -205,13 +226,8 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
                 let content = tokio::fs::read(&path)
                     .await
                     .map_err(|e| format!("{}: {e}", path.display()))?;
-                let mut hash = Sha256::new();
-                for part in export::what_it_shows(&content) {
-                    hash.update(part);
-                }
-                let id = tamra_core::hex(&hash.finalize()[..16]);
                 Some((
-                    id,
+                    short_hash(&export::what_it_shows(&content)),
                     Drawing {
                         path,
                         _dir: dir.clone(),
@@ -221,6 +237,15 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
         });
     }
     Ok(out)
+}
+
+/// A name for content, made from all of its parts.
+fn short_hash(parts: &[&[u8]]) -> String {
+    let mut hash = Sha256::new();
+    for part in parts {
+        hash.update(part);
+    }
+    tamra_core::hex(&hash.finalize()[..16])
 }
 
 fn notify(changed: &watch::Sender<u64>) {
@@ -270,6 +295,16 @@ impl State {
         Some(tokio::fs::read(&drawing.path).await)
     }
 
+    /// What a document holds, as JSON.
+    pub fn details(&self, id: &str) -> Option<Arc<str>> {
+        self.schematic.details(id).or_else(|| self.board.details(id))
+    }
+
+    /// Has the project read again, and drawn where it changed.
+    pub fn files_changed(&self) {
+        self.redraw.notify_one();
+    }
+
     /// Changes what is known from the design tools. `change` returns its answer, and whether the
     /// drawings may have to follow.
     pub fn with_live<R>(&self, change: impl FnOnce(&mut Live) -> (R, bool)) -> R {
@@ -299,7 +334,7 @@ impl State {
         let schematic = self.schematic.update(
             "schematic",
             Source {
-                items: &loaded.sheets,
+                contents: &loaded.sheets,
                 snapshot: loaded.snapshot.hash(&["kicad_sch", "kicad_pro"]),
                 unsaved: unsaved.schematic.is_some(),
             },
@@ -309,7 +344,7 @@ impl State {
         let board = self.board.update(
             "board",
             Source {
-                items: &loaded.layers,
+                contents: &loaded.layers,
                 snapshot: loaded.snapshot.hash(&["kicad_pcb", "kicad_pro", "kicad_dru"]),
                 unsaved: unsaved.board.is_some(),
             },

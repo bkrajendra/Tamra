@@ -42,6 +42,8 @@ pub struct Section<T> {
     pub unsaved: bool,
     /// Content hash of the files the drawings were made from.
     pub snapshot: Option<String>,
+    /// The asset id of what the document holds, as JSON (see [`crate::details`]).
+    pub details: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

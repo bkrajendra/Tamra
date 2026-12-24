@@ -2,7 +2,7 @@
 
 Tamra (ताम्र, copper) shows a KiCad project in your browser. It runs on your own machine, never writes to the project, and does not need the KiCad windows to be open.
 
-This is an early version. It shows the schematic sheets and the PCB layers of a project, and follows the changes an AI assistant makes through `kicad-ai-mcp`. Changes made by anything else show after a restart. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
+This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
 
 ## Use
 
@@ -17,13 +17,17 @@ tamra serve path/to/project       # prints the address and starts no browser
 
 The address holds a key that is new on every start, so other pages in your browser cannot read the project. Open the full address as printed.
 
+Tamra redraws what you save, usually within two seconds, and only the sheets and layers that changed. Your view stays where it is. While a file is half-written or KiCad cannot draw it, the last good drawing stays, marked "Out of date" with the reason. Changes you have not saved in the KiCad window do not show.
+
+In the sheet list, the up and down arrows go from sheet to sheet. "Properties" shows or hides the panel with the title block, the board's figures and the parts.
+
 ### Watch an AI assistant work
 
 Tamra can show each change that [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools) applies, before it is saved. This is off by default. Turn it on with `"viewer": true` in the server's `config.json`, or with `--viewer` in its arguments, and restart the assistant. Then start Tamra on the same project. "AI connected" appears within five seconds of the assistant opening it.
 
 - Unsaved changes need KiCad 11 or 10.99. With KiCad 10, changes show as they are written to the files.
 - KiCad gives out only the first sheet of an unsaved schematic. Changes on other sheets show once they are saved.
-- Your view stays where it is when a drawing changes. The label beside the view buttons says whether you see saved files, unsaved changes, or something out of date.
+- The label beside the view buttons says whether you see saved files, unsaved changes, or something out of date.
 
 [docs/bridge.md](docs/bridge.md) describes the protocol, for other tools.
 
@@ -37,7 +41,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-`tests/live/bridge.py` checks live changes with a real KiCad 11 and `kicad-ai-mcp`, on a copy of a project. CI has no KiCad, so run it by hand after changing the bridge.
+`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. CI has no KiCad, so run them by hand after changing the bridge or how files are followed.
 
 | Folder | What it holds |
 | --- | --- |

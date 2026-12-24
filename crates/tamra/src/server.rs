@@ -75,6 +75,7 @@ pub fn router(state: Arc<State>, port: u16, token: String, bridge: Bridge) -> Ro
         .route("/project", get(project))
         .route("/updates", get(updates))
         .route("/assets/{id}", get(asset))
+        .route("/details/{id}", get(details))
         .with_state(state)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -180,6 +181,13 @@ async fn asset(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Res
             tracing::warn!(id, %error, "could not read a drawing");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+async fn details(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Response {
+    match state.details(&id) {
+        Some(json) => ([(header::CONTENT_TYPE, "application/json")], json.to_string()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -412,13 +420,10 @@ for n in $names; do echo "<svg xmlns='http://www.w3.org/2000/svg'><title>$n</tit
             .unwrap()
     }
 
+    /// Stands in for kicad-cli: draws the title of the document it is given, and fails on one it
+    /// cannot read.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn an_unsaved_board_is_shown_until_it_is_saved_and_leaves_the_sheets_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let cli = dir.path().join("kicad-cli");
-        // Draws the title of the document it is given, and fails on one it cannot read.
-        let script = r#"#!/bin/sh
+    const TITLES: &str = r#"#!/bin/sh
 for last; do :; done
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -434,12 +439,25 @@ for n in $names; do echo "<svg><title>made $$</title>$n</svg>" > "$out/$n.svg"; 
 case "$names" in *Cu*) grep -o 'title "[^"]*"' "$last" >> "$out/mixer-F_Cu.svg";; esac
 exit 0
 "#;
-        write_script(&cli, script);
-        let project = dir.path().join("project");
+
+    /// A copy of the test project, in a folder of `dir`.
+    #[cfg(unix)]
+    fn copied(dir: &std::path::Path) -> std::path::PathBuf {
+        let project = dir.canonicalize().unwrap().join("project");
         std::fs::create_dir(&project).unwrap();
         for f in std::fs::read_dir(fixture()).unwrap().flatten() {
             std::fs::copy(f.path(), project.join(f.file_name())).unwrap();
         }
+        project
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unsaved_board_is_shown_until_it_is_saved_and_leaves_the_sheets_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        write_script(&cli, TITLES);
+        let project = copied(dir.path());
         let file = project.join("mixer.kicad_pcb");
         let on_disk = std::fs::read_to_string(&file).unwrap();
         let titled = |t: &str| on_disk.replacen("(layers", &format!("(title_block (title \"{t}\"))\n(layers"), 1);
@@ -485,6 +503,94 @@ exit 0
         let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
         assert_eq!(calls.matches("sch").count(), 1, "the schematic was drawn once");
         assert_eq!(calls.matches("pcb").count(), 3, "saving what is shown draws nothing");
+        drawing.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_saved_file_redraws_its_own_view_and_a_half_written_one_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        write_script(&cli, TITLES);
+        let project = copied(dir.path());
+        let calls = || std::fs::read_to_string(dir.path().join("calls")).unwrap();
+
+        let s = opened(&project);
+        let watcher = crate::watch::Watcher::new(&project);
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let first = settled(&s).await;
+        let watched = s.clone();
+        let watching = tokio::spawn(watcher.run(move || watched.files_changed()));
+        // Waits for the view to become as `expected` says, and returns it.
+        let until = async |expected: &dyn Fn(&Value) -> bool| {
+            let mut changes = s.changes();
+            let wait = async {
+                loop {
+                    changes.mark_unchanged();
+                    let view = serde_json::to_value(s.view()).unwrap();
+                    if expected(&view) {
+                        return view;
+                    }
+                    changes.changed().await.unwrap();
+                }
+            };
+            let limit = std::time::Duration::from_secs(20);
+            tokio::time::timeout(limit, wait)
+                .await
+                .expect("the view did not follow")
+        };
+        let snapshot = |view: &Value| view["board"]["snapshot"].clone();
+
+        let board = project.join("mixer.kicad_pcb");
+        let old = std::fs::read_to_string(&board).unwrap();
+        let new = old.replacen("(layers", "(title_block (title \"saved\"))\n(layers", 1);
+        // KiCad stopped halfway and the file stays like that.
+        std::fs::write(&board, &new[..new.len() / 2]).unwrap();
+        let half = until(&|v| v["board"]["update"]["state"] == "stale").await;
+        assert_eq!(half["board"]["items"], first["board"]["items"]);
+        assert_eq!(snapshot(&half), snapshot(&first));
+        assert_eq!(half["schematic"], first["schematic"]);
+
+        std::fs::write(&board, &new).unwrap();
+        let saved = until(&|v| v["board"]["update"]["state"] == "current" && snapshot(v) != snapshot(&first)).await;
+        assert_ne!(saved["board"]["items"][0]["asset"], first["board"]["items"][0]["asset"]);
+        assert_eq!(saved["board"]["items"][1]["asset"], first["board"]["items"][1]["asset"]);
+        assert_eq!(saved["board"]["unsaved"], false);
+        assert_eq!(saved["schematic"], first["schematic"]);
+        assert_eq!((calls().matches("sch").count(), calls().matches("pcb").count()), (1, 2));
+
+        let settings = project.join("mixer.kicad_pro");
+        let whole = std::fs::read_to_string(&settings).unwrap();
+        std::fs::write(&settings, "{ \"board\": {").unwrap();
+        let cut = until(&|v| v["board"]["update"]["state"] == "stale").await;
+        assert_eq!(cut["schematic"]["update"]["state"], "stale");
+        std::fs::write(&settings, whole).unwrap();
+        until(&|v| v["board"]["update"]["state"] == "current" && v["schematic"]["update"]["state"] == "current").await;
+        assert_eq!(calls().lines().count(), 3, "nothing was drawn from the cut file");
+        watching.abort();
+        drawing.abort();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn details_come_with_the_drawings() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        write_script(&cli, TITLES);
+        let s = opened(&copied(dir.path()));
+        assert!(s.view().board.details.is_none());
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let view = settled(&s).await;
+        let read = async |section: &str| -> Value {
+            let path = format!("/api/v1/details/{}", view[section]["details"].as_str().unwrap());
+            assert_eq!(get(&s, &path, &[("host", HOST)]).await.0, StatusCode::UNAUTHORIZED);
+            let (status, _, body) = get(&s, &path, &[("host", HOST), ("cookie", "tamra_4100=secret")]).await;
+            assert_eq!(status, StatusCode::OK);
+            serde_json::from_str(&body).unwrap()
+        };
+        assert_eq!(read("board").await["sizeMm"], json!([40.0, 30.0]));
+        let id = view["schematic"]["items"][1]["id"].as_str().unwrap();
+        assert_eq!(read("schematic").await["sheets"][id]["paper"], "A4 landscape");
         drawing.abort();
     }
 }
