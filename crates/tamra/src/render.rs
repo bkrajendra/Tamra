@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The open project: what the browser is told about it, and the drawings as they are made.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use tamra_core::bridge::Document;
+use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
+use tamra_kicad::{export, KicadInstall, Loaded, Project};
+use tempfile::TempDir;
+use tokio::sync::{watch, Notify};
+
+use crate::live::Live;
+
+/// How often to look for design tools that went silent.
+const CHECK: Duration = Duration::from_secs(5);
+
+pub struct State {
+    project: Project,
+    /// `None` until KiCad has been looked for.
+    exporter: RwLock<Option<Exporter>>,
+    schematic: Slot<SheetView>,
+    board: Slot<LayerView>,
+    live: Mutex<Live>,
+    redraw: Notify,
+    /// Counts changes to what [`State::view`] returns.
+    changed: watch::Sender<u64>,
+}
+
+/// One kind of document: what is shown of it.
+struct Slot<T>(RwLock<Shown<T>>);
+
+struct Shown<T> {
+    section: Section<T>,
+    /// Drawings by asset id. The browser can ask for these and no other file.
+    assets: HashMap<String, Drawing>,
+    /// The ones shown before, which a browser may still be asking for.
+    previous: HashMap<String, Drawing>,
+}
+
+#[derive(Clone)]
+struct Drawing {
+    path: PathBuf,
+    /// The folder of the export, removed with its last drawing.
+    _dir: Arc<TempDir>,
+}
+
+pub trait Item: Clone {
+    fn asset(&mut self) -> &mut Option<String>;
+}
+
+impl Item for SheetView {
+    fn asset(&mut self) -> &mut Option<String> {
+        &mut self.asset
+    }
+}
+
+impl Item for LayerView {
+    fn asset(&mut self) -> &mut Option<String> {
+        &mut self.asset
+    }
+}
+
+/// What a snapshot holds of one kind of document.
+struct Source<'a, T> {
+    items: &'a Option<Result<Vec<T>, String>>,
+    snapshot: String,
+    unsaved: bool,
+}
+
+impl<T: Item> Slot<T> {
+    fn new(items: &Option<Result<Vec<T>, String>>) -> Self {
+        let (status, items) = match items {
+            None => (Status::Absent, vec![]),
+            Some(Err(message)) => (
+                Status::Failed {
+                    message: message.clone(),
+                },
+                vec![],
+            ),
+            Some(Ok(items)) => (Status::Rendering, items.clone()),
+        };
+        Self(RwLock::new(Shown {
+            section: Section {
+                status,
+                items,
+                update: Update::Current,
+                unsaved: false,
+                snapshot: None,
+            },
+            assets: HashMap::new(),
+            previous: HashMap::new(),
+        }))
+    }
+
+    fn view(&self, doubt: Option<String>) -> Section<T> {
+        let mut section = self.0.read().unwrap().section.clone();
+        if let (Some(message), Update::Current) = (doubt, &section.update) {
+            section.update = Update::Stale { message };
+        }
+        section
+    }
+
+    fn asset(&self, id: &str) -> Option<Drawing> {
+        let shown = self.0.read().unwrap();
+        shown.assets.get(id).or_else(|| shown.previous.get(id)).cloned()
+    }
+
+    /// Records that there is no newer drawing. One that was made before stays, marked as old.
+    fn fail(&self, message: String) {
+        let section = &mut self.0.write().unwrap().section;
+        if matches!(section.status, Status::Ready { .. }) {
+            section.update = Update::Stale { message };
+        } else {
+            section.status = Status::Failed { message };
+        }
+    }
+
+    /// Brings the drawings up to date with `source`, if they are not. `export` writes them into the
+    /// folder it is given; until it is done, the old ones stay.
+    async fn update<F>(&self, what: &str, source: Source<'_, T>, changed: &watch::Sender<u64>, export: F)
+    where
+        F: AsyncFnOnce(&[T], &Path) -> Result<Vec<Option<PathBuf>>, String>,
+    {
+        let items = match source.items {
+            Some(Ok(items)) => items,
+            Some(Err(message)) => return self.fail(message.clone()),
+            None => {
+                let mut shown = self.0.write().unwrap();
+                shown.section.status = Status::Absent;
+                shown.section.items.clear();
+                shown.section.update = Update::Current;
+                shown.section.snapshot = None;
+                shown.section.unsaved = false;
+                return;
+            }
+        };
+        {
+            let section = &mut self.0.write().unwrap().section;
+            if section.snapshot.as_ref() == Some(&source.snapshot) {
+                section.update = Update::Current;
+                section.unsaved = source.unsaved;
+                return;
+            }
+            if matches!(section.status, Status::Ready { .. }) {
+                section.update = Update::Updating;
+            } else {
+                section.status = Status::Rendering;
+                section.items = items.clone();
+            }
+        }
+        notify(changed);
+
+        let started = Instant::now();
+        let drawn = async {
+            let dir = tempfile::Builder::new()
+                .prefix("tamra-out-")
+                .tempdir()
+                .map_err(|e| format!("could not make a folder for the drawings: {e}"))?;
+            let files = export(items, dir.path()).await?;
+            identified(files, Arc::new(dir)).await
+        }
+        .await;
+        let export_ms = started.elapsed().as_millis() as u64;
+        let drawn = match drawn {
+            Ok(drawn) => drawn,
+            Err(message) => {
+                tracing::warn!(what, export_ms, message, "export failed");
+                return self.fail(message);
+            }
+        };
+        tracing::info!(
+            what,
+            export_ms,
+            drawn = drawn.iter().flatten().count(),
+            of = items.len(),
+            "exported"
+        );
+        let mut items = items.clone();
+        for (item, drawing) in items.iter_mut().zip(&drawn) {
+            *item.asset() = drawing.as_ref().map(|(id, _)| id.clone());
+        }
+        let mut shown = self.0.write().unwrap();
+        shown.previous = std::mem::replace(&mut shown.assets, drawn.into_iter().flatten().collect());
+        shown.section = Section {
+            status: Status::Ready { export_ms },
+            items,
+            update: Update::Current,
+            unsaved: source.unsaved,
+            snapshot: Some(source.snapshot),
+        };
+    }
+}
+
+/// Names each drawing by what it shows, so that the browser keeps the ones that did not change.
+async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Vec<Option<(String, Drawing)>>, String> {
+    let mut out = Vec::with_capacity(files.len());
+    for file in files {
+        out.push(match file {
+            None => None,
+            Some(path) => {
+                let content = tokio::fs::read(&path)
+                    .await
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let mut hash = Sha256::new();
+                for part in export::what_it_shows(&content) {
+                    hash.update(part);
+                }
+                let id = tamra_core::hex(&hash.finalize()[..16]);
+                Some((
+                    id,
+                    Drawing {
+                        path,
+                        _dir: dir.clone(),
+                    },
+                ))
+            }
+        });
+    }
+    Ok(out)
+}
+
+fn notify(changed: &watch::Sender<u64>) {
+    changed.send_modify(|n| *n = n.wrapping_add(1));
+}
+
+impl State {
+    /// `loaded` is the project as first read. Nothing is drawn yet.
+    pub fn new(project: Project, loaded: &Loaded) -> Self {
+        Self {
+            project,
+            exporter: RwLock::new(None),
+            schematic: Slot::new(&loaded.sheets),
+            board: Slot::new(&loaded.layers),
+            live: Mutex::default(),
+            redraw: Notify::new(),
+            changed: watch::Sender::new(0),
+        }
+    }
+
+    pub fn view(&self) -> ProjectView {
+        let (schematic, board, live) = {
+            let live = self.live.lock().unwrap();
+            (
+                live.doubt(Document::Schematic),
+                live.doubt(Document::Board),
+                live.view(),
+            )
+        };
+        ProjectView {
+            name: self.project.name.clone(),
+            exporter: self.exporter.read().unwrap().clone().unwrap_or(Exporter::Searching),
+            schematic: self.schematic.view(schematic),
+            board: self.board.view(board),
+            live,
+        }
+    }
+
+    /// Told of every change to [`State::view`].
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    pub async fn asset(&self, id: &str) -> Option<std::io::Result<Vec<u8>>> {
+        // Held while reading, so that the file is not removed meanwhile.
+        let drawing = self.schematic.asset(id).or_else(|| self.board.asset(id))?;
+        Some(tokio::fs::read(&drawing.path).await)
+    }
+
+    /// Changes what is known from the design tools. `change` returns its answer, and whether the
+    /// drawings may have to follow.
+    pub fn with_live<R>(&self, change: impl FnOnce(&mut Live) -> (R, bool)) -> R {
+        let (answer, redraw) = change(&mut self.live.lock().unwrap());
+        if redraw {
+            self.redraw.notify_one();
+            notify(&self.changed);
+        }
+        answer
+    }
+
+    /// Draws whatever changed since the last time.
+    async fn draw(&self, install: &KicadInstall) {
+        let unsaved = self.live.lock().unwrap().unsaved();
+        let (project, documents) = (self.project.clone(), unsaved.clone());
+        let loaded = match tokio::task::spawn_blocking(move || project.load(&documents)).await {
+            Ok(Ok(loaded)) => loaded,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "could not read the project");
+                self.schematic.fail(error.to_string());
+                self.board.fail(error.to_string());
+                return notify(&self.changed);
+            }
+            // Only when the program is ending.
+            Err(_) => return,
+        };
+        let schematic = self.schematic.update(
+            "schematic",
+            Source {
+                items: &loaded.sheets,
+                snapshot: loaded.snapshot.hash(&["kicad_sch", "kicad_pro"]),
+                unsaved: unsaved.schematic.is_some(),
+            },
+            &self.changed,
+            async |sheets, out| export::schematic_svg(install, &loaded.schematic_path(), sheets, out).await,
+        );
+        let board = self.board.update(
+            "board",
+            Source {
+                items: &loaded.layers,
+                snapshot: loaded.snapshot.hash(&["kicad_pcb", "kicad_pro", "kicad_dru"]),
+                unsaved: unsaved.board.is_some(),
+            },
+            &self.changed,
+            async |layers, out| export::board_svg(install, &loaded.board_path(), layers, out).await,
+        );
+        // Each is shown as soon as it is done.
+        tokio::join!(
+            async {
+                schematic.await;
+                notify(&self.changed);
+            },
+            async {
+                board.await;
+                notify(&self.changed);
+            }
+        );
+    }
+}
+
+/// Finds KiCad, has it draw the project, and draws again after every change. Runs until dropped.
+pub async fn keep_drawn(state: Arc<State>, configured: Vec<PathBuf>) {
+    let search = tamra_kicad::find(&configured).await;
+    let Some(install) = search.install else {
+        let message = search.explanation();
+        tracing::warn!("{message}");
+        *state.exporter.write().unwrap() = Some(Exporter::Missing {
+            message: message.clone(),
+        });
+        fail_pending(&state.schematic, &message);
+        fail_pending(&state.board, &message);
+        return notify(&state.changed);
+    };
+    tracing::info!(version = %install.version.full, cli = %install.cli.display(), "using KiCad");
+    *state.exporter.write().unwrap() = Some(Exporter::Available {
+        name: "KiCad".into(),
+        version: install.version.full.clone(),
+    });
+    notify(&state.changed);
+
+    loop {
+        state.draw(&install).await;
+        // Changes that came while drawing are waiting here as one.
+        state.redraw.notified().await;
+    }
+}
+
+/// Notices design tools that went silent. Runs until dropped.
+pub async fn watch_publishers(state: Arc<State>) {
+    loop {
+        tokio::time::sleep(CHECK).await;
+        if state.live.lock().unwrap().check(Instant::now()) {
+            notify(&state.changed);
+        }
+    }
+}
+
+fn fail_pending<T: Item>(slot: &Slot<T>, message: &str) {
+    if slot.0.read().unwrap().section.status == Status::Rendering {
+        slot.fail(message.to_owned());
+    }
+}

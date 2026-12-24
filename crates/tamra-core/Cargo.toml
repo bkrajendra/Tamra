@@ -1,0 +1,17 @@
+[package]
+name = "tamra-core"
+description = "Snapshots and the viewer's own data model, independent of any EDA format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["rc"] }
+sha2 = "0.10"
+tempfile.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,0 +1,4 @@
+(kicad_sch (version 20260306) (generator "eeschema") (generator_version "10.0")
+  (uuid "0a8e4a52-6c1f-4f0e-9d55-0f3b8a0c1d04") (paper "A4") (lib_symbols)
+  (wire (pts (xy 50.8 50.8) (xy 76.2 50.8)) (stroke (width 0) (type default)) (uuid "0a8e4a52-6c1f-4f0e-9d55-0f3b8a0c1d05"))
+  (label "IN" (at 50.8 50.8 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "0a8e4a52-6c1f-4f0e-9d55-0f3b8a0c1d06")))

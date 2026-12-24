@@ -1,1 +1,51 @@
 # Tamra
+
+Tamra (ताम्र, copper) shows a KiCad project in your browser. It runs on your own machine, never writes to the project, and does not need the KiCad windows to be open.
+
+This is an early version. It shows the schematic sheets and the PCB layers of a project, and follows the changes an AI assistant makes through `kicad-ai-mcp`. Changes made by anything else show after a restart. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
+
+## Use
+
+You need KiCad 10 or newer, because its `kicad-cli` makes the drawings.
+
+```sh
+tamra open path/to/project        # a folder, .kicad_pro, .kicad_sch, or .kicad_pcb
+tamra serve path/to/project       # prints the address and starts no browser
+```
+
+`--port <n>` chooses the port and `--kicad-cli <path>` the KiCad to use; otherwise Tamra takes the newest one it finds. `TAMRA_LOG=debug` logs more. Ctrl+C stops Tamra and removes its temporary files.
+
+The address holds a key that is new on every start, so other pages in your browser cannot read the project. Open the full address as printed.
+
+### Watch an AI assistant work
+
+Tamra can show each change that [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools) applies, before it is saved. This is off by default. Turn it on with `"viewer": true` in the server's `config.json`, or with `--viewer` in its arguments, and restart the assistant. Then start Tamra on the same project. "AI connected" appears within five seconds of the assistant opening it.
+
+- Unsaved changes need KiCad 11 or 10.99. With KiCad 10, changes show as they are written to the files.
+- KiCad gives out only the first sheet of an unsaved schematic. Changes on other sheets show once they are saved.
+- Your view stays where it is when a drawing changes. The label beside the view buttons says whether you see saved files, unsaved changes, or something out of date.
+
+[docs/bridge.md](docs/bridge.md) describes the protocol, for other tools.
+
+## Build
+
+You need stable Rust and Node.js 22 or newer, and [pnpm](https://pnpm.io/installation). The web interface is built first, then placed inside the program.
+
+```sh
+cd frontend && pnpm install --frozen-lockfile && pnpm build && cd ..
+cargo build --release
+cargo test --workspace
+```
+
+`tests/live/bridge.py` checks live changes with a real KiCad 11 and `kicad-ai-mcp`, on a copy of a project. CI has no KiCad, so run it by hand after changing the bridge.
+
+| Folder | What it holds |
+| --- | --- |
+| `crates/tamra` | The program: command line, local server, drawings, bridge for design tools |
+| `crates/tamra-core` | Snapshots and the data the browser sees, free of KiCad details |
+| `crates/tamra-kicad` | Finding `kicad-cli`, reading KiCad projects, exporting SVG |
+| `frontend` | The web interface |
+
+## Licence
+
+GPL-3.0-or-later. Tamra links crates from [thingsvu-tools](https://github.com/bkrajendra/thingsvu-tools), which has the same licence.
