@@ -14,11 +14,12 @@ use crate::project::for_kicad;
 const LIMIT: Duration = Duration::from_secs(900);
 
 /// What to show, where the installed KiCad has the option.
-const OPTIONS: [&str; 6] = [
+const OPTIONS: [&str; 7] = [
     "--subst-models",
     "--include-tracks",
     "--include-pads",
     "--include-zones",
+    "--include-inner-copper",
     "--include-silkscreen",
     "--include-soldermask",
 ];

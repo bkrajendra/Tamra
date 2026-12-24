@@ -381,9 +381,12 @@ impl State {
         Some(tokio::fs::read(file).await)
     }
 
-    async fn make_scene(&self) -> Result<Made, String> {
+    /// `of` becomes the snapshot that this is about, as soon as that is known.
+    async fn make_scene(&self, of: &mut Option<String>) -> Result<Made, String> {
         let started = Instant::now();
         let (install, loaded) = self.for_kicad().await?;
+        let snapshot = loaded.snapshot.hash(&BOARD_FILES);
+        *of = Some(snapshot.clone());
         match &loaded.layers {
             None => return Err("This project has no board.".into()),
             Some(Err(message)) => return Err(message.clone()),
@@ -394,7 +397,7 @@ impl State {
         let content = tokio::fs::read(&made.file).await.map_err(|e| e.to_string())?;
         Ok(Made {
             asset: short_hash(&[&content]),
-            snapshot: loaded.snapshot.hash(&BOARD_FILES),
+            snapshot,
             export_ms: started.elapsed().as_millis() as u64,
             missing_models: made.missing_models,
             file: made.file,
@@ -611,13 +614,14 @@ pub async fn keep_checked(state: Arc<State>) {
 pub async fn keep_scene(state: Arc<State>) {
     loop {
         state.scenes.next().await;
-        let result = state.make_scene().await;
+        // The board can change meanwhile. A failure is only about the one that was tried.
+        let mut of = state.board.0.read().unwrap().section.snapshot.clone();
+        let result = state.make_scene(&mut of).await;
         match &result {
             Ok(made) => tracing::info!(ms = made.export_ms, missing = made.missing_models.len(), "made in 3D"),
             Err(message) => tracing::warn!(message, "could not make the board in 3D"),
         }
-        let board = state.board.0.read().unwrap().section.snapshot.clone();
-        state.scenes.finish(result, board);
+        state.scenes.finish(result, of);
         notify(&state.changed);
     }
 }

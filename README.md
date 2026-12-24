@@ -25,7 +25,7 @@ Click a part, pin, wire, pad or track to pick it. The panel then shows what it i
 
 "Checks" shows what KiCad's own rule checks find: ERC for the schematic, DRC for the board, which also compares it with the schematic. They run when you press "Run", on what is shown, with unsaved changes included. Pick a finding to go to the place. Results are marked "Out of date" once the design changes; a change in a library is not noticed. Zones are checked as they were last filled.
 
-"3D" shows the board as KiCad exports it, to turn with the mouse. It is made when you open the view, which takes some seconds, and again after changes while the view is open. Models that KiCad did not find are listed beside it. Parts, silkscreen, solder mask and copper can be hidden.
+"3D" shows the board as KiCad exports it, to turn with the mouse. It is made when you open the view, which takes some seconds, and again after changes while the view is open. Models that KiCad did not find are listed beside it. Parts, silkscreen, solder mask, copper and the board itself can be hidden. A change in the file of a 3D model is not noticed: use "Make again" after one.
 
 ### Watch an AI assistant work
 

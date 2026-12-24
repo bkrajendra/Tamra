@@ -67,12 +67,12 @@ impl Scenes {
         self.wanted.notified().await;
     }
 
-    /// `board` is the snapshot that is shown now.
-    pub fn finish(&self, result: Result<Made, String>, board: Option<String>) {
+    /// `of` is the snapshot that was tried.
+    pub fn finish(&self, result: Result<Made, String>, of: Option<String>) {
         let mut state = self.state.lock().unwrap();
         state.making = false;
         match result {
-            Err(message) => state.failed = Some((message, board)),
+            Err(message) => state.failed = Some((message, of)),
             Ok(made) => {
                 state.failed = None;
                 state.previous = state.shown.replace(made);

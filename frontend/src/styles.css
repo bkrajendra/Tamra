@@ -493,10 +493,17 @@ main.message {
   pointer-events: none;
 }
 
-.message .again {
-  justify-self: center;
+.again {
   padding: 6px 14px;
   border: 1px solid var(--line);
+}
+
+.message .again {
+  justify-self: center;
+}
+
+aside .again {
+  margin: 4px 12px 8px;
 }
 
 .missing {

@@ -57,18 +57,41 @@ export function BoardScene({ project }: { project: Project }) {
 
 /** What the side list shows for the 3D view. */
 export function SceneFacts({ project: { scene } }: { project: Project }) {
-  const { shown } = scene;
+  const { shown, failed, making } = scene;
+  const [refused, setRefused] = useState(false);
   if (!shown) return null;
   const { missingModels } = shown;
-  if (missingModels.length === 0) return <p className="quiet">Drag to turn, scroll to zoom, right-drag to move.</p>;
+  const problem = refused ? 'The 3D export could not be started.' : failed?.message;
+  const again = () =>
+    makeScene().then(
+      () => setRefused(false),
+      () => setRefused(true),
+    );
+  return (
+    <>
+      <p className="quiet">Drag to turn, scroll to zoom, right-drag to move.</p>
+      {problem && !making && (
+        <p className="quiet warn" role="alert">
+          {problem}
+        </p>
+      )}
+      <button type="button" className="again" disabled={making} onClick={again}>
+        Make again
+      </button>
+      {missingModels.length > 0 && <Missing files={missingModels} />}
+    </>
+  );
+}
+
+function Missing({ files }: { files: string[] }) {
   return (
     <>
       <p className="quiet warn">
-        KiCad did not find {missingModels.length} {missingModels.length === 1 ? 'model' : 'models'}, so some parts are
+        KiCad did not find {files.length} {files.length === 1 ? 'model' : 'models'}, so some parts are
         missing here:
       </p>
       <ul className="missing">
-        {missingModels.map((file) => (
+        {files.map((file) => (
           <li key={file} title={file}>
             {file.split(/[\\/]/).at(-1)}
           </li>

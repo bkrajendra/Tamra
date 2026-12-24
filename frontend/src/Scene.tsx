@@ -29,18 +29,18 @@ const SIDES = {
   Back: new Vector3(0, -1, 0.0001),
 } as const;
 
-/** What can be hidden, by the end of KiCad's name for its mesh. All else is parts, but for the board itself. */
+/** What can be hidden, by the end of KiCad's name for its mesh. All else is parts. */
 const KINDS = [
   { id: 'parts', label: 'Parts', ends: [] },
   { id: 'silkscreen', label: 'Silkscreen', ends: ['_silkscreen'] },
   { id: 'soldermask', label: 'Solder mask', ends: ['_soldermask'] },
   { id: 'copper', label: 'Copper', ends: ['_copper', '_pad', '_via'] },
+  { id: 'board', label: 'Board', ends: ['_PCB'] },
 ] as const;
 
-type Kind = (typeof KINDS)[number]['id'] | 'board';
+type Kind = (typeof KINDS)[number]['id'];
 
 function kindOf(name: string): Kind {
-  if (name.endsWith('_PCB')) return 'board';
   return KINDS.find(({ ends }) => ends.some((end) => name.endsWith(end)))?.id ?? 'parts';
 }
 
@@ -61,7 +61,7 @@ interface Stage {
  * Joins everything of one kind and material into one mesh. KiCad writes tens of thousands of small pieces,
  * and each would be drawn on its own.
  */
-function joined(model: Object3D, nameOf: (part: Object3D) => string): Group {
+function joined(model: Object3D, parser: GLTFParser): Group {
   const plain = new MeshStandardMaterial({ color: '#b0b0b0', roughness: 0.7 });
   const pieces = new Map<string, { kind: Kind; material: Material; geometries: BufferGeometry[] }>();
   model.updateMatrixWorld(true);
@@ -70,11 +70,14 @@ function joined(model: Object3D, nameOf: (part: Object3D) => string): Group {
     // Parts of the same kind can share one geometry, and each stands somewhere else.
     const geometry: BufferGeometry = part.geometry.clone().applyMatrix4(part.matrixWorld);
     const own: Material = [part.material].flat()[0];
-    // GLTFLoader gives a material without a name to what has none in the file.
-    const material = own.name === '' ? plain : own;
-    const kind = kindOf(nameOf(part));
+    // What has no material in the file gets one from GLTFLoader, which would be all metal.
+    const material = parser.associations.get(own)?.materials === undefined ? plain : own;
+    const kind = kindOf(namesOf(parser, part));
     // Only geometries with the same attributes can be joined.
-    const key = [kind, material.uuid, geometry.index !== null, ...Object.keys(geometry.attributes).sort()].join();
+    const layout = Object.entries(geometry.attributes)
+      .map(([name, { array, itemSize, normalized }]) => [name, array.constructor.name, itemSize, normalized].join(' '))
+      .sort();
+    const key = [kind, material.uuid, geometry.index !== null, ...layout].join();
     const same = pieces.get(key);
     if (same) same.geometries.push(geometry);
     else pieces.set(key, { kind, material, geometries: [geometry] });
@@ -226,7 +229,7 @@ export default function Scene({ asset }: { asset: string }) {
     new GLTFLoader().loadAsync(sceneUrl(asset)).then(
       ({ scene, parser }) => {
         if (done) return free(scene);
-        on.show(joined(scene, (part) => namesOf(parser, part)));
+        on.show(joined(scene, parser));
         setProblem(null);
         setReading(false);
       },

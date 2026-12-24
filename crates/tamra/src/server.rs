@@ -787,6 +787,28 @@ for n in $names"#,
         assert_eq!((old.asset, old.current), (shown.asset, false));
         let failed = after.failed.unwrap();
         assert!(failed.current && failed.message.contains("no"), "{failed:?}");
+
+        // A board that changes meanwhile was not tried yet.
+        write_script(&cli, &script.replace("glb=1", "sleep 2; exit 4"));
+        let made = tokio::spawn({
+            let s = s.clone();
+            async move {
+                let mut changes = s.changes();
+                while s.view().scene.making {
+                    changes.changed().await.unwrap();
+                }
+            }
+        });
+        assert!(s.want_scene());
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        std::fs::write(&file, text).unwrap();
+        s.files_changed();
+        tokio::time::timeout(std::time::Duration::from_secs(20), made)
+            .await
+            .unwrap()
+            .unwrap();
+        settled(&s).await;
+        assert!(!s.view().scene.failed.unwrap().current);
         drawing.abort();
         making.abort();
     }
