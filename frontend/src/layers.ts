@@ -22,7 +22,7 @@ export function presets(layers: Layer[]): { label: string; ids: Set<string> }[] 
 export const sameLayers = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((id) => b.has(id));
 
 /** Height in the stack seen from the top: back, inner copper from the lowest up, front, outline. */
-function height(id: string): number {
+export function height(id: string): number {
   if (id === 'Edge.Cuts') return 1000;
   const inner = /^In(\d+)\.Cu$/.exec(id);
   if (inner) return 100 - Number(inner[1]);

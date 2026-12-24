@@ -92,7 +92,9 @@ nav button,
 nav button[aria-pressed='true'],
 .toggle[aria-pressed='true'],
 .presets button[aria-pressed='true'],
-.row[aria-current] {
+.row[aria-current],
+.row[aria-pressed='true'],
+.pin button[aria-pressed='true'] {
   background: var(--selected);
   color: var(--accent);
   font-weight: 600;
@@ -269,23 +271,54 @@ dd {
   border-radius: 4px;
 }
 
-.part summary {
-  display: flex;
-  gap: 8px;
-  padding: 3px 8px;
-  border-radius: 4px;
+summary {
+  padding: 4px 12px;
+  color: var(--quiet);
   cursor: pointer;
 }
 
-.part summary:hover {
+.row:is(button):hover,
+.pin button:hover {
   background: var(--selected);
 }
 
-.part summary .number {
-  margin-inline-start: auto;
-  color: var(--quiet);
-  text-align: end;
+.heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline-end: 8px;
+}
+
+.selected h2 {
+  color: var(--text);
+  font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+.pin {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.pin button,
+.pin span,
+.heading button {
+  padding: 3px 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.pin .number,
+.heading button {
+  color: var(--accent);
+  text-align: end;
+}
+
+.pin span.number {
+  color: var(--quiet);
 }
 
 .path {
@@ -367,6 +400,54 @@ main.message {
 /* The page's edge, so a drawing that runs off the page is seen to. */
 .canvas.schematic img {
   outline: 1px solid #b9b7ae;
+}
+
+.canvas.dimmed img {
+  opacity: 0.4;
+}
+
+.overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+  --mark: #ffd23f;
+}
+
+.schematic .overlay {
+  --mark: #c2185b;
+}
+
+.picked-net {
+  fill: none;
+  stroke: var(--mark);
+  stroke-linecap: round;
+}
+
+.picked-copper {
+  fill: var(--mark);
+}
+
+.picked-fill {
+  fill: var(--mark);
+  opacity: 0.25;
+}
+
+.picked-part,
+.picked-pin {
+  fill: color-mix(in srgb, var(--mark) 15%, transparent);
+  stroke: var(--mark);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.picked-pin {
+  stroke: #fff;
+}
+
+.schematic .picked-pin {
+  stroke: var(--mark);
 }
 
 .canvas-note {

@@ -428,14 +428,16 @@ for last; do :; done
 while [ $# -gt 0 ]; do
   case "$1" in
     version) echo "Version: 11.0.0, release build"; exit 0;;
-    sch) names="mixer mixer-CH1 mixer-CH2"; echo sch >> "${0%/*}/calls";;
-    pcb) names="mixer-F_Cu mixer-B_Cu"; echo pcb >> "${0%/*}/calls";;
+    netlist) echo '(export (nets (net (name "/IN"))))' > "$5"; exit 0;;
+    sch) kind=sch; names="mixer mixer-CH1 mixer-CH2";;
+    pcb) kind=pcb; names="mixer-F_Cu mixer-B_Cu";;
+    svg) echo $kind >> "${0%/*}/calls";;
     --output) out="$2";;
   esac
   shift
 done
 grep -q broken "$last" && { echo "cannot load" >&2; exit 3; }
-for n in $names; do echo "<svg><title>made $$</title>$n</svg>" > "$out/$n.svg"; done
+for n in $names; do echo "<svg viewBox='100 80 40 30'><title>made $$</title>$n</svg>" > "$out/$n.svg"; done
 case "$names" in *Cu*) grep -o 'title "[^"]*"' "$last" >> "$out/mixer-F_Cu.svg";; esac
 exit 0
 "#;
@@ -589,8 +591,10 @@ exit 0
             serde_json::from_str(&body).unwrap()
         };
         assert_eq!(read("board").await["sizeMm"], json!([40.0, 30.0]));
+        assert_eq!(view["board"]["items"][0]["viewBox"], json!([100.0, 80.0, 40.0, 30.0]));
         let id = view["schematic"]["items"][1]["id"].as_str().unwrap();
         assert_eq!(read("schematic").await["sheets"][id]["paper"], "A4 landscape");
+        assert_eq!(read("schematic").await["nets"], json!([]), "a net without pins is none");
         drawing.abort();
     }
 }

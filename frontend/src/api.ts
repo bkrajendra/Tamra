@@ -20,6 +20,9 @@ export interface Section<T> {
   details: string | null;
 }
 
+/** The area a drawing covers: left, top, width and height in the millimetres of the document. */
+export type ViewBox = [number, number, number, number];
+
 export interface Sheet {
   id: string;
   name: string;
@@ -28,6 +31,7 @@ export interface Sheet {
   page: string;
   depth: number;
   asset: string | null;
+  viewBox: ViewBox | null;
 }
 
 export interface Layer {
@@ -35,6 +39,7 @@ export interface Layer {
   name: string;
   copper: boolean;
   asset: string | null;
+  viewBox: ViewBox | null;
 }
 
 export interface Project {
@@ -62,6 +67,21 @@ export interface Activity {
 
 // The shapes in crates/tamra-core/src/details.rs.
 
+/** Millimetres as KiCad counts them, y down. */
+export type Point = [number, number];
+
+/** Points into the document's `nets`. */
+type NetIndex = number | null;
+
+export interface Pin {
+  number: string;
+  name: string;
+  net: NetIndex;
+  atMm: Point;
+  /** Only for a footprint's. */
+  pad: { sizeMm: Point; rotationDeg: number; round: boolean; layers: string[] } | null;
+}
+
 export interface Part {
   id: string;
   reference: string;
@@ -69,10 +89,14 @@ export interface Part {
   unit: number | null;
   library: string;
   layer: string | null;
-  atMm: [number, number];
+  atMm: Point;
   rotationDeg: number;
   notFitted: boolean;
   fields: Record<string, string>;
+  /** The symbols it stands for: a symbol's own first, then the part's other units. */
+  links: string[];
+  outline: Point[];
+  pins: Pin[];
 }
 
 export interface SheetDetails {
@@ -83,20 +107,32 @@ export interface SheetDetails {
   company: string;
   comments: string[];
   parts: Part[];
+  wires: { net: NetIndex; ends: [Point, Point] }[];
+  labels: { net: NetIndex; text: string; atMm: Point }[];
 }
 
 export interface SchematicDetails {
+  nets: string[];
   sheets: Record<string, SheetDetails>;
+}
+
+export interface Track {
+  net: NetIndex;
+  layer: string;
+  widthMm: number;
+  /** Start and end, with a point between them for an arc. */
+  points: Point[];
 }
 
 export interface BoardDetails {
   sizeMm: [number, number] | null;
   thicknessMm: number | null;
   copperLayers: number;
-  nets: number;
-  tracks: number;
-  vias: number;
+  nets: string[];
+  tracks: Track[];
+  vias: { net: NetIndex; atMm: Point; diameterMm: number }[];
   zones: number;
+  fills: { net: NetIndex; layer: string; points: Point[] }[];
   parts: Part[];
 }
 

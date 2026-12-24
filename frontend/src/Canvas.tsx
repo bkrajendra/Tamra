@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { Point, ViewBox } from './api';
+import type { Box } from './geometry';
 
 export interface Camera {
   /** Screen position of the drawing's top left corner. */
@@ -15,11 +17,26 @@ export interface Picture {
   label: string;
 }
 
+/** A part of the drawing to bring into view. */
+export interface Focus {
+  box: Box;
+  /** How many times larger than the box the view should be. */
+  room: number;
+}
+
 interface Props {
   /** Drawn in order, the last on top. All must cover the same area. */
   pictures: Picture[];
   label: string;
   className: string;
+  /** What the pictures cover. Without it nothing can be picked. */
+  area: ViewBox | null;
+  /** Shapes over the pictures, in the units of `area`. */
+  overlay: ReactNode;
+  /** Called with a place in the units of `area`, and how far from it a click may miss. */
+  onPick: (at: Point, reach: number) => void;
+  focus: Focus | null;
+  onFocused: () => void;
   /** Where the view was left, if it was shown before. */
   camera: Camera | undefined;
   onCamera: (camera: Camera) => void;
@@ -34,6 +51,10 @@ const MARGIN = 24;
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 60;
 const KEY_PAN = 60;
+const PX_PER_MM = 96 / 25.4;
+/** Movements smaller than this are still a click. */
+const CLICK_PX = 4;
+const REACH_PX = 5;
 
 const clamp = (scale: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 
@@ -67,10 +88,17 @@ function Drawing({ picture, style, onSize, onFailed }: DrawingProps) {
   ));
 }
 
-export function Canvas({ pictures, label, className, camera, onCamera }: Props) {
+export function Canvas(props: Props) {
+  const { pictures, label, className, area, overlay, onPick, focus, onFocused, camera, onCamera } = props;
   const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
-  const [size, setSize] = useState<Size | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const [loaded, setLoaded] = useState<Size | null>(null);
+  const [width, height] = [area?.[2], area?.[3]];
+  // The browser rounds the size of a picture to whole pixels, which would put the overlay beside it.
+  const size = useMemo(
+    () => (loaded && width && height ? { width: width * PX_PER_MM, height: height * PX_PER_MM } : loaded),
+    [loaded, width, height],
+  );
   const [failed, setFailed] = useState<string[]>([]);
   const latest = useRef(camera);
   useLayoutEffect(() => {
@@ -126,6 +154,22 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
     return () => observer.disconnect();
   }, [fit, size]);
 
+  useEffect(() => {
+    const view = box.current;
+    if (!focus || !view || !size || !area) return;
+    const [left, top, right, bottom] = focus.box;
+    const [wide, high] = [Math.max(right - left, 2), Math.max(bottom - top, 2)].map((l) => l * PX_PER_MM * focus.room);
+    const fits = Math.min(view.clientWidth / size.width, view.clientHeight / size.height);
+    const scale = clamp(Math.max(fits, Math.min(view.clientWidth / (wide ?? 1), view.clientHeight / (high ?? 1))));
+    const place = (middle: number, start: number, length: number) => length / 2 - (middle - start) * PX_PER_MM * scale;
+    move({
+      scale,
+      x: place((left + right) / 2, area[0], view.clientWidth),
+      y: place((top + bottom) / 2, area[1], view.clientHeight),
+    });
+    onFocused();
+  }, [area, focus, move, onFocused, size]);
+
   // React attaches wheel listeners as passive ones, which cannot stop the page from zooming.
   useEffect(() => {
     const view = box.current;
@@ -144,6 +188,15 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
   const pan = (dx: number, dy: number) => {
     const from = latest.current;
     if (from) move({ scale: from.scale, x: from.x + dx, y: from.y + dy });
+  };
+
+  const pick = (e: React.PointerEvent) => {
+    const from = latest.current;
+    if (!area || !from) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = PX_PER_MM * from.scale;
+    const at: Point = [area[0] + (e.clientX - rect.left - from.x) / px, area[1] + (e.clientY - rect.top - from.y) / px];
+    onPick(at, REACH_PX / px);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -168,11 +221,20 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
 
   const onSize = useCallback((width: number, height: number) => {
     if (!width || !height) return;
-    setSize((old) => (old?.width === width && old.height === height ? old : { width, height }));
+    setLoaded((old) => (old?.width === width && old.height === height ? old : { width, height }));
   }, []);
   const onFailed = useCallback((name: string, is: boolean) => {
     setFailed((old) => (old.includes(name) === is ? old : is ? [...old, name] : old.filter((n) => n !== name)));
   }, []);
+
+  const style: CSSProperties =
+    size && camera
+      ? {
+          width: size.width * camera.scale,
+          height: size.height * camera.scale,
+          transform: `translate(${camera.x}px, ${camera.y}px)`,
+        }
+      : { visibility: 'hidden' };
 
   return (
     <div className="canvas-frame">
@@ -186,13 +248,17 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
         onPointerDown={(e) => {
           if (e.button > 1) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
         }}
         onPointerMove={(e) => {
           const from = drag.current;
           if (from?.id !== e.pointerId) return;
+          if (!from.moved && Math.hypot(e.clientX - from.x, e.clientY - from.y) < CLICK_PX) return;
           pan(e.clientX - from.x, e.clientY - from.y);
-          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: true };
+        }}
+        onPointerUp={(e) => {
+          if (e.button === 0 && drag.current?.id === e.pointerId && !drag.current.moved) pick(e);
         }}
         onLostPointerCapture={() => {
           drag.current = null;
@@ -204,17 +270,14 @@ export function Canvas({ pictures, label, className, camera, onCamera }: Props) 
             picture={p}
             onSize={onSize}
             onFailed={onFailed}
-            style={
-              size && camera
-                ? {
-                    width: size.width * camera.scale,
-                    height: size.height * camera.scale,
-                    transform: `translate(${camera.x}px, ${camera.y}px)`,
-                  }
-                : { visibility: 'hidden' }
-            }
+            style={style}
           />
         ))}
+        {area && overlay && (
+          <svg className="overlay" aria-hidden="true" viewBox={area.join(' ')} preserveAspectRatio="none" style={style}>
+            {overlay}
+          </svg>
+        )}
       </div>
       {failed.length > 0 && (
         <p className="canvas-note" role="alert">

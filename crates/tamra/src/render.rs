@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tamra_core::bridge::Document;
+use tamra_core::details::Details;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
 use tamra_kicad::{export, Contents, KicadInstall, Loaded, Project};
 use tempfile::TempDir;
@@ -47,23 +48,24 @@ struct Shown<T> {
 #[derive(Clone)]
 struct Drawing {
     path: PathBuf,
+    view_box: Option<[f64; 4]>,
     /// The folder of the export, removed with its last drawing.
     _dir: Arc<TempDir>,
 }
 
 pub trait Item: Clone {
-    fn asset(&mut self) -> &mut Option<String>;
+    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>);
 }
 
 impl Item for SheetView {
-    fn asset(&mut self) -> &mut Option<String> {
-        &mut self.asset
+    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>) {
+        (self.asset, self.view_box) = (asset, view_box);
     }
 }
 
 impl Item for LayerView {
-    fn asset(&mut self) -> &mut Option<String> {
-        &mut self.asset
+    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>) {
+        (self.asset, self.view_box) = (asset, view_box);
     }
 }
 
@@ -132,10 +134,10 @@ impl<T: Item> Slot<T> {
     }
 
     /// Brings the drawings up to date with `source`, if they are not. `export` writes them into the
-    /// folder it is given; until it is done, the old ones stay.
+    /// folder it is given, and may complete the details; until it is done, the old ones stay.
     async fn update<F>(&self, what: &str, source: Source<'_, T>, changed: &watch::Sender<u64>, export: F)
     where
-        F: AsyncFnOnce(&[T], &Path) -> Result<Vec<Option<PathBuf>>, String>,
+        F: AsyncFnOnce(&[T], &mut Option<Details>, &Path) -> Result<Vec<Option<PathBuf>>, String>,
     {
         let Contents { items, details } = match source.contents {
             Some(Ok(contents)) => contents,
@@ -168,12 +170,13 @@ impl<T: Item> Slot<T> {
         notify(changed);
 
         let started = Instant::now();
+        let mut details = details.clone();
         let drawn = async {
             let dir = tempfile::Builder::new()
                 .prefix("tamra-out-")
                 .tempdir()
                 .map_err(|e| format!("could not make a folder for the drawings: {e}"))?;
-            let files = export(items, dir.path()).await?;
+            let files = export(items, &mut details, dir.path()).await?;
             identified(files, Arc::new(dir)).await
         }
         .await;
@@ -200,7 +203,8 @@ impl<T: Item> Slot<T> {
         });
         let mut items = items.clone();
         for (item, drawing) in items.iter_mut().zip(&drawn) {
-            *item.asset() = drawing.as_ref().map(|(id, _)| id.clone());
+            let (asset, view_box) = drawing.as_ref().map(|(id, d)| (id.clone(), d.view_box)).unzip();
+            item.set_drawing(asset, view_box.flatten());
         }
         let mut shown = self.0.write().unwrap();
         shown.previous = std::mem::replace(&mut shown.assets, drawn.into_iter().flatten().collect());
@@ -229,6 +233,7 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
                 Some((
                     short_hash(&export::what_it_shows(&content)),
                     Drawing {
+                        view_box: export::view_box(&content),
                         path,
                         _dir: dir.clone(),
                     },
@@ -339,7 +344,14 @@ impl State {
                 unsaved: unsaved.schematic.is_some(),
             },
             &self.changed,
-            async |sheets, out| export::schematic_svg(install, &loaded.schematic_path(), sheets, out).await,
+            async |sheets, details, out| {
+                let root = loaded.schematic_path();
+                let (drawn, ()) = tokio::join!(
+                    export::schematic_svg(install, &root, sheets, out),
+                    export::schematic_nets(install, &root, details, out),
+                );
+                drawn
+            },
         );
         let board = self.board.update(
             "board",
@@ -349,7 +361,7 @@ impl State {
                 unsaved: unsaved.board.is_some(),
             },
             &self.changed,
-            async |layers, out| export::board_svg(install, &loaded.board_path(), layers, out).await,
+            async |layers, _, out| export::board_svg(install, &loaded.board_path(), layers, out).await,
         );
         // Each is shown as soon as it is done.
         tokio::join!(

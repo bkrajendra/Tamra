@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Finding a project's files and reading what they hold.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use kicad_sexpr::{hierarchy, Document};
-use tamra_core::details::{BoardDetails, Details, Part, SchematicDetails, SheetDetails};
+use kicad_domain::board::{place_point, BoardFootprint};
+use kicad_domain::ids::LibraryId;
+use kicad_domain::schematic::DesignSymbol;
+use kicad_domain::{LibrarySymbol, Point, Rect};
+use kicad_sexpr::{hierarchy, Document, Node};
+use tamra_core::details::{
+    BoardDetails, Details, Fill, Label, Pad, Part, Pin, SchematicDetails, SheetDetails, Track, Via, Wire,
+};
 use tamra_core::model::{LayerView, SheetView};
 use tamra_core::{Snapshot, SnapshotError, SourceFile};
+
+use crate::nets::{unescaped, Joints, Power};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -238,6 +246,7 @@ fn read_sheets(root: &Path) -> Result<Contents<SheetView>, String> {
             page: s.page.clone(),
             depth: s.ids.len().saturating_sub(1),
             asset: None,
+            view_box: None,
         })
         .collect();
     Ok(Contents {
@@ -246,45 +255,199 @@ fn read_sheets(root: &Path) -> Result<Contents<SheetView>, String> {
     })
 }
 
+/// `net` holds the numbers of [`Joints::group`] until [`crate::nets::name`] replaces them.
 fn schematic_details(project: &hierarchy::ProjectSheets) -> SchematicDetails {
     let instances = project.tree.instances();
-    let designs: Vec<_> = instances
-        .iter()
-        .filter_map(|i| Some((i.uuid_path(), &i.file, project.design(i)?)))
-        .collect();
-    // A unit number says something only for a part that is drawn in several.
-    let in_units: BTreeSet<String> = designs
-        .iter()
-        .flat_map(|(_, _, d)| &d.symbols)
-        .filter(|s| s.unit > 1)
-        .map(|s| s.reference.clone())
-        .collect();
-    let sheets = designs.into_iter().map(|(id, file, design)| {
-        let mut sheet = project.files.get(file).map(|(path, _)| page(path)).unwrap_or_default();
+    let mut joints = Joints::default();
+    let mut read = Vec::new();
+    for (index, instance) in instances.iter().enumerate() {
+        let (Some(design), Some((path, document))) = (project.design(instance), project.files.get(&instance.file))
+        else {
+            continue;
+        };
+        let id = instance.uuid_path();
+        let symbols = Symbols::of(document);
+        let power: Vec<Power> = design.symbols.iter().flat_map(|s| symbols.power(s)).collect();
+        joints.add_sheet(index, &design, &power, |symbol| {
+            let below = format!("{id}/{symbol}");
+            instances.iter().position(|i| i.uuid_path() == below)
+        });
+        read.push((index, id, page(path), design, symbols, power));
+    }
+    let sheets = read.into_iter().map(|(index, id, mut sheet, design, symbols, power)| {
+        let mut group = |at: Point| Some(joints.group(index, at));
+        sheet.wires = design
+            .wires
+            .iter()
+            .map(|w| Wire {
+                net: group(w.start),
+                ends: [mm(w.start), mm(w.end)],
+            })
+            .collect();
+        let ports = design.global_labels.iter().chain(&design.hier_labels);
+        let labels = design.labels.iter().map(|l| (&l.text, l.position));
+        sheet.labels = labels
+            .chain(ports.map(|l| (&l.text, l.position)))
+            .chain(power.iter().map(|p| (&p.name, p.at)))
+            .map(|(text, at)| Label {
+                net: group(at),
+                text: text.clone(),
+                at_mm: mm(at),
+            })
+            .collect();
+        // KiCad leaves the first sheet out of the path it records with a footprint.
+        let above = id[1..].find('/').map(|i| &id[i + 1..]).unwrap_or_default();
         sheet.parts = design
             .symbols
             .into_iter()
             // Power symbols and flags are not parts.
             .filter(|s| !s.reference.starts_with('#'))
-            .map(|s| Part {
-                unit: in_units.contains(&s.reference).then_some(s.unit),
-                fields: other_fields(s.properties),
-                id: s.id,
-                reference: s.reference,
-                value: s.value,
-                library: s.library_id,
-                layer: None,
-                at_mm: [s.position.x.to_mm(), s.position.y.to_mm()],
-                rotation_deg: s.orientation.rotation_deg.into(),
-                not_fitted: s.dnp,
+            .map(|s| {
+                let mut pins = symbols.pins(&s);
+                for (pin, at) in &mut pins {
+                    pin.net = group(*at);
+                }
+                Part {
+                    links: vec![format!("{above}/{}", s.id)],
+                    outline: symbols.area(&s).map(corners).unwrap_or_default(),
+                    pins: pins.into_iter().map(|(pin, _)| pin).collect(),
+                    unit: Some(s.unit),
+                    fields: other_fields(s.properties),
+                    id: s.id,
+                    reference: s.reference,
+                    value: s.value,
+                    library: s.library_id,
+                    layer: None,
+                    at_mm: mm(s.position),
+                    rotation_deg: s.orientation.rotation_deg.into(),
+                    not_fitted: s.dnp,
+                }
             })
             .collect();
         sort(&mut sheet.parts);
         (id, sheet)
     });
-    SchematicDetails {
+    let mut details = SchematicDetails {
+        nets: vec![],
         sheets: sheets.collect(),
+    };
+    join_units(&mut details);
+    details
+}
+
+/// Links the units of each part, which may be on different sheets, to each other.
+fn join_units(details: &mut SchematicDetails) {
+    type Unit = (Option<u32>, String);
+    let mut units: BTreeMap<(String, String), Vec<Unit>> = BTreeMap::new();
+    let key = |p: &Part| (p.reference.clone(), p.library.clone());
+    for part in details.sheets.values().flat_map(|s| &s.parts) {
+        units
+            .entry(key(part))
+            .or_default()
+            .push((part.unit, part.links[0].clone()));
     }
+    for part in details.sheets.values_mut().flat_map(|s| &mut s.parts) {
+        let all = &units[&key(part)];
+        // A unit number says something only for a part that is drawn in several.
+        let in_units = all.iter().any(|(unit, _)| *unit > Some(1));
+        let numbers: BTreeSet<_> = all.iter().map(|(unit, _)| unit).collect();
+        // Two symbols for the same unit, or without a number yet, are not one part.
+        if in_units && numbers.len() == all.len() && !part.reference.ends_with('?') {
+            let others = all.iter().map(|(_, link)| link.clone()).filter(|l| *l != part.links[0]);
+            part.links.extend(others.collect::<Vec<_>>());
+        }
+        part.unit = part.unit.filter(|_| in_units);
+    }
+}
+
+/// The definitions of the symbols placed on a sheet.
+struct Symbols {
+    /// By the id of the placed symbol.
+    placed: HashMap<String, Arc<Definition>>,
+}
+
+struct Definition {
+    symbol: LibrarySymbol,
+    /// A power symbol that names a net on its own sheet only.
+    local: bool,
+}
+
+impl Symbols {
+    fn of(document: &Document) -> Self {
+        let mut known: HashMap<String, Option<Arc<Definition>>> = HashMap::new();
+        let placed = document.symbols().into_iter().filter_map(|s| {
+            let definition = known.entry(s.definition.clone()).or_insert_with(|| {
+                let node = document.embedded(&s.definition)?;
+                let id = LibraryId::parse(&s.library_id).ok()?;
+                Some(Arc::new(Definition {
+                    symbol: kicad_sexpr::describe(&id, node),
+                    local: node.child_text("power") == Some("local"),
+                }))
+            });
+            Some((s.uuid, definition.clone()?))
+        });
+        Self {
+            placed: placed.collect(),
+        }
+    }
+
+    fn pins(&self, symbol: &DesignSymbol) -> Vec<(Pin, Point)> {
+        let Some(definition) = self.placed.get(&symbol.id) else {
+            return vec![];
+        };
+        let pins = definition.symbol.pins.iter();
+        pins.filter(|p| p.unit == 0 || p.unit == symbol.unit)
+            .filter_map(|p| {
+                let at = symbol.position + symbol.orientation.apply(p.local)?;
+                let pin = Pin {
+                    number: p.number.clone(),
+                    name: if p.name == "~" { String::new() } else { p.name.clone() },
+                    net: None,
+                    at_mm: mm(at),
+                    pad: None,
+                };
+                Some((pin, at))
+            })
+            .collect()
+    }
+
+    fn power(&self, symbol: &DesignSymbol) -> Vec<Power> {
+        let Some(definition) = self.placed.get(&symbol.id).filter(|d| d.symbol.is_power) else {
+            return vec![];
+        };
+        // The pins of a flag, which only marks its net as powered, are outputs.
+        let names = |p: &Pin| {
+            let mut of = definition.symbol.pins.iter().filter(|d| d.number == p.number);
+            of.any(|d| d.electrical_type == "power_in")
+        };
+        let pins = self.pins(symbol).into_iter().filter(|(p, _)| names(p));
+        pins.map(|(_, at)| Power {
+            at,
+            name: symbol.value.clone(),
+            local: definition.local,
+        })
+        .collect()
+    }
+
+    /// The symbol's body and pins. For a part in several units, the body is that of the largest.
+    fn area(&self, symbol: &DesignSymbol) -> Option<Rect> {
+        let definition = self.placed.get(&symbol.id)?;
+        let body = definition
+            .symbol
+            .body
+            .map(|b| b.transformed(symbol.orientation).translate(symbol.position));
+        let pins = Rect::from_points(self.pins(symbol).into_iter().map(|(_, at)| at));
+        body.into_iter().chain(pins).reduce(Rect::union)
+    }
+}
+
+fn mm(p: Point) -> [f64; 2] {
+    [p.x.to_mm(), p.y.to_mm()]
+}
+
+fn corners(r: Rect) -> Vec<[f64; 2]> {
+    let ([left, top], [right, bottom]) = (mm(r.min), mm(r.max));
+    vec![[left, top], [right, top], [right, bottom], [left, bottom]]
 }
 
 /// The page and title block of a sheet file.
@@ -306,7 +469,7 @@ fn page(sheet: &Path) -> SheetDetails {
         revision: block.revision,
         company: block.company,
         comments: block.comments.into_values().filter(|c| !c.is_empty()).collect(),
-        parts: vec![],
+        ..SheetDetails::default()
     }
 }
 
@@ -325,46 +488,140 @@ fn sort(parts: &mut [Part]) {
     });
 }
 
-fn board_details(text: &str, root: &kicad_sexpr::Node) -> Option<Details> {
+fn board_details(text: &str, root: &Node) -> Option<Details> {
     let board = kicad_sexpr::pcb::read_board(text)
         .inspect_err(|error| tracing::warn!(%error, "could not read what the board holds"))
         .ok()?;
-    let mut fields: BTreeMap<&str, BTreeMap<String, String>> = root
+    let nets: Vec<String> = board.nets.iter().map(|n| unescaped(n)).collect();
+    let index: HashMap<&str, usize> = board.nets.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+    let net = |name: &str| index.get(name).copied();
+
+    let of_footprint: HashMap<&str, &Node> = root
         .children("footprint")
-        .filter_map(|f| {
-            let of = |p: &kicad_sexpr::Node| Some((p.arg_text(0)?.to_owned(), p.arg_text(1)?.to_owned()));
-            Some((f.child_text("uuid")?, f.children("property").filter_map(of).collect()))
-        })
+        .filter_map(|f| Some((f.child_text("uuid")?, f)))
         .collect();
     let mut parts: Vec<Part> = board
         .footprints
         .into_iter()
-        .map(|f| Part {
-            fields: other_fields(fields.remove(f.id.as_str()).unwrap_or_default()),
-            id: f.id,
-            reference: f.reference,
-            value: f.value,
-            unit: None,
-            library: f.lib_id,
-            layer: Some(f.layer),
-            at_mm: [f.position.x.to_mm(), f.position.y.to_mm()],
-            rotation_deg: f.rotation_deg,
-            not_fitted: f.dnp,
+        .map(|f| {
+            let node = of_footprint.get(f.id.as_str());
+            let property = |p: &Node| Some((p.arg_text(0)?.to_owned(), p.arg_text(1)?.to_owned()));
+            let fields = node.map(|n| n.children("property").filter_map(property).collect());
+            Part {
+                links: node
+                    .and_then(|n| n.child_text("path"))
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                outline: footprint_area(&f),
+                pins: pads(&f, node.copied(), &net),
+                fields: other_fields(fields.unwrap_or_default()),
+                id: f.id,
+                reference: f.reference,
+                value: f.value,
+                unit: None,
+                library: f.lib_id,
+                layer: Some(f.layer),
+                at_mm: mm(f.position),
+                rotation_deg: f.rotation_deg,
+                not_fitted: f.dnp,
+            }
         })
         .collect();
     sort(&mut parts);
+
+    let middle: HashMap<&str, [f64; 2]> = root
+        .children("arc")
+        .filter_map(|a| Some((a.child_text("uuid")?, place(a.child("mid")?)?)))
+        .collect();
+    let tracks = board.tracks.iter().map(|t| Track {
+        net: net(&t.net),
+        width_mm: t.width.to_mm(),
+        points: [Some(mm(t.start)), middle.get(t.id.as_str()).copied(), Some(mm(t.end))]
+            .into_iter()
+            .flatten()
+            .collect(),
+        layer: t.layer.clone(),
+    });
+    let vias = board.vias.iter().map(|v| Via {
+        net: net(&v.net),
+        at_mm: mm(v.at),
+        diameter_mm: v.diameter.to_mm(),
+    });
+    let fills = root.children("zone").zip(&board.zones).flat_map(|(node, zone)| {
+        let net = net(&zone.net);
+        node.children("filled_polygon").filter_map(move |f| {
+            Some(Fill {
+                net,
+                layer: f.child_text("layer")?.to_owned(),
+                points: polygon(f.child("pts")?),
+            })
+        })
+    });
     Some(Details::Board(BoardDetails {
         size_mm: board
             .outline
             .map(|o| [(o.max.x - o.min.x).to_mm(), (o.max.y - o.min.y).to_mm()]),
         thickness_mm: root.child("general").and_then(|g| g.child_f64("thickness")),
         copper_layers: board.copper_layers.len(),
-        nets: board.nets.len(),
-        tracks: board.tracks.len(),
-        vias: board.vias.len(),
+        nets,
+        tracks: tracks.collect(),
+        vias: vias.collect(),
         zones: board.zones.len(),
+        fills: fills.collect(),
         parts,
     }))
+}
+
+/// The courtyard turned with the footprint, else a box around its pads.
+fn footprint_area(f: &BoardFootprint) -> Vec<[f64; 2]> {
+    if let Some(r) = f.courtyard_local {
+        let local = [r.min, Point::new(r.max.x, r.min.y), r.max, Point::new(r.min.x, r.max.y)];
+        return local.map(|p| mm(place_point(f.position, f.rotation_deg, p))).to_vec();
+    }
+    let copper = f.pads.iter().filter_map(|p| p.copper()).reduce(Rect::union);
+    copper.map(corners).unwrap_or_default()
+}
+
+fn pads(f: &BoardFootprint, node: Option<&Node>, net: &impl Fn(&str) -> Option<usize>) -> Vec<Pin> {
+    // The same pads as in `f.pads`, which leaves out those without a place.
+    let nodes = node.map(|n| n.children("pad").filter(|p| p.child("at").and_then(place).is_some()));
+    let mut nodes = nodes.into_iter().flatten();
+    let pads = f.pads.iter().map(|p| (p, nodes.next()));
+    pads.filter(|(p, _)| !p.layers.is_empty())
+        .map(|(p, node)| Pin {
+            number: p.number.clone(),
+            name: node
+                .and_then(|n| n.child_text("pinfunction"))
+                .unwrap_or_default()
+                .to_owned(),
+            net: net(&p.net),
+            at_mm: mm(p.at),
+            pad: p.size.map(|(width, height)| Pad {
+                size_mm: [width.to_mm(), height.to_mm()],
+                rotation_deg: p.angle_deg,
+                round: node.is_some_and(|n| matches!(n.arg_text(2), Some("circle" | "oval"))),
+                layers: p.layers.clone(),
+            }),
+        })
+        .collect()
+}
+
+fn place(node: &Node) -> Option<[f64; 2]> {
+    Some([node.arg_f64(0)?, node.arg_f64(1)?])
+}
+
+/// The corners of `(pts (xy …) (arc (start …) (mid …) (end …)) …)`.
+fn polygon(points: &Node) -> Vec<[f64; 2]> {
+    let of = |item: &Node| match item.head() {
+        Some("arc") => ["start", "mid", "end"]
+            .iter()
+            .filter_map(|key| place(item.child(key)?))
+            .collect(),
+        Some("xy") => place(item).into_iter().collect(),
+        _ => vec![],
+    };
+    points.items().iter().flat_map(of).collect()
 }
 
 fn read_board(board: &Path) -> Result<Contents<LayerView>, String> {
@@ -387,6 +644,7 @@ fn read_board(board: &Path) -> Result<Contents<LayerView>, String> {
                 copper: id.ends_with(".Cu"),
                 id,
                 asset: None,
+                view_box: None,
             })
         })
         .collect();
@@ -547,7 +805,7 @@ mod tests {
             panic!()
         };
         assert_eq!((board.size_mm, board.thickness_mm), (Some([40.0, 30.0]), Some(1.6)));
-        assert_eq!((board.copper_layers, board.tracks, board.vias), (2, 2, 0));
+        assert_eq!((board.copper_layers, board.tracks.len(), board.vias.len()), (2, 2, 0));
         let part = &board.parts[0];
         assert_eq!((part.reference.as_str(), part.layer.as_deref()), ("R2", Some("B.Cu")));
         assert_eq!((part.at_mm, part.rotation_deg), ([110.0, 90.0], 45.0));

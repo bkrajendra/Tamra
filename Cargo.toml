@@ -12,6 +12,7 @@ rust-version = "1.99"
 [workspace.dependencies]
 # Pinned to thingsvu-tools 0.23.0.
 kicad-cli-runner = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "3f4c7ddcc9e9cede7114dc3183d7072684645385" }
+kicad-domain = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "3f4c7ddcc9e9cede7114dc3183d7072684645385" }
 kicad-sexpr = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "3f4c7ddcc9e9cede7114dc3183d7072684645385" }
 notify = "9"
 serde = { version = "1", features = ["derive"] }

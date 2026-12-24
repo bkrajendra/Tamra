@@ -7,8 +7,12 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use kicad_cli_runner::fab::{export_plot, PlotFormat};
+use kicad_cli_runner::netlist::export_netlist;
 use kicad_cli_runner::KicadInstall;
+use tamra_core::details::Details;
 use tamra_core::model::{LayerView, SheetView};
+
+use crate::nets;
 
 /// How long one export may take.
 const LIMIT: Duration = Duration::from_secs(180);
@@ -34,6 +38,35 @@ pub async fn schematic_svg(
     let stem = root.file_stem().unwrap_or_default().to_string_lossy();
     let names = sheets.iter().map(|s| sheet_file_name(&stem, &s.path)).collect();
     matched(out, names)
+}
+
+/// Names the nets in `details` as KiCad's netlist of `root` does. `out` is a folder to work in.
+pub async fn schematic_nets(install: &KicadInstall, root: &Path, details: &mut Option<Details>, out: &Path) {
+    let Some(Details::Schematic(details)) = details else {
+        return;
+    };
+    let netlist = export_netlist(install, root, &out.join("schematic.net"), LIMIT)
+        .await
+        .inspect_err(|error| tracing::warn!(%error, "no netlist, so the schematic's nets cannot be shown"))
+        .ok();
+    nets::name(details, netlist.as_ref());
+}
+
+/// The area a drawing covers, `[left, top, width, height]`: its `viewBox`. KiCad's are in the
+/// millimetres of the file that was drawn.
+pub fn view_box(svg: &[u8]) -> Option<[f64; 4]> {
+    let start = String::from_utf8_lossy(&svg[..svg.len().min(4096)]).into_owned();
+    let tag = &start[start.find("<svg")?..];
+    let tag = &tag[..tag.find('>')?];
+    let quotes = ['"', '\''];
+    let value = tag
+        .split_once("viewBox=")?
+        .1
+        .strip_prefix(quotes)?
+        .split(quotes)
+        .next()?;
+    let numbers: Vec<f64> = value.split_whitespace().map_while(|n| n.parse().ok()).collect();
+    numbers.try_into().ok().filter(|b: &[f64; 4]| b[2] > 0.0 && b[3] > 0.0)
 }
 
 /// Draws every layer of `board` into `out`, all cut to the same area. Returns one file per layer,
@@ -148,6 +181,21 @@ mod tests {
         assert_ne!(what_it_shows(first.as_bytes()), what_it_shows(other.as_bytes()));
         for odd in ["<svg/>", "<svg><title>", ""] {
             assert_eq!(what_it_shows(odd.as_bytes()).concat(), odd.as_bytes());
+        }
+    }
+
+    #[test]
+    fn a_drawing_says_what_area_it_covers() {
+        let svg = br#"<?xml version="1.0"?><svg xmlns="x" width="100mm" viewBox="94.5 98.7 100.9 73.7"><g/></svg>"#;
+        assert_eq!(view_box(svg), Some([94.5, 98.7, 100.9, 73.7]));
+        for odd in [
+            "",
+            "<svg>",
+            "<svg viewBox=>",
+            "<svg viewBox='0 0 1'>",
+            "<svg viewBox='0 0 0 5'>",
+        ] {
+            assert_eq!(view_box(odd.as_bytes()), None, "{odd}");
         }
     }
 
