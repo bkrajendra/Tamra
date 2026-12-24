@@ -78,8 +78,8 @@ def summary(view):
 
 
 class Mcp(Lines):
-    def __init__(self, program, env):
-        super().__init__([program, "--viewer", "--no-log-file"], env, "stdout")
+    def __init__(self, program, env, viewer=True):
+        super().__init__([program, *(["--viewer"] if viewer else []), "--no-log-file"], env, "stdout")
         self.next = 0
         self.request(
             "initialize",

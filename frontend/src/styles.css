@@ -43,7 +43,7 @@ button {
   height: 100dvh;
 }
 
-.app.with-activity {
+.app.with-side {
   grid-template-columns: 220px minmax(0, 1fr) 260px;
 }
 
@@ -84,11 +84,14 @@ nav {
   gap: 4px;
 }
 
-nav button {
+nav button,
+.toggle {
   padding: 4px 12px;
 }
 
 nav button[aria-pressed='true'],
+.toggle[aria-pressed='true'],
+.presets button[aria-pressed='true'],
 .row[aria-current] {
   background: var(--selected);
   color: var(--accent);
@@ -127,10 +130,22 @@ aside {
   border-inline-end: 1px solid var(--line);
 }
 
-.activity {
-  overflow: auto;
+.side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   background: var(--panel);
   border-inline-start: 1px solid var(--line);
+}
+
+.side > section {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.side > section + section {
+  border-block-start: 1px solid var(--line);
 }
 
 .activity ol {
@@ -203,6 +218,94 @@ ul {
   accent-color: var(--accent);
 }
 
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 0 8px 4px;
+}
+
+.presets button {
+  padding: 2px 8px;
+}
+
+.presets button:disabled {
+  color: var(--quiet);
+  cursor: default;
+}
+
+dl {
+  margin: 0;
+  padding: 0 12px 4px;
+}
+
+dl > div {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 0;
+}
+
+dt {
+  color: var(--quiet);
+}
+
+dt,
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter {
+  font: inherit;
+  color: inherit;
+  width: calc(100% - 24px);
+  margin: 2px 12px 6px;
+  padding: 4px 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.part summary {
+  display: flex;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.part summary:hover {
+  background: var(--selected);
+}
+
+.part summary .number {
+  margin-inline-start: auto;
+  color: var(--quiet);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.path {
+  position: absolute;
+  z-index: 1;
+  inset: 12px auto auto 12px;
+  max-width: calc(100% - 24px);
+  padding: 2px 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.path button {
+  padding: 2px 4px;
+  color: var(--accent);
+}
+
 .number {
   font-variant-numeric: tabular-nums;
 }
@@ -268,7 +371,7 @@ main.message {
 
 .canvas-note {
   position: absolute;
-  inset: 12px auto auto 12px;
+  inset: auto auto 12px 12px;
   margin: 0;
   padding: 4px 8px;
   background: var(--panel);
@@ -290,22 +393,28 @@ main.message {
   height: 28px;
 }
 
-/* The activity goes below the drawing where there is no room beside it. */
+/* The side panel goes below the drawing where there is no room beside it. */
 @media (max-width: 900px) {
-  .app.with-activity {
+  .app.with-side {
     grid-template: 40px minmax(0, 1fr) 150px 26px / 180px minmax(0, 1fr);
   }
 
-  .activity {
+  .side {
     grid-column: 1 / -1;
+    flex-direction: row;
     border-inline-start: 0;
     border-block-start: 1px solid var(--line);
+  }
+
+  .side > section + section {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--line);
   }
 }
 
 @media (max-width: 640px) {
   .app,
-  .app.with-activity {
+  .app.with-side {
     grid-template-columns: 130px minmax(0, 1fr);
   }
 

@@ -2,7 +2,10 @@ import { useCallback, useState } from 'react';
 import { ActivityList } from './ActivityList';
 import { assetUrl, type Project, type Section, type Status } from './api';
 import { Canvas, type Camera, type Picture } from './Canvas';
+import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
+import { BoardProperties, SheetProperties } from './Properties';
+import { ancestors, Sheets } from './SheetList';
 import { useProject } from './useProject';
 
 type View = 'schematic' | 'board';
@@ -25,8 +28,17 @@ function describe(status: Status, thing: string): string {
   }
 }
 
-/** Whether what is shown is saved, updating, or out of date. */
-function freshness(section: Section<unknown>, manySheets: boolean): { state: string; label: string; detail?: string } {
+interface Freshness {
+  state: string;
+  label: string;
+  detail?: string;
+}
+
+/** Whether what is shown is saved, updating, out of date, or not there at all. */
+function freshness(section: Section<unknown>, manySheets: boolean): Freshness | null {
+  if (section.status.state === 'absent') return null;
+  if (section.status.state === 'rendering') return { state: 'updating', label: 'Drawing…' };
+  if (section.status.state === 'failed') return { state: 'stale', label: 'Failed' };
   if (section.update.state === 'stale') {
     return { state: 'stale', label: 'Out of date', detail: section.update.message };
   }
@@ -70,13 +82,18 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   const [sheetId, setSheetId] = useState<string | null>(null);
   // Until the person changes a layer, the choice follows what KiCad has drawn.
   const [chosen, setChosen] = useState<Set<string> | null>(null);
+  const [showProperties, setShowProperties] = useState(() => window.matchMedia('(min-width: 901px)').matches);
   const [cameras, setCameras] = useState<Record<string, Camera>>({});
 
   const sheet = schematic.items.find((s) => s.id === sheetId) ?? schematic.items[0];
   const shown = chosen ?? shownAtFirst(board.items);
   const section: Section<unknown> = view === 'schematic' ? schematic : board;
   const { status } = section;
-  const fresh = status.state === 'ready' ? freshness(section, view === 'schematic' && schematic.items.length > 1) : null;
+  const freshOf = {
+    schematic: freshness(schematic, schematic.items.length > 1),
+    board: freshness(board, false),
+  };
+  const fresh = freshOf[view];
   const connection = CONNECTION[project.live.connection];
   const showActivity = connection !== null || project.live.activity.length > 0;
 
@@ -94,19 +111,13 @@ function Workspace({ project, error }: { project: Project; error: string | null 
   }
   const onCamera = useCallback((camera: Camera) => setCameras((all) => ({ ...all, [key]: camera })), [key]);
 
-  const toggle = (id: string) => {
-    const next = new Set(shown);
-    if (!next.delete(id)) next.add(id);
-    setChosen(next);
-  };
-
   let empty: string | null = null;
   if (status.state !== 'ready') empty = describe(status, view === 'schematic' ? 'schematic' : 'board');
   else if (view === 'schematic' && !sheet?.asset) empty = 'KiCad wrote no drawing that is certainly this sheet.';
   else if (pictures.length === 0) empty = 'Choose a layer to show.';
 
   return (
-    <div className={showActivity ? 'app with-activity' : 'app'}>
+    <div className={showActivity || showProperties ? 'app with-side' : 'app'}>
       <header>
         <strong className="brand">Tamra</strong>
         <span className="project">{project.name}</span>
@@ -114,6 +125,13 @@ function Workspace({ project, error }: { project: Project; error: string | null 
           {VIEWS.map((v) => (
             <button key={v.id} type="button" aria-pressed={view === v.id} onClick={() => setView(v.id)}>
               {v.label}
+              {/* The view that is shown has its own label beside the buttons. */}
+              {v.id !== view && freshOf[v.id] && freshOf[v.id]?.state !== 'saved' && (
+                <span className="fresh" data-state={freshOf[v.id]?.state}>
+                  {' '}
+                  · {freshOf[v.id]?.label}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -128,49 +146,39 @@ function Workspace({ project, error }: { project: Project; error: string | null 
           </span>
         )}
         <span className="exporter">{exporterLabel(project.exporter)}</span>
+        <button
+          type="button"
+          className="toggle"
+          aria-pressed={showProperties}
+          onClick={() => setShowProperties(!showProperties)}
+        >
+          Properties
+        </button>
       </header>
 
       <aside aria-label={view === 'schematic' ? 'Sheets' : 'Layers'}>
         <h2>{view === 'schematic' ? 'Sheets' : 'Layers'}</h2>
         {view === 'schematic' ? (
-          <ul>
-            {schematic.items.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className="row"
-                  aria-current={s.id === sheet?.id ? 'page' : undefined}
-                  style={{ paddingInlineStart: 12 + s.depth * 14 }}
-                  title={s.file}
-                  onClick={() => setSheetId(s.id)}
-                >
-                  <span>{s.name}</span>
-                  <span className="number">{s.page}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Sheets sheets={schematic.items} current={sheet} onSheet={setSheetId} />
         ) : (
-          <ul>
-            {board.items.map((l) => (
-              <li key={l.id}>
-                <label className="row">
-                  <input
-                    type="checkbox"
-                    checked={shown.has(l.id)}
-                    disabled={!l.asset}
-                    onChange={() => toggle(l.id)}
-                  />
-                  <span>{l.name}</span>
-                  {!l.asset && status.state === 'ready' && <span className="number">not drawn</span>}
-                </label>
-              </li>
-            ))}
-          </ul>
+          <Layers layers={board.items} shown={shown} drawn={status.state === 'ready'} onShown={setChosen} />
         )}
       </aside>
 
       <main>
+        {view === 'schematic' && sheet && sheet.depth > 0 && (
+          <nav className="path" aria-label="Sheet path">
+            {ancestors(schematic.items, sheet).map((s) => (
+              <span key={s.id}>
+                <button type="button" onClick={() => setSheetId(s.id)}>
+                  {s.name}
+                </button>
+                /
+              </span>
+            ))}
+            <span aria-current="page">{sheet.name}</span>
+          </nav>
+        )}
         {empty !== null ? (
           <p className="message" role={status.state === 'failed' ? 'alert' : 'status'}>
             {empty}
@@ -187,7 +195,17 @@ function Workspace({ project, error }: { project: Project; error: string | null 
         )}
       </main>
 
-      {showActivity && <ActivityList live={project.live} onShow={setView} />}
+      {(showActivity || showProperties) && (
+        <div className="side">
+          {showProperties &&
+            (view === 'schematic' ? (
+              <SheetProperties section={schematic} sheet={sheet} onSheet={setSheetId} />
+            ) : (
+              <BoardProperties section={board} />
+            ))}
+          {showActivity && <ActivityList live={project.live} onShow={setView} />}
+        </div>
+      )}
 
       <footer role="status">
         <span>{error ?? fresh?.detail ?? describe(status, view === 'schematic' ? 'schematic' : 'board')}</span>

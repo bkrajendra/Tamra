@@ -5,6 +5,7 @@ mod bridge;
 mod live;
 mod render;
 mod server;
+mod watch;
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -74,6 +75,8 @@ async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::
     let url = format!("http://127.0.0.1:{port}/?token={token}");
 
     let bridge = bridge::Bridge::new()?;
+    // Looks at the files before they are drawn, so that no change falls in between.
+    let watcher = watch::Watcher::new(&project.dir);
     let state = Arc::new(render::State::new(project.clone(), &loaded));
     drop(loaded);
     let mut tasks = JoinSet::new();
@@ -82,6 +85,8 @@ async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::
         options.kicad_cli.into_iter().collect(),
     ));
     tasks.spawn(render::watch_publishers(state.clone()));
+    let watched = state.clone();
+    tasks.spawn(watcher.run(move || watched.files_changed()));
 
     eprintln!("Tamra is at {url}\nPress Ctrl+C to stop.");
     if browser {

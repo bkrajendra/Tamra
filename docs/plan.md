@@ -1,6 +1,6 @@
 # Tamra: plan to first useful release
 
-23 December 2026. Steps 1 and 2 are built and wait for review. The product specification is [spec.md](spec.md).
+23 December 2026. Steps 1 and 2 are done. Step 3 is built and waits for review. The product specification is [spec.md](spec.md).
 
 ## Goal
 
@@ -30,6 +30,8 @@ Fix the versioned event contract, add the optional publisher to `thingsvu-tools`
 ### 3. Make it a usable standalone viewer
 
 Add sheet navigation, layer controls, basic properties, and refresh on saved changes. Each view shows whether it is saved, updating, stale or failed.
+
+Parts are listed with their properties. Selecting them on the drawing belongs to step 4.
 
 **Done when:** saving in KiCad updates only the affected view, and a half-written file never appears.
 

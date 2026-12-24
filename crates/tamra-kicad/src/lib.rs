@@ -5,7 +5,8 @@
 pub mod cli;
 pub mod export;
 pub mod project;
+pub mod watch;
 
 pub use cli::{find, Search};
 pub use kicad_cli_runner::KicadInstall;
-pub use project::{Loaded, OpenError, Project, Unsaved};
+pub use project::{Contents, Loaded, OpenError, Project, Unsaved};
