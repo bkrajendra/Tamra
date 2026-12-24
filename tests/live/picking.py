@@ -53,7 +53,11 @@ def main():
         def read(path):
             return tamra.opener.open(f"{tamra.address}/api/v1/{path}", timeout=30).read().decode()
 
-        schematic, board = (json.loads(read(f"details/{view[kind]['details']}")) for kind in ("schematic", "board"))
+        # The names of the nets come a little after the drawings.
+        details = lambda v, kind: json.loads(read(f"details/{v[kind]['details']}"))
+        view, seconds = tamra.wait(lambda v: details(v, "schematic")["nets"], 60)
+        check("the nets are named after that", True, f"{seconds:.1f} s")
+        schematic, board = details(view, "schematic"), details(view, "board")
 
         sheets = [i for i in view["schematic"]["items"] if i["asset"]]
         layers = [i for i in view["board"]["items"] if i["asset"]]

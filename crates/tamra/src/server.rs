@@ -597,4 +597,41 @@ exit 0
         assert_eq!(read("schematic").await["nets"], json!([]), "a net without pins is none");
         drawing.abort();
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_drawings_do_not_wait_for_the_names_of_nets() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("kicad-cli");
+        let named = r#"(export (nets (net (name "/IN") (node (ref "R1") (pin "1")))))"#;
+        let slow = TITLES
+            .replace(
+                "netlist) echo",
+                "netlist) while [ ! -e \"${0%/*}/go\" ]; do sleep 0.05; done; echo",
+            )
+            .replace(r#"(export (nets (net (name "/IN"))))"#, named);
+        assert!(slow.contains("/go") && slow.contains("R1"));
+        write_script(&cli, &slow);
+        let s = opened(&copied(dir.path()));
+        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let nets = |view: &Value| {
+            let details = s.details(view["schematic"]["details"].as_str().unwrap()).unwrap();
+            serde_json::from_str::<Value>(&details).unwrap()["nets"].clone()
+        };
+        let first = settled(&s).await;
+        assert_eq!(nets(&first), json!([]));
+        let mut changes = s.changes();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        let wait = async {
+            while nets(&serde_json::to_value(s.view()).unwrap()) != json!(["/IN"]) {
+                changes.changed().await.unwrap();
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(20), wait)
+            .await
+            .unwrap();
+        let later = serde_json::to_value(s.view()).unwrap();
+        assert_eq!(first["schematic"]["items"], later["schematic"]["items"]);
+        drawing.abort();
+    }
 }

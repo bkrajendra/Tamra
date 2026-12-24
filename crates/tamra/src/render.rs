@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use tamra_core::bridge::Document;
 use tamra_core::details::Details;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
-use tamra_kicad::{export, Contents, KicadInstall, Loaded, Project};
+use tamra_kicad::{export, nets, Contents, KicadInstall, Loaded, Netlist, Project};
 use tempfile::TempDir;
 use tokio::sync::{watch, Notify};
 
@@ -19,16 +19,29 @@ use crate::live::Live;
 /// How often to look for design tools that went silent.
 const CHECK: Duration = Duration::from_secs(5);
 
+/// The files that a schematic's drawings and nets depend on.
+const SCHEMATIC_FILES: [&str; 2] = ["kicad_sch", "kicad_pro"];
+
 pub struct State {
     project: Project,
     /// `None` until KiCad has been looked for.
     exporter: RwLock<Option<Exporter>>,
     schematic: Slot<SheetView>,
     board: Slot<LayerView>,
+    netlist: Mutex<LastNetlist>,
     live: Mutex<Live>,
     redraw: Notify,
     /// Counts changes to what [`State::view`] returns.
     changed: watch::Sender<u64>,
+}
+
+/// What KiCad last said about the schematic's nets.
+#[derive(Default)]
+struct LastNetlist {
+    /// The snapshot it was asked about.
+    snapshot: Option<String>,
+    /// `None` when it had no answer.
+    netlist: Option<Netlist>,
 }
 
 /// One kind of document: what is shown of it.
@@ -123,6 +136,18 @@ impl<T: Item> Slot<T> {
         known.find(|(known, _)| known == id).map(|(_, json)| json.clone())
     }
 
+    /// Replaces what is known of the document, if `snapshot` is still what is shown.
+    fn set_details(&self, snapshot: &str, details: &Details) {
+        let Some(details) = as_json(details) else { return };
+        let mut shown = self.0.write().unwrap();
+        let known = shown.details.as_ref().is_some_and(|(id, _)| *id == details.0);
+        if known || shown.section.snapshot.as_deref() != Some(snapshot) {
+            return;
+        }
+        shown.section.details = Some(details.0.clone());
+        shown.previous_details = shown.details.replace(details);
+    }
+
     /// Records that there is no newer drawing. One that was made before stays, marked as old.
     fn fail(&self, message: String) {
         let section = &mut self.0.write().unwrap().section;
@@ -195,12 +220,7 @@ impl<T: Item> Slot<T> {
             of = items.len(),
             "exported"
         );
-        let details = details.as_ref().and_then(|d| {
-            let json = serde_json::to_string(d)
-                .inspect_err(|error| tracing::warn!(what, %error, "no details"))
-                .ok()?;
-            Some((short_hash(&[json.as_bytes()]), Arc::from(json)))
-        });
+        let details = details.as_ref().and_then(as_json);
         let mut items = items.clone();
         for (item, drawing) in items.iter_mut().zip(&drawn) {
             let (asset, view_box) = drawing.as_ref().map(|(id, d)| (id.clone(), d.view_box)).unzip();
@@ -218,6 +238,13 @@ impl<T: Item> Slot<T> {
             details: shown.details.as_ref().map(|(id, _)| id.clone()),
         };
     }
+}
+
+fn as_json(details: &Details) -> Option<(String, Arc<str>)> {
+    let json = serde_json::to_string(details)
+        .inspect_err(|error| tracing::warn!(%error, "no details"))
+        .ok()?;
+    Some((short_hash(&[json.as_bytes()]), Arc::from(json)))
 }
 
 /// Names each drawing by what it shows, so that the browser keeps the ones that did not change.
@@ -265,6 +292,7 @@ impl State {
             exporter: RwLock::new(None),
             schematic: Slot::new(&loaded.sheets),
             board: Slot::new(&loaded.layers),
+            netlist: Mutex::default(),
             live: Mutex::default(),
             redraw: Notify::new(),
             changed: watch::Sender::new(0),
@@ -321,6 +349,45 @@ impl State {
         answer
     }
 
+    /// Has KiCad name the nets of the schematic that is shown, if it has not. Newer changes to the
+    /// project end this early, and it is done after they are drawn.
+    async fn name_nets(&self, install: &KicadInstall, loaded: &Loaded) {
+        let Some(Ok(Contents {
+            details: Some(Details::Schematic(details)),
+            ..
+        })) = &loaded.sheets
+        else {
+            return;
+        };
+        let snapshot = loaded.snapshot.hash(&SCHEMATIC_FILES);
+        let shown = self.schematic.0.read().unwrap().section.snapshot.as_ref() == Some(&snapshot);
+        if !shown || self.netlist.lock().unwrap().snapshot.as_ref() == Some(&snapshot) {
+            return;
+        }
+        let root = loaded.schematic_path();
+        let ask = async {
+            let dir = tempfile::Builder::new()
+                .prefix("tamra-out-")
+                .tempdir()
+                .map_err(|e| e.to_string())?;
+            export::schematic_netlist(install, &root, dir.path()).await
+        };
+        let answer = tokio::select! {
+            answer = ask => answer,
+            () = self.redraw.notified() => return self.redraw.notify_one(),
+        };
+        let netlist = answer
+            .inspect_err(|error| tracing::warn!(error, "no netlist, so the schematic's nets cannot be shown"))
+            .ok();
+        let mut details = details.clone();
+        nets::name(&mut details, netlist.as_ref());
+        self.schematic.set_details(&snapshot, &Details::Schematic(details));
+        *self.netlist.lock().unwrap() = LastNetlist {
+            snapshot: Some(snapshot),
+            netlist,
+        };
+    }
+
     /// Draws whatever changed since the last time.
     async fn draw(&self, install: &KicadInstall) {
         let unsaved = self.live.lock().unwrap().unsaved();
@@ -340,17 +407,17 @@ impl State {
             "schematic",
             Source {
                 contents: &loaded.sheets,
-                snapshot: loaded.snapshot.hash(&["kicad_sch", "kicad_pro"]),
+                snapshot: loaded.snapshot.hash(&SCHEMATIC_FILES),
                 unsaved: unsaved.schematic.is_some(),
             },
             &self.changed,
             async |sheets, details, out| {
-                let root = loaded.schematic_path();
-                let (drawn, ()) = tokio::join!(
-                    export::schematic_svg(install, &root, sheets, out),
-                    export::schematic_nets(install, &root, details, out),
-                );
-                drawn
+                // The names from before do until KiCad has given new ones. Where they no longer
+                // agree with the wires, there is no net.
+                if let Some(Details::Schematic(details)) = details {
+                    nets::name(details, self.netlist.lock().unwrap().netlist.as_ref());
+                }
+                export::schematic_svg(install, &loaded.schematic_path(), sheets, out).await
             },
         );
         let board = self.board.update(
@@ -367,6 +434,8 @@ impl State {
         tokio::join!(
             async {
                 schematic.await;
+                notify(&self.changed);
+                self.name_nets(install, &loaded).await;
                 notify(&self.changed);
             },
             async {

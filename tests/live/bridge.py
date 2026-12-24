@@ -124,6 +124,11 @@ def shows(kind, unsaved):
     return lambda v: v[kind]["unsaved"] is unsaved and v[kind]["update"]["state"] == "current"
 
 
+def same(one, other, kind):
+    """Whether a view shows the same. The names of the nets come after the drawings, with new details."""
+    return all(one[kind][f] == other[kind][f] for f in one[kind] if f != "details")
+
+
 def assets(view, kind):
     return {i["id"]: i["asset"] for i in view[kind]["items"]}
 
@@ -180,7 +185,7 @@ def main():
         changed = [i for i, a in assets(moved, "board").items() if a != assets(first, "board").get(i)]
         check("an unsaved board edit shows", bool(changed), f"{seconds:.1f} s; layers redrawn: {', '.join(changed)}")
         check("the layers it does not touch stay", len(changed) < len(moved["board"]["items"]))
-        check("the sheets stay", moved["schematic"] == first["schematic"])
+        check("the sheets stay", same(moved, first, "schematic"))
         check("the files are not written", digest(project) == saved)
         activity = moved["live"]["activity"][0]
         check("it is listed", (activity["status"], activity["kept"]) == ("verified", "unsaved"), activity["summary"])

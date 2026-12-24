@@ -7,12 +7,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use kicad_cli_runner::fab::{export_plot, PlotFormat};
-use kicad_cli_runner::netlist::export_netlist;
+use kicad_cli_runner::netlist::{export_netlist, Netlist};
 use kicad_cli_runner::KicadInstall;
-use tamra_core::details::Details;
 use tamra_core::model::{LayerView, SheetView};
-
-use crate::nets;
 
 /// How long one export may take.
 const LIMIT: Duration = Duration::from_secs(180);
@@ -40,16 +37,11 @@ pub async fn schematic_svg(
     matched(out, names)
 }
 
-/// Names the nets in `details` as KiCad's netlist of `root` does. `out` is a folder to work in.
-pub async fn schematic_nets(install: &KicadInstall, root: &Path, details: &mut Option<Details>, out: &Path) {
-    let Some(Details::Schematic(details)) = details else {
-        return;
-    };
-    let netlist = export_netlist(install, root, &out.join("schematic.net"), LIMIT)
+/// KiCad's netlist of `root`. `out` is a folder to work in. Takes longer than the drawings do.
+pub async fn schematic_netlist(install: &KicadInstall, root: &Path, out: &Path) -> Result<Netlist, String> {
+    export_netlist(install, root, &out.join("schematic.net"), LIMIT)
         .await
-        .inspect_err(|error| tracing::warn!(%error, "no netlist, so the schematic's nets cannot be shown"))
-        .ok();
-    nets::name(details, netlist.as_ref());
+        .map_err(|e| e.to_string())
 }
 
 /// The area a drawing covers, `[left, top, width, height]`: its `viewBox`. KiCad's are in the
