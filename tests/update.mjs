@@ -8,7 +8,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 
 const built = resolve(process.argv[2]);
@@ -31,15 +31,19 @@ function signatureOf(text) {
 }
 
 const name = `tamra-v${version}-${platform}.${windows ? 'zip' : 'tar.gz'}`;
-mkdirSync(join(work, 'new'));
-copyFileSync(built, join(work, 'new', program));
 const tar = windows ? join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
-execFileSync(tar, [windows ? '-acf' : '-czf', join(work, name), '-C', work, `new/${program}`]);
-const archive = readFileSync(join(work, name));
-const list = JSON.stringify({
-  version,
-  files: { [platform]: { name, sha256: createHash('sha256').update(archive).digest('hex') } },
-});
+/** A release of a program that comes as `whole`, such as an app for macOS, with the program at `inner`. */
+function release(whole, inner) {
+  const folder = mkdtempSync(join(work, 'release-'));
+  mkdirSync(dirname(join(folder, 'new', inner)), { recursive: true });
+  copyFileSync(built, join(folder, 'new', inner));
+  execFileSync(tar, [windows ? '-acf' : '-czf', join(folder, name), '-C', folder, `new/${whole}`]);
+  const archive = readFileSync(join(folder, name));
+  const sha256 = createHash('sha256').update(archive).digest('hex');
+  return { whole, inner, archive, list: JSON.stringify({ version, files: { [platform]: { name, sha256 } } }) };
+}
+const alone = release(program, program);
+const app = release('Tamra.app', 'Tamra.app/Contents/MacOS/tamra');
 let served;
 const server = createServer((request, response) => {
   const file = served[request.url];
@@ -47,7 +51,8 @@ const server = createServer((request, response) => {
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
-async function attempt(title, { change = {}, broken = false }, expected) {
+async function attempt(title, { from = alone, change = {}, broken = false }, expected) {
+  const { whole, inner, archive, list } = from;
   served = {
     '/latest/download/latest.json': list,
     '/latest/download/latest.json.minisig': signatureOf(list),
@@ -56,8 +61,9 @@ async function attempt(title, { change = {}, broken = false }, expected) {
   };
   const home = mkdtempSync(join(work, 'home-'));
   const folder = mkdtempSync(join(work, 'app-'));
-  const own = join(folder, program);
+  const own = join(folder, inner);
   const wreck = join(home, 'break');
+  mkdirSync(dirname(own), { recursive: true });
   copyFileSync(built, own);
   if (broken) writeFileSync(wreck, '');
   const env = {
@@ -113,7 +119,7 @@ async function attempt(title, { change = {}, broken = false }, expected) {
     }
     assert.equal(existsSync(wreck), false, 'the broken one was not started');
     if (expected.restarted) await ended;
-    assert.equal(existsSync(join(folder, `.${program}.old`)), expected.state === 'updated');
+    assert.equal(existsSync(join(folder, `.${whole}.old`)), expected.state === 'updated');
     console.log(`${title}: ok, ${((Date.now() - started) / 1000).toFixed(1)} s`);
   } finally {
     await ask('quit').catch(() => {});
@@ -124,9 +130,13 @@ async function attempt(title, { change = {}, broken = false }, expected) {
 try {
   await attempt('updates and goes on', {}, { state: 'updated', restarted: true });
   await attempt('goes back when the new one does not start', { broken: true }, { state: 'failed', message: /did not start/, restarted: true });
-  const other = { [`/download/v${version}/${name}`]: Buffer.concat([archive, Buffer.from('x')]) };
+  if (!windows) {
+    await attempt('updates a whole app', { from: app }, { state: 'updated', restarted: true });
+    await attempt('puts a whole app back', { from: app, broken: true }, { state: 'failed', message: /did not start/, restarted: true });
+  }
+  const other = { [`/download/v${version}/${name}`]: Buffer.concat([alone.archive, Buffer.from('x')]) };
   await attempt('refuses another archive', { change: other }, { state: 'failed', message: /checksum/ });
-  const list2 = { '/latest/download/latest.json': list.replace(version, '99.0.0') };
+  const list2 = { '/latest/download/latest.json': alone.list.replace(version, '99.0.0') };
   await attempt('refuses a changed list', { change: list2 }, { state: 'failed', message: /not signed/ });
 } finally {
   server.close();

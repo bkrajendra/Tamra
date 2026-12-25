@@ -6,7 +6,7 @@
 
 The web interface has to be built, with cargo-about's list of the crates in frontend/dist/crates.md.
 Everything is unpacked or installed again, and that tamra has to show the test project. KiCad is not
-needed for that.
+needed for that. This takes Python 3.12 or newer.
 
 On macOS this makes Tamra.app. `--identity` names the certificate to sign it with. With NOTARY_KEY
 (the path of the key), NOTARY_KEY_ID and NOTARY_ISSUER_ID set, Apple also notarises it.
