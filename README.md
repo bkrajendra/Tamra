@@ -1,6 +1,24 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/bkrajendra/Tamra/main/docs/logo.svg" alt="Tamra logo: a copper leaf with circuit board tracks for veins" width="140">
+
 # Tamra
 
-Tamra (ताम्र, copper) shows a KiCad project in your browser. It runs on your own machine, never writes to the project, and does not need the KiCad windows to be open.
+**ताम्र, copper. A fast, local viewer for KiCad projects.**
+
+[![CI](https://github.com/bkrajendra/Tamra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bkrajendra/Tamra/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/bkrajendra/Tamra?color=b8622f)](https://github.com/bkrajendra/Tamra/releases)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-b8622f)](LICENSE)
+[![Written in Rust](https://img.shields.io/badge/written_in-Rust-b8622f?logo=rust)](https://www.rust-lang.org)
+[![KiCad 10 or newer](https://img.shields.io/badge/KiCad-10_or_newer-314cb0?logo=kicad)](https://www.kicad.org)
+
+</div>
+
+Tamra shows a KiCad project in your browser. It runs on your own machine, never writes to the project, and does not need the KiCad windows to be open.
+
+- **Small.** One program written in Rust, with the web interface inside it. Each download is about 5 MB or less, and there is no runtime or database to install.
+- **Fast.** Tamra itself starts in well under a second; the first drawings take as long as KiCad needs. After a save, only the sheets and layers that changed are drawn again.
+- **Local.** It listens on your own machine only, behind a key that is new on every start.
 
 This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, highlights parts and nets in both, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
 
