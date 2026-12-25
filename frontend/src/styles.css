@@ -1486,6 +1486,44 @@ table.tools th {
   gap: 8px;
 }
 
+.update {
+  position: fixed;
+  right: 16px;
+  bottom: 60px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 10px 12px 10px 16px;
+  box-shadow: 0 8px 28px rgb(20 10 50 / 25%);
+}
+
+.update a:not(.button) {
+  color: var(--accent);
+}
+
+:is(.update, .update-settings) .bad {
+  color: var(--bad);
+}
+
+.update-settings {
+  display: grid;
+  gap: 10px;
+  padding: 4px 14px 10px;
+}
+
+.update-settings p {
+  margin: 0;
+}
+
+.update-settings input {
+  margin: 0 8px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+}
+
 a.button {
   text-decoration: none;
 }

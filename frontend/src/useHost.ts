@@ -12,10 +12,15 @@ export function useHost(): { host: Host | null; error: string | null } {
     let source: EventSource;
     let timer: number | undefined;
     let done = false;
+    let first: Host | undefined;
     const connect = () => {
       source = new EventSource('/api/v1/updates');
       source.onmessage = (event) => {
-        setHost(JSON.parse(event.data) as Host);
+        const next = JSON.parse(event.data) as Host;
+        // After an update, this page is the one of the version before.
+        if (first && (first.version !== next.version || first.build !== next.build)) return location.reload();
+        first ??= next;
+        setHost(next);
         setError(null);
       };
       source.onerror = async () => {

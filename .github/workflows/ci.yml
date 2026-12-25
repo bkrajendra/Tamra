@@ -42,3 +42,5 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo build -p tamra --locked
+      - run: node tests/update.mjs target/debug/tamra${{ runner.os == 'Windows' && '.exe' || '' }}

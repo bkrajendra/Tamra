@@ -223,6 +223,11 @@ impl Tools {
         *self.chosen.lock().unwrap() = cli;
     }
 
+    pub fn is_installing(&self) -> bool {
+        let view = self.view.borrow();
+        view.install.as_ref().is_some_and(|i| i.outcome == Outcome::Running)
+    }
+
     /// Begins an installation. `false` if one is running.
     pub fn begin_install(&self, wanted: &Wanted) -> bool {
         self.view.send_if_modified(|v| {

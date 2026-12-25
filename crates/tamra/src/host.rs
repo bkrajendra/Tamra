@@ -17,6 +17,7 @@ use crate::recent::Recent;
 use crate::render::{self, State};
 use crate::settings::{Kept, Settings};
 use crate::tools::{Tools, ToolsView};
+use crate::update::{self, Updates};
 use crate::watch::Watcher;
 
 pub struct Host {
@@ -24,6 +25,7 @@ pub struct Host {
     tools: Tools,
     recent: Recent,
     settings: Kept,
+    updates: Updates,
     current: watch::Sender<Option<Arc<Open>>>,
     /// How many pages follow what is open.
     pages: watch::Sender<usize>,
@@ -42,6 +44,13 @@ pub struct Open {
     pub state: Arc<State>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
+}
+
+impl Open {
+    /// The project's file.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
 }
 
 /// A page that follows what is open.
@@ -67,6 +76,7 @@ pub struct HostView {
     build: Option<&'static str>,
     tools: ToolsView,
     settings: Settings,
+    update: update::View,
     open: Option<OpenView>,
 }
 
@@ -84,6 +94,7 @@ impl HostView {
             build: option_env!("GITHUB_SHA"),
             tools: host.tools.view(),
             settings: host.settings.now(),
+            update: host.updates.view(),
             open: open.map(|o| OpenView {
                 id: o.id,
                 path: o.path.clone(),
@@ -94,13 +105,14 @@ impl HostView {
 }
 
 impl Host {
-    pub fn new(port: u16, tools: Tools, recent: Recent, settings: Kept) -> Self {
+    pub fn new(port: u16, tools: Tools, recent: Recent, settings: Kept, updates: Updates) -> Self {
         tools.choose_kicad(settings.now().kicad_cli);
         Self {
             port,
             tools,
             recent,
             settings,
+            updates,
             current: watch::Sender::new(None),
             pages: watch::Sender::new(0),
             quit: Notify::new(),
@@ -112,7 +124,7 @@ impl Host {
     /// Shows a project that nothing works for.
     #[cfg(test)]
     pub fn showing(state: Arc<State>, bridge: Bridge) -> Arc<Self> {
-        let host = Self::new(0, Tools::nowhere(), Recent::nowhere(), Kept::nowhere());
+        let host = Self::new(0, Tools::nowhere(), Recent::nowhere(), Kept::nowhere(), Updates::off());
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
             path: String::new(),
@@ -155,6 +167,10 @@ impl Host {
 
     pub fn recent(&self) -> &Recent {
         &self.recent
+    }
+
+    pub fn updates(&self) -> &Updates {
+        &self.updates
     }
 
     pub fn settings(&self) -> &Kept {
