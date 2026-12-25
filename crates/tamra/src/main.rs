@@ -45,6 +45,8 @@ enum Command {
     Open(Options),
     /// Show a project and print its address, without starting a browser
     Serve(Options),
+    /// Stop the Tamra that runs in the background
+    Quit,
     /// What Tamra starts itself with, to run without a terminal
     #[command(hide = true)]
     Background {
@@ -77,6 +79,7 @@ fn main() -> ExitCode {
         None => app::show().map_err(Into::into),
         Some(Command::Open(options)) => run(options, Way::Terminal { browser: true }, None),
         Some(Command::Serve(options)) => run(options, Way::Terminal { browser: false }, None),
+        Some(Command::Quit) => app::quit().map_err(Into::into),
         Some(Command::Background { resume }) => background(resume),
     };
     match done {

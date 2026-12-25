@@ -104,7 +104,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
       label: 'Help',
       items: [
         { label: 'Keyboard shortcuts', run: m.onHelp },
-        { label: 'Guide', run: visit(`${HOME}#readme`) },
+        { label: 'Guide', run: visit(`${HOME}/blob/main/docs/guide.md`) },
         { label: 'Report a problem', run: visit(`${HOME}/issues`) },
         '-',
         { label: 'About Tamra', run: m.onAbout },

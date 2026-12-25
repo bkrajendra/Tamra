@@ -36,20 +36,25 @@ impl Address {
 
     /// Whether a Tamra with this key answers.
     fn answers(&self) -> bool {
-        let ask = || {
-            let mut stream =
-                TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, self.port)), PROBE_LIMIT)?;
-            stream.set_read_timeout(Some(PROBE_LIMIT))?;
-            write!(
-                stream,
-                "GET /api/v1/recent HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nCookie: tamra_{0}={1}\r\nConnection: close\r\n\r\n",
-                self.port, self.token
-            )?;
-            let mut status = [0; 12];
-            stream.read_exact(&mut status)?;
-            Ok::<_, std::io::Error>(&status == b"HTTP/1.1 200")
-        };
-        ask().unwrap_or(false)
+        self.ask("GET", "recent").is_ok_and(|status| status == 200)
+    }
+
+    /// Gives the status of the answer.
+    fn ask(&self, method: &str, what: &str) -> std::io::Result<u16> {
+        let mut stream = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, self.port)), PROBE_LIMIT)?;
+        stream.set_read_timeout(Some(PROBE_LIMIT))?;
+        write!(
+            stream,
+            "{method} /api/v1/{what} HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nCookie: tamra_{0}={1}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            self.port, self.token
+        )?;
+        let mut status = [0; 12];
+        stream.read_exact(&mut status)?;
+        let code = status
+            .strip_prefix(b"HTTP/1.1 ")
+            .and_then(|c| std::str::from_utf8(c).ok());
+        code.and_then(|c| c.parse().ok())
+            .ok_or_else(|| std::io::Error::other("this is no answer of Tamra"))
     }
 }
 
@@ -92,6 +97,24 @@ pub fn show() -> std::io::Result<()> {
     eprintln!("Tamra runs in the background. To stop it, choose Quit Tamra in its File menu.");
     if let Err(error) = opener::open_browser(address.url()) {
         eprintln!("tamra: could not start a browser ({error}); open {}", address.url());
+    }
+    Ok(())
+}
+
+/// Stops the Tamra in the background, if there is one, and waits until it is gone. Blocks.
+pub fn quit() -> std::io::Result<()> {
+    let dir = folder()?;
+    let Some(address) = running(&dir) else {
+        eprintln!("No Tamra runs in the background.");
+        return Ok(());
+    };
+    address.ask("POST", "quit")?;
+    let started = Instant::now();
+    while Place::take_in(dir.clone())?.is_none() {
+        if started.elapsed() > START_LIMIT {
+            return Err(std::io::Error::other("it does not end"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
 }

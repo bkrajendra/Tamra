@@ -1,7 +1,10 @@
 name: Packages
 
-# Builds the archives that people download. When the version in Cargo.toml has no tag yet, a push to
-# main also publishes them: the tag `v<version>` and the release are made once every archive works.
+# Builds the files that people download. When the version in Cargo.toml has no tag yet, a push to main
+# also publishes them: the tag `v<version>` and the release are made once every file works.
+#
+# Run by hand on main, it signs and notarises too, but publishes only if asked to. The secrets for that
+# are in the environment `release`, which only main can use.
 on:
   push:
     branches: [main]
@@ -9,8 +12,15 @@ on:
     paths:
       - .github/workflows/package.yml
       - scripts/package.py
+      - scripts/release.py
+      - packaging/**
       - about.*
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the version in Cargo.toml if it has no tag yet
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,19 +39,24 @@ jobs:
     outputs:
       tag: ${{ steps.look.outputs.tag }}
       release: ${{ steps.look.outputs.release }}
+      signed: ${{ steps.look.outputs.signed }}
     steps:
       # This repository uses SHA-256 objects, which older checkout versions cannot fetch.
       - uses: actions/checkout@v7
       - id: look
         name: Look for the tag of this version
+        env:
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish == true }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::no version in Cargo.toml"; exit 1; }
           tags=$(git ls-remote --tags origin "refs/tags/v$version")
           release=false
-          if [[ $GITHUB_EVENT_NAME == push && -z $tags ]]; then release=true; fi
-          echo "v$version, release: $release"
-          { echo "tag=v$version"; echo "release=$release"; } >> "$GITHUB_OUTPUT"
+          if [[ $PUBLISH == true && $MAIN == true && -z $tags ]]; then release=true; fi
+          signed=false
+          if [[ $release == true || ( $MAIN == true && $GITHUB_EVENT_NAME == workflow_dispatch ) ]]; then signed=true; fi
+          { echo "tag=v$version"; echo "release=$release"; echo "signed=$signed"; } | tee -a "$GITHUB_OUTPUT"
 
   package:
     name: ${{ matrix.platform }}
@@ -90,6 +105,8 @@ jobs:
         run: cargo about generate --locked about.hbs -o frontend/dist/crates.md
       - name: Build
         env:
+          # Only the copies that are made here update themselves.
+          TAMRA_UPDATES: 1
           # So that Windows needs no Visual C++ runtime.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           TARGETS: ${{ matrix.targets }}
@@ -103,40 +120,120 @@ jobs:
           case "$RUNNER_OS" in
             macOS)
               lipo -create -output target/package/tamra "${built[@]}"
-              # Joining them breaks the signature that Apple silicon asks for.
+              # Joining them breaks the signature without which Apple silicon starts nothing.
               codesign --force --sign - target/package/tamra
               ;;
             Windows) cp "${built[0]}.exe" target/package/ ;;
             *) cp "${built[0]}" target/package/ ;;
           esac
       - name: Package and try out
+        if: runner.os != 'macOS'
         env:
           PLATFORM: ${{ matrix.platform }}
-        run: |
-          program=$(ls target/package/tamra*)
-          python3 scripts/package.py --platform "$PLATFORM" --program "$program" --licences frontend/dist/crates.md --out dist
+        run: python3 scripts/package.py --platform "$PLATFORM" --program "$(ls target/package/tamra*)" --out dist
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+      # Signed in a job of its own, so that nothing that was downloaded for the build runs near the secrets.
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: unsigned-macos
+          path: |
+            target/package/tamra
+            frontend/dist/*.md
+          if-no-files-found: error
+
+  macos:
+    name: Tamra.app
+    needs: [version, package]
+    runs-on: macos-latest
+    environment: ${{ needs.version.outputs.signed == 'true' && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-macos
+      - name: Get the certificate ready
+        if: needs.version.outputs.signed == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          KEY: ${{ secrets.NOTARY_KEY }}
+        run: |
+          [[ -n $CERTIFICATE && -n $PASSWORD && -n $KEY ]] || { echo "::error::the environment 'release' lacks MACOS_CERTIFICATE, MACOS_CERTIFICATE_PASSWORD or NOTARY_KEY"; exit 1; }
+          umask 077
+          keychain=$RUNNER_TEMP/tamra.keychain-db
+          own=$(uuidgen)
+          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/tamra.p12"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
+          security create-keychain -p "$own" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$own" "$keychain"
+          security import "$RUNNER_TEMP/tamra.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/tamra.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$own" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*) \([0-9A-F]*\) "Developer ID Application.*/\1/p' | head -n 1)
+          [[ -n $identity ]] || { echo "::error::MACOS_CERTIFICATE holds no valid Developer ID Application certificate with its key"; exit 1; }
+          echo "IDENTITY=$identity" >> "$GITHUB_ENV"
+      - name: Package and try out
+        env:
+          NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          chmod 755 target/package/tamra
+          python3 scripts/package.py --platform macos-universal --program target/package/tamra --out dist --identity "${IDENTITY:--}"
+      - name: Remove the certificate
+        if: always() && needs.version.outputs.signed == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/tamra.p12"
+          security delete-keychain "$RUNNER_TEMP/tamra.keychain-db" || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-universal
           path: dist/*
           if-no-files-found: error
 
   release:
     name: Release
-    needs: [version, package]
-    if: github.event_name == 'push' && needs.version.outputs.release == 'true'
+    needs: [version, package, macos]
+    if: needs.version.outputs.signed == 'true'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: "{linux,windows,macos}-*"
           merge-multiple: true
+      - name: Sign the list that updates come from
+        env:
+          KEY: ${{ secrets.UPDATE_KEY }}
+          UPDATE_KEY_PASSWORD: ${{ secrets.UPDATE_KEY_PASSWORD }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          [[ -n $KEY ]] || { echo "::error::the environment 'release' lacks UPDATE_KEY"; exit 1; }
+          sudo apt-get install -y -q minisign > /dev/null
+          (umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.key")
+          cp packaging/install.sh dist/
+          python3 scripts/release.py --version "${TAG#v}" --dist dist --key "$RUNNER_TEMP/update.key"
+          rm "$RUNNER_TEMP/update.key"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/*
       - name: Publish
+        if: needs.version.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           options=(--target "$GITHUB_SHA" --generate-notes --title "Tamra $TAG")
