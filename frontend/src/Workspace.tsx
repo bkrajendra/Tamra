@@ -19,7 +19,7 @@ import {
 import { BoardScene } from './BoardScene';
 import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
 import { Checks, FindingMarks, placesOf, verdict } from './Checks';
-import type { Controls, Tool } from './controls';
+import { savedToolsShown, saveToolsShown, type Controls, type Tool } from './controls';
 import { mm } from './facts';
 import { boxOf, type Box } from './geometry';
 import { Header } from './Header';
@@ -142,6 +142,7 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
   const [tab, setTab] = useState<Tab>('details');
   const [filter, setFilter] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('select');
+  const [toolsShown, setToolsShown] = useState(savedToolsShown);
   const [grid, setGrid] = useState(true);
   const [look, setLook] = useState(FIRST_LOOK);
   const [theme, setTheme] = useState<Theme>(savedTheme);
@@ -334,6 +335,13 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
     onScreen,
     left: { name: LEFT[view], shown: showLeft, set: setShowLeft },
     right: { shown: showRight, set: setShowRight },
+    tools: {
+      shown: toolsShown,
+      set: (next) => {
+        saveToolsShown(next);
+        setToolsShown(next);
+      },
+    },
     grid: { shown: grid, set: setGrid },
     fullScreen,
     theme: {
@@ -359,7 +367,6 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
   const { good, text: checked } = verdict(check, name);
   const CheckIcon = good === null ? CircleDashed : good ? CircleCheck : CircleAlert;
   const checkIcon = <CheckIcon size={16} className="verdict" data-good={good} aria-hidden="true" />;
-  const crumbs = view === 'schematic' && sheet ? ancestors(schematic.items, sheet) : [];
   const details = documents.board;
   const facts =
     kind === 'schematic'
@@ -380,6 +387,8 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
         freshOf={freshOf}
         showLeft={showLeft}
         onLeft={() => setShowLeft(!showLeft)}
+        showRight={showRight}
+        onRight={() => setShowRight(!showRight)}
         onView={goToView}
         onFind={findPart}
         onActivity={() => openTab('activity')}
@@ -434,28 +443,20 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
 
       <div className="center">
         <MenuBar menus={menus} onOpen={projects.refresh} />
-        <Toolbar
-          view={view}
-          controls={controls}
-          ready={onScreen}
-          tool={tool}
-          onTool={setTool}
-          grid={grid}
-          onGrid={setGrid}
-          left={showLeft}
-          onLeft={setShowLeft}
-          right={showRight}
-          onRight={setShowRight}
-          onPicture={() => void savePicture()}
-        />
         <main ref={drawing} className="card">
           <div className="tabs">
             {view === 'schematic' ? (
               tabs.map((s) => (
                 <span key={s.id} className="tab" data-current={s.id === sheet?.id}>
-                  <button type="button" aria-current={s.id === sheet?.id ? 'page' : undefined} onClick={() => setSheetId(s.id)}>
+                  <button
+                    type="button"
+                    title={[...ancestors(schematic.items, s), s].map((on) => on.name).join(' / ')}
+                    aria-current={s.id === sheet?.id ? 'page' : undefined}
+                    onClick={() => setSheetId(s.id)}
+                  >
                     <File size={16} aria-hidden="true" />
                     {s.name}
+                    {s.depth === 0 && <TabView name="Schematic" />}
                   </button>
                   {tabs.length > 1 && (
                     <button type="button" className="close" aria-label={`Close ${s.name}`} onClick={() => closeTab(s.id)}>
@@ -469,6 +470,7 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
                 <span>
                   {view === 'board' ? <Cpu size={16} aria-hidden="true" /> : <BoxIcon size={16} aria-hidden="true" />}
                   {project.name}
+                  <TabView name={view === 'board' ? 'PCB' : '3D'} />
                 </span>
               </span>
             )}
@@ -517,24 +519,20 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
                 controls={controls}
               />
             )}
-            <nav className="path" aria-label="Where this is">
-              {view !== 'schematic' && (
-                <>
-                  <span>{project.name}</span>
-                  <span className="slash">/</span>
-                  <span aria-current="page">{view === 'board' ? 'PCB' : '3D'}</span>
-                </>
-              )}
-              {crumbs.map((s) => (
-                <span key={s.id}>
-                  <button type="button" onClick={() => goToSheet(s.id)}>
-                    {s.name}
-                  </button>
-                  <span className="slash">/</span>
-                </span>
-              ))}
-              {view === 'schematic' && sheet && <span aria-current="page">{sheet.name}</span>}
-            </nav>
+            {toolsShown && (
+              <Toolbar
+                view={view}
+                controls={controls}
+                ready={onScreen}
+                tool={tool}
+                onTool={setTool}
+                grid={grid}
+                onGrid={setGrid}
+                left={showLeft}
+                onLeft={setShowLeft}
+                onPicture={() => void savePicture()}
+              />
+            )}
             {onScreen && (
               <ZoomBar
                 controls={controls}
@@ -619,6 +617,16 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
       />
       {help && <Shortcuts onClose={() => setHelp(false)} />}
     </div>
+  );
+}
+
+/** The view's name, after the project's on a tab. */
+function TabView({ name }: { name: string }) {
+  return (
+    <>
+      <span className="bar">|</span>
+      {name}
+    </>
   );
 }
 
