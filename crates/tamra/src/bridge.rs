@@ -91,7 +91,7 @@ pub fn registration_dir() -> Option<PathBuf> {
     chosen.or_else(|| state_dir().map(|d| d.join("viewers")))
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {

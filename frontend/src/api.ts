@@ -238,6 +238,9 @@ async function reason(response: Response): Promise<string> {
   return error ?? `the server answered ${response.status}`;
 }
 
+/** Ends the program. */
+export const quit = () => start('quit');
+
 /** Asks for KiCad's check of a document. How it goes comes with the project. */
 export const runCheck = (document: 'schematic' | 'board') => start(`checks/${document}`);
 

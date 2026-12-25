@@ -1339,6 +1339,11 @@ dialog::backdrop {
   color: var(--accent);
 }
 
+.links {
+  display: flex;
+  gap: 18px;
+}
+
 .link {
   align-self: start;
   padding: 2px 0;

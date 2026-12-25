@@ -8,10 +8,11 @@ interface Props {
   onChoose: () => void;
   onOpen: (path: string) => void;
   onAbout: () => void;
+  onQuit: () => void;
 }
 
 /** What is shown while no project is open. */
-export function Welcome({ recent, opening, onChoose, onOpen, onAbout }: Props) {
+export function Welcome({ recent, opening, onChoose, onOpen, onAbout, onQuit }: Props) {
   return (
     <main className="welcome">
       <section className="card" aria-labelledby="welcome-heading">
@@ -47,9 +48,14 @@ export function Welcome({ recent, opening, onChoose, onOpen, onAbout }: Props) {
             </ul>
           </>
         )}
-        <button type="button" className="link" onClick={onAbout}>
-          About Tamra
-        </button>
+        <div className="links">
+          <button type="button" className="link" onClick={onAbout}>
+            About Tamra
+          </button>
+          <button type="button" className="link" onClick={onQuit}>
+            Quit Tamra
+          </button>
+        </div>
       </section>
     </main>
   );

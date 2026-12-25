@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tamra_core::model::ProjectView;
 use tamra_kicad::Project;
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinSet;
 
 use crate::bridge::{self, Bridge, Registered};
@@ -23,6 +23,9 @@ pub struct Host {
     tools: Tools,
     recent: Recent,
     current: watch::Sender<Option<Arc<Open>>>,
+    /// How many pages follow what is open.
+    pages: watch::Sender<usize>,
+    quit: Notify,
     /// How many projects were opened.
     opened: AtomicU64,
     /// Held while a project is opened or closed, so that this happens one at a time.
@@ -37,6 +40,15 @@ pub struct Open {
     pub state: Arc<State>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
+}
+
+/// A page that follows what is open.
+pub struct Page(pub Arc<Host>);
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.0.pages.send_modify(|n| *n -= 1);
+    }
 }
 
 /// What works for the open project.
@@ -84,6 +96,8 @@ impl Host {
             tools,
             recent,
             current: watch::Sender::new(None),
+            pages: watch::Sender::new(0),
+            quit: Notify::new(),
             opened: AtomicU64::new(0),
             running: Mutex::new(None),
         }
@@ -109,6 +123,24 @@ impl Host {
     /// Told when another project is opened, or the open one is closed.
     pub fn changes(&self) -> watch::Receiver<Option<Arc<Open>>> {
         self.current.subscribe()
+    }
+
+    pub fn pages(&self) -> watch::Receiver<usize> {
+        self.pages.subscribe()
+    }
+
+    /// Counts a page until the answer is dropped.
+    pub fn page(self: &Arc<Self>) -> Page {
+        self.pages.send_modify(|n| *n += 1);
+        Page(self.clone())
+    }
+
+    pub fn quit(&self) {
+        self.quit.notify_one();
+    }
+
+    pub async fn asked_to_quit(&self) {
+        self.quit.notified().await;
     }
 
     pub fn tools(&self) -> &Tools {

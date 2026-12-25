@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Running without a terminal, as when Tamra is started from an icon.
+//!
+//! The program that was started leaves the work to a copy of itself in the background, opens the
+//! browser and ends. So the icon can be used again, and then shows the copy that is running.
+
+use std::fs::{File, TryLockError};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+
+use crate::bridge::{create_private_dir, state_dir};
+
+/// How long Tamra stays when no page shows it.
+pub const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+const START_LIMIT: Duration = Duration::from_secs(20);
+const PROBE_LIMIT: Duration = Duration::from_secs(2);
+
+/// How to reach the Tamra in the background. Only the user can read the file it is kept in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Address {
+    pub port: u16,
+    pub token: String,
+}
+
+impl Address {
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/?token={}", self.port, self.token)
+    }
+
+    /// Whether a Tamra with this key answers.
+    fn answers(&self) -> bool {
+        let ask = || {
+            let mut stream =
+                TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, self.port)), PROBE_LIMIT)?;
+            stream.set_read_timeout(Some(PROBE_LIMIT))?;
+            write!(
+                stream,
+                "GET /api/v1/recent HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nCookie: tamra_{0}={1}\r\nConnection: close\r\n\r\n",
+                self.port, self.token
+            )?;
+            let mut status = [0; 12];
+            stream.read_exact(&mut status)?;
+            Ok::<_, std::io::Error>(&status == b"HTTP/1.1 200")
+        };
+        ask().unwrap_or(false)
+    }
+}
+
+fn folder() -> std::io::Result<PathBuf> {
+    state_dir().ok_or_else(|| std::io::Error::other("the system names no folder for the user's files"))
+}
+
+fn address_file(dir: &Path) -> PathBuf {
+    dir.join("app.json")
+}
+
+fn running(dir: &Path) -> Option<Address> {
+    let address: Address = serde_json::from_slice(&std::fs::read(address_file(dir)).ok()?).ok()?;
+    address.answers().then_some(address)
+}
+
+/// Shows the Tamra in the background, after starting it if there is none. Blocks.
+pub fn show() -> std::io::Result<()> {
+    let dir = folder()?;
+    let address = match running(&dir) {
+        Some(address) => address,
+        None => {
+            start()?;
+            let started = Instant::now();
+            loop {
+                if let Some(address) = running(&dir) {
+                    break address;
+                }
+                if started.elapsed() > START_LIMIT {
+                    let log = log_file(&dir);
+                    return Err(std::io::Error::other(format!(
+                        "it did not start; see {}",
+                        log.display()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    eprintln!("Tamra runs in the background. To stop it, choose Quit Tamra in its File menu.");
+    if let Err(error) = opener::open_browser(address.url()) {
+        eprintln!("tamra: could not start a browser ({error}); open {}", address.url());
+    }
+    Ok(())
+}
+
+fn start() -> std::io::Result<()> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .arg("background")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    {
+        const DETACHED_PROCESS: u32 = 0x8;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+        );
+    }
+    command.spawn().map(drop)
+}
+
+/// The place of the one Tamra in the background. It is given up when dropped.
+pub struct Place {
+    dir: PathBuf,
+    /// Locked as long as it is open, so that a crash leaves nothing behind.
+    _lock: File,
+}
+
+impl Place {
+    /// `None` if another Tamra has it.
+    pub fn take() -> std::io::Result<Option<Self>> {
+        Self::take_in(folder()?)
+    }
+
+    fn take_in(dir: PathBuf) -> std::io::Result<Option<Self>> {
+        create_private_dir(&dir)?;
+        let lock = File::create(dir.join("app.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Some(Self { dir, _lock: lock })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    pub fn log(&self) -> std::io::Result<File> {
+        File::create(log_file(&self.dir))
+    }
+
+    /// Lets [`show`] find this Tamra.
+    pub fn announce(&self, address: &Address) -> std::io::Result<()> {
+        // Readable by the user only, and complete once it has its name.
+        let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
+        serde_json::to_writer(&mut file, address)?;
+        file.persist(address_file(&self.dir))?;
+        Ok(())
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(address_file(&self.dir));
+    }
+}
+
+fn log_file(dir: &Path) -> PathBuf {
+    dir.join("tamra.log")
+}
+
+/// Returns once there was no page for as long as `limit`.
+pub async fn unused(mut pages: watch::Receiver<usize>, limit: Duration) {
+    loop {
+        if pages.wait_for(|n| *n == 0).await.is_err() {
+            return;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(limit) => return,
+            _ = pages.wait_for(|n| *n > 0) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_has_the_place_and_it_is_free_afterwards() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = Place::take_in(dir.path().into()).unwrap().unwrap();
+        assert!(Place::take_in(dir.path().into()).unwrap().is_none());
+        // A port that was free a moment ago: nobody answers there.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let token = "key".to_owned();
+        place.announce(&Address { port, token }).unwrap();
+        assert_eq!(running(dir.path()), None);
+        drop(place);
+        assert!(!address_file(dir.path()).exists());
+        assert!(Place::take_in(dir.path().into()).unwrap().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn is_unused_only_after_the_whole_time_without_a_page() {
+        let limit = Duration::from_secs(60);
+        let pages = watch::Sender::new(0);
+        let started = tokio::time::Instant::now();
+        let waiting = tokio::spawn(unused(pages.subscribe(), limit));
+        tokio::time::sleep(Duration::from_secs(50)).await;
+        pages.send_replace(1);
+        tokio::time::sleep(Duration::from_secs(500)).await;
+        assert!(!waiting.is_finished());
+        pages.send_replace(0);
+        waiting.await.unwrap();
+        assert_eq!(started.elapsed().as_secs(), 610);
+    }
+}
