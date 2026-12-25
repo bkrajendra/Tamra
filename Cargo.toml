@@ -11,9 +11,9 @@ rust-version = "1.99"
 
 [workspace.dependencies]
 # Pinned to thingsvu-tools after 0.24.0, for kicad-cli without a Dock icon on macOS.
-kicad-cli-runner = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "6b60dd69995e67901e62a910a0678e0dda3a42c5" }
-kicad-domain = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "6b60dd69995e67901e62a910a0678e0dda3a42c5" }
-kicad-sexpr = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "6b60dd69995e67901e62a910a0678e0dda3a42c5" }
+kicad-cli-runner = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "abe7f33c836f6d051f539cedf26c763b598c1b85" }
+kicad-domain = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "abe7f33c836f6d051f539cedf26c763b598c1b85" }
+kicad-sexpr = { git = "https://github.com/bkrajendra/thingsvu-tools", rev = "abe7f33c836f6d051f539cedf26c763b598c1b85" }
 notify = "9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
