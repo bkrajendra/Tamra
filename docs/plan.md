@@ -42,7 +42,7 @@ In four parts, each a pull request:
 1. Selection, net highlighting and cross-probing. Done.
 2. ERC and DRC results. Done.
 3. The 3D view. Done.
-4. Builds for macOS, Windows and Linux. Built, waits for review.
+4. Builds for macOS, Windows and Linux. Done.
 
 The nets of a schematic are named by KiCad's own netlist. Tamra only works out which wires touch which pins, and gives a wire no net where that does not agree with KiCad. Symbols and footprints are matched by the path KiCad records with the footprint, never by reference alone.
 
