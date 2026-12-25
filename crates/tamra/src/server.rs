@@ -350,6 +350,7 @@ mod tests {
         Arc::new(State::new(project, &loaded))
     }
 
+    #[cfg(unix)]
     async fn draw_with(state: Arc<State>, cli: PathBuf) {
         let found = watch::Sender::new(Some(Arc::new(tamra_kicad::find(&[cli]).await)));
         crate::render::keep_drawn(state, found.subscribe()).await
