@@ -6,7 +6,7 @@ This is an early version. It shows the schematic sheets and the PCB layers of a 
 
 ## Install
 
-There is no release yet. Until then, [build it](#build). The archives for a release are made by [package.yml](.github/workflows/package.yml), for macOS (Apple silicon and Intel), Windows x64, and Linux x64 and arm64. Each holds one program, `tamra`, that needs nothing else but KiCad: unpack it and put it on your `PATH`.
+Download the archive for your system from the [releases](https://github.com/bkrajendra/Tamra/releases): macOS (Apple silicon and Intel), Windows x64, or Linux x64 or arm64. Each holds one program, `tamra`, that needs nothing else but KiCad: unpack it and put it on your `PATH`.
 
 The programs are not signed by a known publisher. macOS refuses to open one that a browser downloaded until you run `xattr -d com.apple.quarantine tamra`, and Windows asks before the first start. Compare the archive with its `.sha256` file first.
 
