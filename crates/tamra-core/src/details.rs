@@ -58,6 +58,10 @@ pub struct BoardDetails {
     pub size_mm: Option<[f64; 2]>,
     pub thickness_mm: Option<f64>,
     pub copper_layers: usize,
+    /// From the front to the back. Empty where the board file names no layers.
+    pub stackup: Vec<StackLayer>,
+    /// What covers the bare copper, e.g. `ENIG`.
+    pub finish: Option<String>,
     /// The names that [`Pin::net`] and the like point into.
     pub nets: Vec<String>,
     pub tracks: Vec<Track>,
@@ -66,6 +70,14 @@ pub struct BoardDetails {
     /// The copper that KiCad filled the zones with.
     pub fills: Vec<Fill>,
     pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StackLayer {
+    pub name: String,
+    pub copper: bool,
+    pub thickness_mm: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]

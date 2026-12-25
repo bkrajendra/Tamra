@@ -1,5 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import type { Point, ViewBox } from './api';
+import { setPointer, ZOOM_IN, ZOOM_OUT, type Controls, type Tool } from './controls';
 import type { Box } from './geometry';
 
 export interface Camera {
@@ -40,6 +52,10 @@ interface Props {
   /** Where the view was left, if it was shown before. */
   camera: Camera | undefined;
   onCamera: (camera: Camera) => void;
+  tool: Tool;
+  /** Shows a grid of dots behind the drawing. */
+  grid: boolean;
+  controls: Ref<Controls>;
 }
 
 interface Size {
@@ -55,6 +71,9 @@ const PX_PER_MM = 96 / 25.4;
 /** Movements smaller than this are still a click. */
 const CLICK_PX = 4;
 const REACH_PX = 5;
+/** KiCad's usual grid. Doubled until the dots are far enough apart. */
+const GRID_MM = 1.27;
+const GRID_MIN_PX = 14;
 
 const clamp = (scale: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 
@@ -89,7 +108,7 @@ function Drawing({ picture, style, onSize, onFailed }: DrawingProps) {
 }
 
 export function Canvas(props: Props) {
-  const { pictures, label, className, area, overlay, onPick, focus, onFocused, camera, onCamera } = props;
+  const { pictures, label, className, area, overlay, onPick, focus, onFocused, camera, onCamera, tool, grid } = props;
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const [loaded, setLoaded] = useState<Size | null>(null);
@@ -143,6 +162,9 @@ export function Canvas(props: Props) {
     [move],
   );
 
+  useImperativeHandle(props.controls, () => ({ zoom, fit }), [zoom, fit]);
+  useEffect(() => () => setPointer(null), []);
+
   // Runs once at the start too, which makes the first fit.
   useEffect(() => {
     const view = box.current;
@@ -190,21 +212,25 @@ export function Canvas(props: Props) {
     if (from) move({ scale: from.scale, x: from.x + dx, y: from.y + dy });
   };
 
-  const pick = (e: React.PointerEvent) => {
+  /** The place under the pointer, in the units of `area`, and how many pixels one of them takes. */
+  const placeAt = (e: React.PointerEvent): { at: Point; px: number } | null => {
     const from = latest.current;
-    if (!area || !from) return;
+    if (!area || !from) return null;
     const rect = e.currentTarget.getBoundingClientRect();
     const px = PX_PER_MM * from.scale;
-    const at: Point = [area[0] + (e.clientX - rect.left - from.x) / px, area[1] + (e.clientY - rect.top - from.y) / px];
-    onPick(at, REACH_PX / px);
+    return { at: [area[0] + (e.clientX - rect.left - from.x) / px, area[1] + (e.clientY - rect.top - from.y) / px], px };
+  };
+  const pick = (e: React.PointerEvent) => {
+    const place = placeAt(e);
+    if (place) onPick(place.at, REACH_PX / place.px);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const actions: Record<string, () => void> = {
-      '+': () => zoom(1.25),
-      '=': () => zoom(1.25),
-      '-': () => zoom(0.8),
+      '+': () => zoom(ZOOM_IN),
+      '=': () => zoom(ZOOM_IN),
+      '-': () => zoom(ZOOM_OUT),
       '0': fit,
       f: fit,
       ArrowLeft: () => pan(KEY_PAN, 0),
@@ -236,11 +262,20 @@ export function Canvas(props: Props) {
         }
       : { visibility: 'hidden' };
 
+  let step = grid && camera ? GRID_MM * PX_PER_MM * camera.scale : 0;
+  while (step > 0 && step < GRID_MIN_PX) step *= 2;
+  const dots: CSSProperties | undefined =
+    step > 0 && camera
+      ? { backgroundSize: `${step}px ${step}px`, backgroundPosition: `${camera.x - step / 2}px ${camera.y - step / 2}px` }
+      : undefined;
+
   return (
     <div className="canvas-frame">
       <div
         ref={box}
-        className={`canvas ${className}`}
+        className={`canvas ${className}${step > 0 ? ' dots' : ''}`}
+        data-tool={tool}
+        style={dots}
         role="group"
         aria-label={`${label}. Arrow keys pan, plus and minus zoom, F fits.`}
         tabIndex={0}
@@ -251,14 +286,16 @@ export function Canvas(props: Props) {
           drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
         }}
         onPointerMove={(e) => {
+          setPointer(placeAt(e)?.at ?? null);
           const from = drag.current;
           if (from?.id !== e.pointerId) return;
           if (!from.moved && Math.hypot(e.clientX - from.x, e.clientY - from.y) < CLICK_PX) return;
           pan(e.clientX - from.x, e.clientY - from.y);
           drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: true };
         }}
+        onPointerLeave={() => setPointer(null)}
         onPointerUp={(e) => {
-          if (e.button === 0 && drag.current?.id === e.pointerId && !drag.current.moved) pick(e);
+          if (tool === 'select' && e.button === 0 && drag.current?.id === e.pointerId && !drag.current.moved) pick(e);
         }}
         onLostPointerCapture={() => {
           drag.current = null;
@@ -284,17 +321,6 @@ export function Canvas(props: Props) {
           Could not show {failed.join(', ')}.
         </p>
       )}
-      <div className="zoom" role="toolbar" aria-label="Zoom">
-        <button type="button" onClick={() => zoom(0.8)} aria-label="Zoom out">
-          −
-        </button>
-        <button type="button" onClick={fit}>
-          Fit
-        </button>
-        <button type="button" onClick={() => zoom(1.25)} aria-label="Zoom in">
-          +
-        </button>
-      </div>
     </div>
   );
 }

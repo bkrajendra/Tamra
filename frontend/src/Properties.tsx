@@ -1,6 +1,8 @@
+import { Box, ChevronDown, Cpu, FileText, Funnel, Layers as LayersIcon, Search, Waypoints } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import type { BoardDetails, Layer, Part, SchematicDetails, Section, Sheet } from './api';
-import { mm, partName, Rows } from './facts';
+import { makeScene, type BoardDetails, type Layer, type Part, type Project, type SchematicDetails, type Section, type Sheet } from './api';
+import { mm, packageOf, partName, Rows } from './facts';
+import { MenuButton } from './Menu';
 import { isSelected, type Selection } from './selection';
 import { children } from './SheetList';
 
@@ -11,37 +13,69 @@ function missing(section: Section<unknown>, failed: boolean): string {
   return 'Nothing to show.';
 }
 
-interface FindProps<T> {
-  /** What is being looked for, such as "part". */
-  thing: string;
-  hint: string;
-  items: T[];
-  /** The texts an item is found by. */
-  texts: (item: T) => string[];
-  row: (item: T) => ReactNode;
+interface CardProps {
+  title: string;
+  icon: ReactNode;
+  children: ReactNode;
+  /** Whether it can be folded, and is so at first. */
+  folded?: boolean;
 }
 
-/** A list with a box to search it. */
-function Find<T>({ thing, hint, items, texts, row }: FindProps<T>) {
-  const [filter, setFilter] = useState('');
-  const wanted = filter.trim().toLowerCase();
-  const found = wanted ? items.filter((i) => texts(i).some((t) => t.toLowerCase().includes(wanted))) : items;
-  if (items.length === 0) return <p className="quiet">No {thing}s.</p>;
+/** A part of the side panel with a title. */
+export function Card({ title, icon, children, folded }: CardProps) {
+  const heading = (
+    <h2>
+      {icon}
+      {title}
+    </h2>
+  );
+  if (folded === undefined) {
+    return (
+      <section className="card" aria-label={title}>
+        <div className="heading">{heading}</div>
+        {children}
+      </section>
+    );
+  }
   return (
-    <>
-      <input
-        type="search"
-        className="filter"
-        placeholder={`Find a ${thing}`}
-        aria-label={`Find a ${thing} by ${hint}`}
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-      />
-      {found.length === 0 && <p className="quiet">No {thing} matches.</p>}
-      <ul>{found.map(row)}</ul>
-    </>
+    <details className="card" open={!folded}>
+      <summary className="heading">
+        {heading}
+        <ChevronDown size={18} aria-hidden="true" />
+      </summary>
+      {children}
+    </details>
   );
 }
+
+interface SearchProps {
+  id?: string;
+  thing: string;
+  hint: string;
+  value: string;
+  onValue: (value: string) => void;
+}
+
+function SearchBox({ id, thing, hint, value, onValue }: SearchProps) {
+  return (
+    <label className="search">
+      <Search size={16} aria-hidden="true" />
+      <input
+        id={id}
+        type="search"
+        placeholder={`Find a ${thing}…`}
+        aria-label={`Find a ${thing} by ${hint}`}
+        value={value}
+        onChange={(e) => onValue(e.target.value)}
+      />
+    </label>
+  );
+}
+
+const matches = (filter: string, texts: string[]) => {
+  const wanted = filter.trim().toLowerCase();
+  return !wanted || texts.some((t) => t.toLowerCase().includes(wanted));
+};
 
 interface Picking {
   selection: Selection | null;
@@ -49,36 +83,87 @@ interface Picking {
   onNet: (name: string) => void;
 }
 
+const FILTERS: { label: string; board: boolean; has: (part: Part) => boolean }[] = [
+  { label: 'All parts', board: false, has: () => true },
+  { label: 'On the front', board: true, has: (p) => p.layer === 'F.Cu' },
+  { label: 'On the back', board: true, has: (p) => p.layer === 'B.Cu' },
+  { label: 'Not fitted', board: false, has: (p) => p.notFitted },
+];
+
+/** The id of the box that finds a part, for the commands that go there. */
+export const FIND_PART = 'find-part';
+
 function Parts({ parts, selection, onPart }: { parts: Part[] } & Picking) {
+  const [text, setText] = useState('');
+  const [only, setOnly] = useState(0);
+  const kept = FILTERS[only]?.has ?? (() => true);
+  const found = parts.filter(
+    (p) => kept(p) && matches(text, [p.reference, p.value, p.library, ...Object.values(p.fields)]),
+  );
+  const onBoard = parts.some((p) => p.layer !== null);
+  const count = found.length === parts.length ? parts.length : `${found.length} of ${parts.length}`;
   return (
-    <Find
-      thing="part"
-      hint="reference, value, library or field"
-      items={parts}
-      texts={(p) => [p.reference, p.value, p.library, ...Object.values(p.fields)]}
-      row={(p) => (
-        <li key={p.id}>
-          <button type="button" className="row" aria-pressed={isSelected(p, selection)} onClick={() => onPart(p)}>
-            <span>{partName(p)}</span>
-            <span className="number">{p.value}</span>
-          </button>
-        </li>
+    <Card title={`Parts (${count})`} icon={<Cpu size={18} aria-hidden="true" />}>
+      <div className="find">
+        <SearchBox id={FIND_PART} thing="part" hint="reference, value, library or field" value={text} onValue={setText} />
+        <MenuButton
+          end
+          label={`Filter: ${FILTERS[only]?.label}`}
+          className={only === 0 ? 'icon' : 'icon on'}
+          items={FILTERS.flatMap((f, i) =>
+            f.board && !onBoard ? [] : [{ label: f.label, checked: i === only, run: () => setOnly(i) }],
+          )}
+        >
+          <Funnel size={18} aria-hidden="true" />
+        </MenuButton>
+      </div>
+      {found.length === 0 ? (
+        <p className="quiet">{parts.length === 0 ? 'No parts.' : 'No part matches.'}</p>
+      ) : (
+        <div className="table">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Ref</th>
+                <th scope="col">Value</th>
+                <th scope="col">Package</th>
+              </tr>
+            </thead>
+            <tbody>
+              {found.map((p) => {
+                const { short, full } = packageOf(p);
+                return (
+                  <tr key={p.id} data-picked={isSelected(p, selection)} onClick={() => onPart(p)}>
+                    <td>
+                      <button type="button" aria-pressed={isSelected(p, selection)}>
+                        {partName(p)}
+                      </button>
+                    </td>
+                    <td title={p.value}>{p.value}</td>
+                    <td title={full}>{short}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
-    />
+    </Card>
   );
 }
 
 function Nets({ nets, selection, onNet }: { nets: string[] } & Picking) {
+  const [text, setText] = useState('');
   if (nets.length === 0) return null;
+  const found = nets.filter((name) => matches(text, [name]));
   return (
-    <details>
-      <summary>Nets ({nets.length})</summary>
-      <Find
-        thing="net"
-        hint="name"
-        items={nets}
-        texts={(name) => [name]}
-        row={(name) => (
+    <Card title={`Nets (${nets.length})`} icon={<Waypoints size={18} aria-hidden="true" />} folded>
+      <div className="find">
+        <SearchBox thing="net" hint="name" value={text} onValue={setText} />
+      </div>
+      {found.length === 0 && <p className="quiet">No net matches.</p>}
+      <ul className="nets">
+        {found.map((name) => (
           <li key={name}>
             <button
               type="button"
@@ -86,21 +171,12 @@ function Nets({ nets, selection, onNet }: { nets: string[] } & Picking) {
               aria-pressed={selection?.kind === 'net' && selection.name === name}
               onClick={() => onNet(name)}
             >
-              {name}
+              <span>{name}</span>
             </button>
           </li>
-        )}
-      />
-    </details>
-  );
-}
-
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="properties" aria-labelledby="properties-heading">
-      <h2 id="properties-heading">{title}</h2>
-      {children}
-    </section>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -113,79 +189,160 @@ interface SheetProps extends Picking {
 
 export function SheetProperties({ read: { details, failed }, section, sheet, onSheet, ...picking }: SheetProps) {
   const held = sheet && details?.sheets[sheet.id];
+  const icon = <FileText size={18} aria-hidden="true" />;
   if (!sheet || !held) {
     return (
-      <Panel title="Sheet">
+      <Card title="Sheet properties" icon={icon}>
         <p className="quiet">{missing(section, failed)}</p>
-      </Panel>
+      </Card>
     );
   }
   const below = children(section.items, sheet);
   return (
-    <Panel title={`Sheet ${sheet.name}`}>
-      <Rows
-        rows={[
-          ['Title', held.title],
-          ['Revision', held.revision],
-          ['Date', held.date],
-          ['Company', held.company],
-          ['Comments', held.comments.join('\n')],
-          ['File', sheet.file],
-          ['Page', sheet.page],
-          ['Paper', held.paper],
-        ]}
-      />
+    <>
+      <Card title="Sheet properties" icon={icon}>
+        <Rows
+          rows={[
+            ['Title', held.title],
+            ['Revision', held.revision],
+            ['Date', held.date],
+            ['Company', held.company],
+            ['Comments', held.comments.join('\n')],
+            ['File', sheet.file],
+            ['Page', sheet.page],
+            ['Paper', held.paper],
+          ]}
+        />
+      </Card>
       {below.length > 0 && (
-        <>
-          <h2>Sheets on this sheet ({below.length})</h2>
+        <Card title={`Sheets on this sheet (${below.length})`} icon={<LayersIcon size={18} aria-hidden="true" />} folded={false}>
           <ul>
             {below.map((s) => (
               <li key={s.id}>
                 <button type="button" className="row" onClick={() => onSheet(s.id)}>
+                  <span className="page">{s.page}</span>
                   <span>{s.name}</span>
-                  <span className="number">{s.page}</span>
                 </button>
               </li>
             ))}
           </ul>
-        </>
+        </Card>
       )}
-      <h2>Parts ({held.parts.length})</h2>
       <Parts key={sheet.id} parts={held.parts} {...picking} />
       <Nets nets={details.nets} {...picking} />
-    </Panel>
+    </>
   );
 }
 
 interface BoardProps extends Picking {
   read: { details: BoardDetails | null; failed: boolean };
   section: Section<Layer>;
+  /** Comes after the board's figures. */
+  children?: ReactNode;
 }
 
-export function BoardProperties({ read: { details, failed }, section, ...picking }: BoardProps) {
+export function BoardProperties({ read: { details, failed }, section, children, ...picking }: BoardProps) {
+  const icon = <Cpu size={18} aria-hidden="true" />;
   if (!details) {
     return (
-      <Panel title="Board">
+      <Card title="Board properties" icon={icon}>
         <p className="quiet">{missing(section, failed)}</p>
-      </Panel>
+      </Card>
     );
   }
   return (
-    <Panel title="Board">
-      <Rows
-        rows={[
-          ['Size', details.sizeMm ? `${mm(details.sizeMm[0])} × ${mm(details.sizeMm[1])} mm` : 'No outline'],
-          ['Thickness', details.thicknessMm === null ? null : `${mm(details.thicknessMm)} mm`],
-          ['Copper layers', details.copperLayers],
-          ['Nets', details.nets.length],
-          ['Tracks', details.tracks.length],
-          ['Vias', details.vias.length],
-          ['Zones', details.zones],
-        ]}
-      />
-      <h2>Parts ({details.parts.length})</h2>
+    <>
+      <Card title="Board properties" icon={icon}>
+        <Rows
+          rows={[
+            ['Size', details.sizeMm ? `${mm(details.sizeMm[0])} × ${mm(details.sizeMm[1])} mm` : 'No outline'],
+            ['Thickness', details.thicknessMm === null ? null : `${mm(details.thicknessMm)} mm`],
+            ['Copper layers', details.copperLayers],
+            ['Finish', details.finish],
+            ['Nets', details.nets.length],
+            ['Tracks', details.tracks.length],
+            ['Vias', details.vias.length],
+            ['Zones', details.zones],
+          ]}
+        />
+      </Card>
+      {children}
+      <Stackup layers={details.stackup} drawn={section.items} />
       <Parts parts={details.parts} {...picking} />
       <Nets nets={details.nets} {...picking} />
-    </Panel>
+    </>
+  );
+}
+
+const thickness = (value: number) => (value < 0.1 ? `${mm(value * 1000)} µm` : `${mm(value)} mm`);
+
+function Stackup({ layers, drawn }: { layers: BoardDetails['stackup']; drawn: Layer[] }) {
+  if (layers.length === 0) return null;
+  const known = new Map(drawn.map((l) => [l.id, l]));
+  return (
+    <Card title="Board stackup" icon={<LayersIcon size={18} aria-hidden="true" />} folded={false}>
+      <ol className="stackup">
+        {layers.map(({ name, copper, thicknessMm }, i) => (
+          <li key={i} data-copper={copper}>
+            <span className="swatch" style={{ backgroundColor: known.get(name)?.color ?? undefined }} />
+            <span>{known.get(name)?.name ?? name}</span>
+            <span className="number">{thickness(thicknessMm)}</span>
+          </li>
+        ))}
+      </ol>
+    </Card>
+  );
+}
+
+/** How the 3D view was made, and what is missing in it. */
+export function SceneProperties({ project: { scene, exporter } }: { project: Project }) {
+  const { shown, failed, making } = scene;
+  const [refused, setRefused] = useState(false);
+  const problem = refused ? 'The 3D export could not be started.' : failed?.message;
+  const status = making ? 'Being made…' : !shown ? 'Not made' : shown.current ? 'Complete' : 'Out of date';
+  const files = shown?.missingModels ?? [];
+  return (
+    <Card title="3D model" icon={<Box size={18} aria-hidden="true" />}>
+      <Rows
+        rows={[
+          ['Source', exporter.state === 'available' ? `${exporter.name} (GLB)` : null],
+          ['Status', status],
+          ['Made in', shown && `${(shown.exportMs / 1000).toFixed(1)} s`],
+          ['Missing', shown && (files.length === 0 ? 'None' : `${files.length} ${files.length === 1 ? 'model' : 'models'}`)],
+        ]}
+      />
+      {problem && !making && (
+        <p className="quiet bad" role="alert">
+          {problem}
+        </p>
+      )}
+      {files.length > 0 && (
+        <details>
+          <summary>Models KiCad did not find</summary>
+          <ul className="missing">
+            {files.map((file) => (
+              <li key={file} title={file}>
+                {file.split(/[\\/]/).at(-1)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {shown && (
+        <button
+          type="button"
+          className="button"
+          disabled={making}
+          onClick={() =>
+            void makeScene().then(
+              () => setRefused(false),
+              () => setRefused(true),
+            )
+          }
+        >
+          Make again
+        </button>
+      )}
+    </Card>
   );
 }

@@ -10,6 +10,13 @@ const unitLetter = (unit: number) => (unit <= 26 ? String.fromCharCode(64 + unit
 export const partName = (part: Part) =>
   (part.reference || 'No reference') + (part.unit === null ? '' : unitLetter(part.unit));
 
+/** A part's footprint: the size alone for the usual chip parts, else the footprint's name. */
+export function packageOf(part: Part): { short: string; full: string } {
+  const full = part.layer === null ? (part.fields.Footprint ?? '') : part.library;
+  const name = full.slice(full.indexOf(':') + 1);
+  return { full, short: /^[A-Z]+_(\d{4})_\d{4}Metric/.exec(name)?.[1] ?? name };
+}
+
 /** Leaves out the rows without a value. */
 export function Rows({ rows }: { rows: Row[] }) {
   return (

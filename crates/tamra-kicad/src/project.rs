@@ -11,7 +11,7 @@ use kicad_domain::schematic::DesignSymbol;
 use kicad_domain::{LibrarySymbol, Point, Rect};
 use kicad_sexpr::{hierarchy, Document, Node};
 use tamra_core::details::{
-    BoardDetails, Details, Fill, Label, Pad, Part, Pin, SchematicDetails, SheetDetails, Track, Via, Wire,
+    BoardDetails, Details, Fill, Label, Pad, Part, Pin, SchematicDetails, SheetDetails, StackLayer, Track, Via, Wire,
 };
 use tamra_core::model::{LayerView, SheetView};
 use tamra_core::{Snapshot, SnapshotError, SourceFile};
@@ -105,6 +105,15 @@ impl Project {
 
     fn path(&self, extension: &str) -> PathBuf {
         self.dir.join(format!("{}.{extension}", self.name))
+    }
+
+    /// The project's file, or its schematic or board where it has none. It opens the project again.
+    pub fn main_file(&self) -> PathBuf {
+        let known = ["kicad_pro", "kicad_sch", "kicad_pcb"];
+        known
+            .iter()
+            .find_map(|e| self.file(e))
+            .unwrap_or_else(|| self.path("kicad_pro"))
     }
 
     fn file(&self, extension: &str) -> Option<PathBuf> {
@@ -606,6 +615,11 @@ fn board_details(text: &str, root: &Node) -> Option<Details> {
             .map(|o| [(o.max.x - o.min.x).to_mm(), (o.max.y - o.min.y).to_mm()]),
         thickness_mm: root.child("general").and_then(|g| g.child_f64("thickness")),
         copper_layers: board.copper_layers.len(),
+        stackup: stackup(root),
+        finish: root
+            .child("setup")
+            .and_then(|s| s.child("stackup")?.child_text("copper_finish"))
+            .map(str::to_owned),
         nets,
         tracks: tracks.collect(),
         vias: vias.collect(),
@@ -613,6 +627,28 @@ fn board_details(text: &str, root: &Node) -> Option<Details> {
         fills: fills.collect(),
         parts,
     }))
+}
+
+/// The layers that make up the board's thickness, from the front. Empty where the file names none.
+fn stackup(root: &Node) -> Vec<StackLayer> {
+    let Some(stackup) = root.child("setup").and_then(|s| s.child("stackup")) else {
+        return vec![];
+    };
+    let read = |layer: &Node| {
+        let kind = layer.child_text("type")?;
+        // The parts of a dielectric made of several follow one another in the same list.
+        let thickness_mm: f64 = layer.children("thickness").filter_map(|t| t.arg_f64(0)).sum();
+        Some(StackLayer {
+            copper: kind == "copper",
+            name: match kind {
+                "core" | "prepreg" => kind.to_owned(),
+                _ => layer.arg_text(0)?.to_owned(),
+            },
+            thickness_mm,
+        })
+        .filter(|l| l.thickness_mm > 0.0)
+    };
+    stackup.children("layer").filter_map(read).collect()
 }
 
 /// The copper layers from one end of a via to the other.
@@ -732,6 +768,7 @@ fn read_board(board: &Path) -> Result<Contents<LayerView>, String> {
                 copper: id.ends_with(".Cu"),
                 id,
                 asset: None,
+                color: None,
                 view_box: None,
             })
         })
@@ -748,6 +785,20 @@ fn read_board(board: &Path) -> Result<Contents<LayerView>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stackup_is_read_from_the_front_with_sublayers_as_one() {
+        let board = r#"(kicad_pcb (setup (stackup
+            (layer "F.SilkS" (type "Top Silk Screen"))
+            (layer "F.Cu" (type "copper") (thickness 0.035))
+            (layer "dielectric 1" (type "prepreg") (thickness 0.1) addsublayer (thickness 0.11))
+            (layer "B.Cu" (type "copper") (thickness 0.035)))))"#;
+        let layers = stackup(&kicad_sexpr::parse(board).unwrap());
+        let names: Vec<_> = layers.iter().map(|l| (l.name.as_str(), l.copper)).collect();
+        assert_eq!(names, [("F.Cu", true), ("prepreg", false), ("B.Cu", true)]);
+        assert!((layers[1].thickness_mm - 0.21).abs() < 1e-9);
+        assert!(stackup(&kicad_sexpr::parse("(kicad_pcb)").unwrap()).is_empty());
+    }
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mixer")

@@ -102,6 +102,8 @@ pub struct LayerView {
     pub name: String,
     pub copper: bool,
     pub asset: Option<String>,
+    /// The colour KiCad draws it in, as `#RRGGBB`.
+    pub color: Option<String>,
     /// Its left, top, width and height, in the millimetres that places are given in.
     pub view_box: Option<[f64; 4]>,
 }

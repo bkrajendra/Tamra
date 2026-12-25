@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Drawings made by `kicad-cli`, matched to the sheets and layers they show.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -27,6 +28,8 @@ pub async fn schematic_svg(
         "export".into(),
         "svg".into(),
         "--exclude-drawing-sheet".into(),
+        // The page's own background, so that the grid behind the drawing is seen.
+        "--no-background-color".into(),
         "--output".into(),
         out.into(),
         root.into(),
@@ -59,6 +62,22 @@ pub fn view_box(svg: &[u8]) -> Option<[f64; 4]> {
         .next()?;
     let numbers: Vec<f64> = value.split_whitespace().map_while(|n| n.parse().ok()).collect();
     numbers.try_into().ok().filter(|b: &[f64; 4]| b[2] > 0.0 && b[3] > 0.0)
+}
+
+/// The colour that most of a layer's drawing is in. KiCad puts black into every drawing, also an
+/// empty one, and draws the holes white, which can be more than all else on an inner layer.
+pub fn color(svg: &[u8]) -> Option<String> {
+    let mut counts: BTreeMap<&[u8], usize> = BTreeMap::new();
+    for (at, _) in svg.iter().enumerate().filter(|(_, b)| **b == b'#') {
+        let Some(digits) = svg.get(at + 1..at + 7) else { break };
+        if digits.iter().all(u8::is_ascii_hexdigit) && digits != b"000000" {
+            *counts.entry(digits).or_default() += 1;
+        }
+    }
+    let (digits, _) = counts
+        .into_iter()
+        .max_by_key(|(digits, count)| (*digits != b"FFFFFF", *count))?;
+    Some(format!("#{}", String::from_utf8_lossy(digits)))
 }
 
 /// Draws every layer of `board` into `out`, all cut to the same area. Returns one file per layer,
@@ -189,6 +208,18 @@ mod tests {
             "<svg viewBox='0 0 0 5'>",
         ] {
             assert_eq!(view_box(odd.as_bytes()), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_layer_has_the_colour_of_most_of_its_drawing() {
+        let svg =
+            b"<g style='fill:#000000'/><g style='fill:#C83434'/><g style='fill:#FFFFFF'/><g style='stroke:#C83434'/>";
+        assert_eq!(color(svg).as_deref(), Some("#C83434"));
+        let holes = b"<g style='fill:#FFFFFF'/><g style='fill:#FFFFFF'/><g style='fill:#7FC87F'/>";
+        assert_eq!(color(holes).as_deref(), Some("#7FC87F"));
+        for odd in ["", "<g style='fill:#000000'/>", "url(#clip)", "#C834"] {
+            assert_eq!(color(odd.as_bytes()), None, "{odd}");
         }
     }
 

@@ -12,13 +12,13 @@ use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde_json::json;
 use tamra_core::bridge::{Attach, Detach, Event, ProjectRef, Registration, PROTOCOL};
 use tamra_kicad::Project;
 
+use crate::host::{Host, Open};
 use crate::live::Accepted;
-use crate::render::State;
 use crate::server::{new_token, same};
 
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -76,17 +76,19 @@ impl Bridge {
     }
 }
 
-/// `None` when the system names no folder for the user.
-pub fn registration_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("TAMRA_VIEWERS_DIR") {
-        return Some(dir.into());
-    }
+/// Where Tamra keeps files for itself. `None` when the system names no folder for the user.
+pub fn state_dir() -> Option<PathBuf> {
     let (base, rest) = if cfg!(windows) {
-        ("LOCALAPPDATA", "Tamra/viewers")
+        ("LOCALAPPDATA", "Tamra")
     } else {
-        ("HOME", ".local/state/tamra/viewers")
+        ("HOME", ".local/state/tamra")
     };
     std::env::var_os(base).map(|b| PathBuf::from(b).join(rest))
+}
+
+pub fn registration_dir() -> Option<PathBuf> {
+    let chosen = std::env::var_os("TAMRA_VIEWERS_DIR").map(PathBuf::from);
+    chosen.or_else(|| state_dir().map(|d| d.join("viewers")))
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -115,33 +117,28 @@ fn remove_leftovers(dir: &Path) {
     }
 }
 
-struct Context {
-    state: Arc<State>,
-    bridge: Bridge,
-}
-
-pub fn routes(state: Arc<State>, bridge: Bridge) -> Router {
-    let context = Arc::new(Context { state, bridge });
+pub fn routes(host: Arc<Host>) -> Router {
     Router::new()
         .route("/attach", post(attach))
         .route("/events", post(events))
         .route("/detach", post(detach))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
-        .layer(middleware::from_fn_with_state(context.clone(), authorize))
-        .with_state(context)
+        .layer(middleware::from_fn_with_state(host, authorize))
 }
 
-async fn authorize(Shared(context): Shared<Arc<Context>>, request: Request, next: Next) -> Response {
+/// Lets in who knows the open project's credential, and hands on that project.
+async fn authorize(Shared(host): Shared<Arc<Host>>, mut request: Request, next: Next) -> Response {
     let headers = request.headers();
     if headers.contains_key(header::ORIGIN) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let expected = format!("Bearer {}", context.bridge.credential);
     let given = headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok());
-    if !given.is_some_and(|g| same(g, &expected)) {
+    let known = |open: &Arc<Open>| given.is_some_and(|g| same(g, &format!("Bearer {}", open.bridge.credential)));
+    let Some(open) = host.current().filter(known) else {
         return StatusCode::UNAUTHORIZED.into_response();
-    }
+    };
+    request.extensions_mut().insert(open);
     next.run(request).await
 }
 
@@ -154,9 +151,9 @@ fn check_protocol(theirs: &str) -> Result<(), Response> {
     Err((StatusCode::CONFLICT, Json(body)).into_response())
 }
 
-async fn attach(Shared(context): Shared<Arc<Context>>, Json(request): Json<Attach>) -> Result<Response, Response> {
+async fn attach(Extension(open): Extension<Arc<Open>>, Json(request): Json<Attach>) -> Result<Response, Response> {
     check_protocol(&request.protocol)?;
-    let (acknowledged, new) = context.state.with_live(|live| {
+    let (acknowledged, new) = open.state.with_live(|live| {
         let (acknowledged, new) = live.attach(&request, Instant::now());
         ((acknowledged, new), new)
     });
@@ -167,13 +164,13 @@ async fn attach(Shared(context): Shared<Arc<Context>>, Json(request): Json<Attac
             "attached"
         );
     }
-    let body = json!({ "instanceId": context.bridge.instance_id, "acknowledged": acknowledged });
+    let body = json!({ "instanceId": open.bridge.instance_id, "acknowledged": acknowledged });
     Ok(Json(body).into_response())
 }
 
-async fn events(Shared(context): Shared<Arc<Context>>, Json(event): Json<Event>) -> Result<Response, Response> {
+async fn events(Extension(open): Extension<Arc<Open>>, Json(event): Json<Event>) -> Result<Response, Response> {
     check_protocol(&event.protocol)?;
-    let answer = context.state.with_live(|live| {
+    let answer = open.state.with_live(|live| {
         let answer = live.accept(event, Instant::now());
         let new = matches!(answer, Some((_, Accepted::New)));
         (answer, new)
@@ -184,8 +181,8 @@ async fn events(Shared(context): Shared<Arc<Context>>, Json(event): Json<Event>)
     }
 }
 
-async fn detach(Shared(context): Shared<Arc<Context>>, Json(request): Json<Detach>) -> Response {
-    context.state.with_live(|live| ((), live.detach(&request.publisher_id)));
+async fn detach(Extension(open): Extension<Arc<Open>>, Json(request): Json<Detach>) -> Response {
+    open.state.with_live(|live| ((), live.detach(&request.publisher_id)));
     Json(json!({})).into_response()
 }
 

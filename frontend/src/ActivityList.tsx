@@ -16,10 +16,16 @@ interface Props {
 /** What the connected design tools did, newest first. */
 export function ActivityList({ live, onShow }: Props) {
   return (
-    <section className="activity" aria-labelledby="activity-heading">
-      <h2 id="activity-heading">AI activity</h2>
+    <section className="card activity" aria-labelledby="activity-heading">
+      <div className="heading">
+        <h2 id="activity-heading">AI activity</h2>
+      </div>
       {live.activity.length === 0 ? (
-        <p className="quiet">Nothing has been changed yet.</p>
+        <p className="quiet">
+          {live.connection === 'connected'
+            ? 'Nothing has been changed yet.'
+            : 'No AI assistant is connected. Changes made through kicad-ai-mcp show here.'}
+        </p>
       ) : (
         <ol>
           {live.activity.map((a) => (

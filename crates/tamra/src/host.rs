@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Which project is open. One Tamra shows one project at a time, or none, in all of its pages.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use serde::Serialize;
+use tamra_core::model::ProjectView;
+use tamra_kicad::Project;
+use tokio::sync::{watch, Mutex};
+use tokio::task::JoinSet;
+
+use crate::bridge::{self, Bridge, Registered};
+use crate::folders::shown;
+use crate::recent::Recent;
+use crate::render::{self, State};
+use crate::watch::Watcher;
+
+pub struct Host {
+    port: u16,
+    kicad_cli: Vec<PathBuf>,
+    recent: Recent,
+    current: watch::Sender<Option<Arc<Open>>>,
+    /// How many projects were opened.
+    opened: AtomicU64,
+    /// Held while a project is opened or closed, so that this happens one at a time.
+    running: Mutex<Option<Running>>,
+}
+
+/// The open project, for whoever answers a request about it.
+pub struct Open {
+    /// Tells it from every project opened before, the same one included.
+    id: u64,
+    path: String,
+    pub state: Arc<State>,
+    /// New for each project, so that a tool that reported on the last one cannot report on this.
+    pub bridge: Bridge,
+}
+
+/// What works for the open project.
+struct Running {
+    tasks: JoinSet<()>,
+    _registered: Option<Registered>,
+}
+
+/// What a page shows.
+#[derive(Serialize)]
+pub struct HostView {
+    version: &'static str,
+    open: Option<OpenView>,
+}
+
+#[derive(Serialize)]
+struct OpenView {
+    id: u64,
+    path: String,
+    project: ProjectView,
+}
+
+impl HostView {
+    pub fn of(open: Option<&Open>) -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION"),
+            open: open.map(|o| OpenView {
+                id: o.id,
+                path: o.path.clone(),
+                project: o.state.view(),
+            }),
+        }
+    }
+}
+
+impl Host {
+    pub fn new(port: u16, kicad_cli: Vec<PathBuf>, recent: Recent) -> Self {
+        Self {
+            port,
+            kicad_cli,
+            recent,
+            current: watch::Sender::new(None),
+            opened: AtomicU64::new(0),
+            running: Mutex::new(None),
+        }
+    }
+
+    /// Shows a project that nothing works for.
+    #[cfg(test)]
+    pub fn showing(state: Arc<State>, bridge: Bridge) -> Arc<Self> {
+        let host = Self::new(0, vec![], Recent::nowhere());
+        host.current.send_replace(Some(Arc::new(Open {
+            id: 1,
+            path: String::new(),
+            state,
+            bridge,
+        })));
+        Arc::new(host)
+    }
+
+    pub fn current(&self) -> Option<Arc<Open>> {
+        self.current.borrow().clone()
+    }
+
+    /// Told when another project is opened, or the open one is closed.
+    pub fn changes(&self) -> watch::Receiver<Option<Arc<Open>>> {
+        self.current.subscribe()
+    }
+
+    pub fn recent(&self) -> &Recent {
+        &self.recent
+    }
+
+    /// Opens the project that `path` belongs to. If it cannot be opened, the one before stays.
+    pub async fn open(&self, path: &Path) -> Result<(), String> {
+        let mut running = self.running.lock().await;
+        let given = path.to_owned();
+        // Looks at the files before they are read, so that no change falls in between.
+        let (project, watcher, state) = tokio::task::spawn_blocking(move || {
+            let project = Project::locate(&given).map_err(|e| e.to_string())?;
+            let watcher = Watcher::new(&project.dir);
+            let loaded = project.load(&Default::default()).map_err(|e| e.to_string())?;
+            let state = Arc::new(State::new(project.clone(), &loaded));
+            Ok::<_, String>((project, watcher, state))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let bridge = Bridge::new().map_err(|e| e.to_string())?;
+
+        if let Some(mut old) = running.take() {
+            old.tasks.shutdown().await;
+        }
+        let mut tasks = JoinSet::new();
+        tasks.spawn(render::keep_drawn(state.clone(), self.kicad_cli.clone()));
+        tasks.spawn(render::watch_publishers(state.clone()));
+        tasks.spawn(render::keep_checked(state.clone()));
+        tasks.spawn(render::keep_scene(state.clone()));
+        let watched = state.clone();
+        tasks.spawn(watcher.run(move || watched.files_changed()));
+
+        // Shown before it is registered: a tool may answer the registration at once.
+        let path = shown(&project.main_file());
+        self.recent.add(&path);
+        let id = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
+        self.current.send_replace(Some(Arc::new(Open {
+            id,
+            path,
+            state,
+            bridge: bridge.clone(),
+        })));
+        *running = Some(Running {
+            tasks,
+            _registered: self.register(bridge, project).await,
+        });
+        Ok(())
+    }
+
+    pub async fn close(&self) {
+        let mut running = self.running.lock().await;
+        self.current.send_replace(None);
+        if let Some(mut old) = running.take() {
+            old.tasks.shutdown().await;
+        }
+    }
+
+    /// Without a registration only live changes are missed.
+    async fn register(&self, bridge: Bridge, project: Project) -> Option<Registered> {
+        let port = self.port;
+        let register = move || {
+            let dir = bridge::registration_dir()?;
+            bridge
+                .register(&dir, port, &project)
+                .inspect_err(|error| tracing::warn!(dir = %dir.display(), %error, "live changes are off"))
+                .ok()
+        };
+        tokio::task::spawn_blocking(register).await.ok().flatten()
+    }
+}

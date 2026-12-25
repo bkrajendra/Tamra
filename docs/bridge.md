@@ -30,6 +30,8 @@ Each running Tamra keeps one file, `<instanceId>.json`, in its registration fold
 
 `project.dir` is the canonical path of the project's folder, and `project.name` is the file name its `.kicad_pro`, `.kicad_sch` and `.kicad_pcb` share. A publisher only contacts a Tamra that shows the project it has open.
 
+One Tamra shows one project at a time, and its user can open another. Tamra then removes the file and writes a new one, with another `instanceId` and credential for the new project. The old credential is refused with 401 from that moment, so a publisher that gets 401 looks in the folder again.
+
 Tamra removes its file when it stops. A file left by a crash is removed by the next Tamra to start, once nothing answers on its port.
 
 ## Requests

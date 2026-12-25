@@ -26,6 +26,18 @@ function summary(check: Check, name: string): string {
   }
 }
 
+/** In a few words, for the status bar and the tab: what is known, and whether that is good. */
+export function verdict(check: Check, name: string): { good: boolean | null; text: string } {
+  if (check.state === 'running') return { good: null, text: `Running ${name}…` };
+  if (check.state === 'failed') return { good: false, text: `${name} failed` };
+  if (check.state === 'notRun') return { good: null, text: `${name} not run` };
+  const found = [check.errors && count(check.errors, 'error'), check.warnings && count(check.warnings, 'warning')];
+  const text = found.filter(Boolean).join(', ');
+  if (!check.current) return { good: null, text: `${name} out of date` };
+  if (check.errors > 0) return { good: false, text: `${name}: ${text}` };
+  return { good: true, text: `No ${name} errors${text && `, ${text}`}` };
+}
+
 interface Props {
   view: 'schematic' | 'board';
   check: Check;
@@ -55,10 +67,10 @@ export function Checks({ view, check, ready, findings, sheets, picked, onPick }:
   const listed = findings.filter((f) => !hidden.has(f.severity));
   const warn = check.state === 'failed' || (check.state === 'done' && !check.current);
   return (
-    <section className="properties" aria-labelledby="checks-heading">
+    <section className="card" aria-labelledby="checks-heading">
       <div className="heading">
         <h2 id="checks-heading">{view === 'board' ? 'Design rules (DRC)' : 'Electrical rules (ERC)'}</h2>
-        <button type="button" disabled={!ready || check.state === 'running'} onClick={run}>
+        <button type="button" className="button" disabled={!ready || check.state === 'running'} onClick={run}>
           {check.state === 'done' ? 'Run again' : 'Run'}
         </button>
       </div>
@@ -66,7 +78,7 @@ export function Checks({ view, check, ready, findings, sheets, picked, onPick }:
         {refused ? `${name} could not be started.` : summary(check, name)}
       </p>
       {findings.length > 0 && (
-        <div className="presets" role="group" aria-label="Show">
+        <div className="chips" role="group" aria-label="Show">
           {KINDS.map(({ id, label }) => (
             <button key={id} type="button" aria-pressed={!hidden.has(id)} onClick={() => toggle(id)}>
               {label} ({findings.filter((f) => f.severity === id).length})

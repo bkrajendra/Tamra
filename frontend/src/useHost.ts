@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { isSignedIn, type Project } from './api';
+import { isSignedIn, type Host } from './api';
 
 const RETRY_MS = 2000;
 
-/** The open project, followed as it changes. */
-export function useProject(): { project: Project | null; error: string | null } {
-  const [project, setProject] = useState<Project | null>(null);
+/** What Tamra has open, followed as it changes. */
+export function useHost(): { host: Host | null; error: string | null } {
+  const [host, setHost] = useState<Host | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -15,7 +15,7 @@ export function useProject(): { project: Project | null; error: string | null } 
     const connect = () => {
       source = new EventSource('/api/v1/updates');
       source.onmessage = (event) => {
-        setProject(JSON.parse(event.data) as Project);
+        setHost(JSON.parse(event.data) as Host);
         setError(null);
       };
       source.onerror = async () => {
@@ -39,5 +39,5 @@ export function useProject(): { project: Project | null; error: string | null } 
     };
   }, []);
 
-  return { project, error };
+  return { host, error };
 }
