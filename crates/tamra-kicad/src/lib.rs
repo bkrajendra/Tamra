@@ -11,5 +11,5 @@ pub mod scene;
 pub mod watch;
 
 pub use cli::{find, Search};
-pub use kicad_cli_runner::{netlist::Netlist, KicadInstall};
+pub use kicad_cli_runner::{freerouting::Freerouting, netlist::Netlist, KicadInstall};
 pub use project::{Contents, Loaded, OpenError, Project, Unsaved};

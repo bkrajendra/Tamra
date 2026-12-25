@@ -7,10 +7,11 @@ interface Props {
   opening: boolean;
   onChoose: () => void;
   onOpen: (path: string) => void;
+  onAbout: () => void;
 }
 
 /** What is shown while no project is open. */
-export function Welcome({ recent, opening, onChoose, onOpen }: Props) {
+export function Welcome({ recent, opening, onChoose, onOpen, onAbout }: Props) {
   return (
     <main className="welcome">
       <section className="card" aria-labelledby="welcome-heading">
@@ -46,6 +47,9 @@ export function Welcome({ recent, opening, onChoose, onOpen }: Props) {
             </ul>
           </>
         )}
+        <button type="button" className="link" onClick={onAbout}>
+          About Tamra
+        </button>
       </section>
     </main>
   );

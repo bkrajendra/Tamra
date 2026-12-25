@@ -11,7 +11,7 @@ use tamra_core::bridge::Document;
 use tamra_core::checks::{Check, Findings};
 use tamra_core::details::Details;
 use tamra_core::model::{Exporter, LayerView, ProjectView, Section, SheetView, Status, Update};
-use tamra_kicad::{checks, export, nets, scene, Contents, KicadInstall, Loaded, Netlist, Project};
+use tamra_kicad::{checks, export, nets, scene, Contents, KicadInstall, Loaded, Netlist, Project, Search};
 use tempfile::TempDir;
 use tokio::sync::{watch, Notify};
 
@@ -567,18 +567,25 @@ impl State {
     }
 }
 
-/// Finds KiCad, has it draw the project, and draws again after every change. Runs until dropped.
-pub async fn keep_drawn(state: Arc<State>, configured: Vec<PathBuf>) {
-    let search = tamra_kicad::find(&configured).await;
-    let Some(install) = search.install else {
-        let message = search.explanation();
-        tracing::warn!("{message}");
-        *state.exporter.write().unwrap() = Some(Exporter::Missing {
-            message: message.clone(),
-        });
-        fail_pending(&state.schematic, &message);
-        fail_pending(&state.board, &message);
-        return notify(&state.changed);
+/// Has KiCad draw the project, and draws again after every change. Where KiCad is missing, this waits
+/// until a later search finds it. Runs until dropped.
+pub async fn keep_drawn(state: Arc<State>, mut kicad: watch::Receiver<Option<Arc<Search>>>) {
+    let install = loop {
+        let search = kicad.borrow_and_update().clone();
+        if let Some(search) = search {
+            if let Some(install) = &search.install {
+                break install.clone();
+            }
+            let message = search.explanation();
+            tracing::warn!("{message}");
+            fail_pending(&state.schematic, &message);
+            fail_pending(&state.board, &message);
+            *state.exporter.write().unwrap() = Some(Exporter::Missing { message });
+            notify(&state.changed);
+        }
+        if kicad.changed().await.is_err() {
+            return;
+        }
     };
     tracing::info!(version = %install.version.full, cli = %install.cli.display(), "using KiCad");
     *state.exporter.write().unwrap() = Some(Exporter::Available {

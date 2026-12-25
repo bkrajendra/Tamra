@@ -9,7 +9,7 @@ import { VIEWS, type View } from './Workspace';
 const COMMAND = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
 export const shortcut = (key: string) => COMMAND + key;
 
-const HOME = 'https://github.com/bkrajendra/Tamra';
+export const HOME = 'https://github.com/bkrajendra/Tamra';
 const visit = (address: string) => () => void window.open(address, '_blank', 'noopener,noreferrer');
 
 /** Opening, reopening and closing a project. */
@@ -46,7 +46,8 @@ interface Means {
   checks: { schematic: boolean; board: boolean; run: (document: 'schematic' | 'board') => void; show: () => void };
   findPart: () => void;
   clear: (() => void) | null;
-  onHelp: (what: 'shortcuts' | 'about') => void;
+  onHelp: () => void;
+  onAbout: () => void;
 }
 
 const toggle = (label: string, { shown, set }: Part, more = {}) => ({
@@ -97,11 +98,11 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
     {
       label: 'Help',
       items: [
-        { label: 'Keyboard shortcuts', run: () => m.onHelp('shortcuts') },
+        { label: 'Keyboard shortcuts', run: m.onHelp },
         { label: 'Guide', run: visit(`${HOME}#readme`) },
         { label: 'Report a problem', run: visit(`${HOME}/issues`) },
         '-',
-        { label: 'About Tamra', run: () => m.onHelp('about') },
+        { label: 'About Tamra', run: m.onAbout },
       ],
     },
   ];

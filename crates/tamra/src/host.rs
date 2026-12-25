@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which project is open. One Tamra shows one project at a time, or none, in all of its pages.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -15,11 +15,12 @@ use crate::bridge::{self, Bridge, Registered};
 use crate::folders::shown;
 use crate::recent::Recent;
 use crate::render::{self, State};
+use crate::tools::{Tools, ToolsView};
 use crate::watch::Watcher;
 
 pub struct Host {
     port: u16,
-    kicad_cli: Vec<PathBuf>,
+    tools: Tools,
     recent: Recent,
     current: watch::Sender<Option<Arc<Open>>>,
     /// How many projects were opened.
@@ -48,6 +49,9 @@ struct Running {
 #[derive(Serialize)]
 pub struct HostView {
     version: &'static str,
+    /// The commit it was built from, where the build named it.
+    build: Option<&'static str>,
+    tools: ToolsView,
     open: Option<OpenView>,
 }
 
@@ -59,9 +63,11 @@ struct OpenView {
 }
 
 impl HostView {
-    pub fn of(open: Option<&Open>) -> Self {
+    pub fn of(host: &Host, open: Option<&Open>) -> Self {
         Self {
             version: env!("CARGO_PKG_VERSION"),
+            build: option_env!("GITHUB_SHA"),
+            tools: host.tools.view(),
             open: open.map(|o| OpenView {
                 id: o.id,
                 path: o.path.clone(),
@@ -72,10 +78,10 @@ impl HostView {
 }
 
 impl Host {
-    pub fn new(port: u16, kicad_cli: Vec<PathBuf>, recent: Recent) -> Self {
+    pub fn new(port: u16, tools: Tools, recent: Recent) -> Self {
         Self {
             port,
-            kicad_cli,
+            tools,
             recent,
             current: watch::Sender::new(None),
             opened: AtomicU64::new(0),
@@ -86,7 +92,7 @@ impl Host {
     /// Shows a project that nothing works for.
     #[cfg(test)]
     pub fn showing(state: Arc<State>, bridge: Bridge) -> Arc<Self> {
-        let host = Self::new(0, vec![], Recent::nowhere());
+        let host = Self::new(0, Tools::nowhere(), Recent::nowhere());
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
             path: String::new(),
@@ -103,6 +109,10 @@ impl Host {
     /// Told when another project is opened, or the open one is closed.
     pub fn changes(&self) -> watch::Receiver<Option<Arc<Open>>> {
         self.current.subscribe()
+    }
+
+    pub fn tools(&self) -> &Tools {
+        &self.tools
     }
 
     pub fn recent(&self) -> &Recent {
@@ -129,7 +139,7 @@ impl Host {
             old.tasks.shutdown().await;
         }
         let mut tasks = JoinSet::new();
-        tasks.spawn(render::keep_drawn(state.clone(), self.kicad_cli.clone()));
+        tasks.spawn(render::keep_drawn(state.clone(), self.tools.kicad()));
         tasks.spawn(render::watch_publishers(state.clone()));
         tasks.spawn(render::keep_checked(state.clone()));
         tasks.spawn(render::keep_scene(state.clone()));

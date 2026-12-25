@@ -1208,6 +1208,15 @@ footer button {
   padding: 4px 6px;
 }
 
+footer .versions button {
+  gap: 0;
+}
+
+footer .versions button > span + span::before {
+  content: '·';
+  margin: 0 7px;
+}
+
 .problem {
   color: var(--bad);
   overflow: hidden;
@@ -1314,6 +1323,60 @@ dialog::backdrop {
   margin: -10px -8px 0;
   padding: 0;
   overflow: auto;
+}
+
+.about {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.dialog-body > .scroll {
+  min-height: 0;
+  overflow: auto;
+}
+
+.dialog-body a,
+.link {
+  color: var(--accent);
+}
+
+.link {
+  align-self: start;
+  padding: 2px 0;
+  text-decoration: underline;
+}
+
+.dialog-body > .buttons {
+  display: flex;
+  justify-content: end;
+  gap: 8px;
+  padding: 10px 14px 4px;
+}
+
+table.tools {
+  width: calc(100% - 28px);
+  margin: 4px 14px 10px;
+  border-collapse: collapse;
+}
+
+table.tools :is(th, td) {
+  padding: 5px 12px 5px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+table.tools th {
+  color: var(--quiet);
+  font-weight: 500;
+}
+
+.licences {
+  min-height: 0;
+  margin: 0 14px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .recent small {
