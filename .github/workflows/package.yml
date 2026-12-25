@@ -219,7 +219,12 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           [[ -n $KEY ]] || { echo "::error::the environment 'release' lacks UPDATE_KEY"; exit 1; }
-          sudo apt-get install -y -q minisign > /dev/null
+          # Ubuntu's minisign is too old for the kind of key that minisign 2 makes.
+          file=minisign-2.0.1-linux.tar.gz
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$file" "https://github.com/jedisct1/minisign/releases/download/2.0.1/$file"
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  $RUNNER_TEMP/$file" | sha256sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+          export PATH="$RUNNER_TEMP/minisign-linux/x86_64:$PATH"
           (umask 077; printf '%s\n' "$KEY" > "$RUNNER_TEMP/update.key")
           cp packaging/install.sh dist/
           python3 scripts/release.py --version "${TAG#v}" --dist dist --key "$RUNNER_TEMP/update.key"

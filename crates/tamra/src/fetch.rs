@@ -15,7 +15,10 @@ pub type Say<'a> = &'a (dyn Fn(String) + Sync);
 
 /// Who may sign a release: the key in use, and a spare for the day that one is lost. Without any,
 /// Tamra does not update itself.
-const KEYS: &[&str] = &[];
+const KEYS: &[&str] = &[
+    "U0yuTi9jvmbkM8+PyZWBFa/N8Wvpl/3HBanU5AvY0gFXZrItyXEV5nyl",
+    "U0w08wK9Y8CV9VHOCWVMlVQ6OUsyUyU5uygId5kIOXP10DE0IxTwUmsA",
+];
 
 pub fn keys() -> Vec<String> {
     // For trying out updates, and not in a program that people get.
@@ -184,6 +187,13 @@ mod tests {
         assert!(verify("hi\n", SIGNATURE, &[other]).is_err());
         assert!(verify("hi\n", SIGNATURE, &[]).is_err());
         assert!(verify("hi\n", "", &[good]).is_err());
+    }
+
+    #[test]
+    fn can_read_its_own_keys() {
+        for key in KEYS {
+            assert!(PublicKey::from_base64(key).is_ok(), "{key}");
+        }
     }
 
     #[cfg(unix)]
