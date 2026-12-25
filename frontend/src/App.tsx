@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { About } from './About';
-import { closeProject, openProject, quit, readRecent } from './api';
+import { changeSettings, closeProject, openProject, quit, readRecent, readSample, type Project } from './api';
 import { OpenProject } from './OpenProject';
 import { besides } from './paths';
+import { SettingsDialog } from './SettingsDialog';
+import { Setup, Splash } from './Setup';
+import { TOOLS } from './tools';
 import { useHost } from './useHost';
 import { Welcome } from './Welcome';
 import { Workspace } from './Workspace';
@@ -15,13 +18,24 @@ export interface Projects {
   choose: () => void;
   open: (path: string) => void;
   close: () => void;
+  settings: () => void;
   quit: () => void;
 }
+
+/** So long the first start shows what is looked for, also when all is found at once. */
+const SPLASH_MS = 1500;
 
 export function App() {
   const { host, error } = useHost();
   const [stopped, setStopped] = useState(false);
   const [about, setAbout] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [sample, setSample] = useState<Project | null>(null);
+  const [introduced, setIntroduced] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIntroduced(true), SPLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [choosing, setChoosing] = useState(false);
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -34,12 +48,11 @@ export function App() {
   }, [host === null, id, refresh]);
 
   if (stopped) return <main className="message" role="status">Tamra has stopped. You can close this page.</main>;
-  if (!host) {
-    return (
-      <main className="message" role={error ? 'alert' : 'status'}>
-        {error ?? 'Starting…'}
-      </main>
-    );
+  if (!host) return error ? <main className="message" role="alert">{error}</main> : <Splash tools={null} />;
+  const { open, tools } = host;
+  const first = !host.settings.setupDone;
+  if (!open && (TOOLS.some(({ id }) => tools[id].state === 'searching') || (first && !introduced))) {
+    return <Splash tools={tools} />;
   }
   const projects: Projects = {
     recent,
@@ -53,7 +66,10 @@ export function App() {
       setProblem(null);
       openProject(path)
         .then(
-          () => setChoosing(false),
+          () => {
+            setChoosing(false);
+            setSample(null);
+          },
           (failure: Error) => {
             setProblem(failure.message);
             setChoosing(true);
@@ -61,10 +77,10 @@ export function App() {
         )
         .finally(() => setOpening(false));
     },
-    close: () => void closeProject().catch(() => {}),
+    close: () => (sample ? setSample(null) : void closeProject().catch(() => {})),
+    settings: () => setSettings(true),
     quit: () => void quit().then(() => setStopped(true), () => {}),
   };
-  const { open } = host;
   const near = open?.path ?? recent[0];
   return (
     <>
@@ -73,16 +89,36 @@ export function App() {
           key={`${open.id} ${open.path}`}
           project={open.project}
           path={open.path}
-          tools={host.tools}
+          tools={tools}
           onAbout={() => setAbout(true)}
           error={error}
           projects={projects}
         />
+      ) : sample ? (
+        <Workspace
+          key="sample"
+          project={sample}
+          path=""
+          sample
+          tools={tools}
+          onAbout={() => setAbout(true)}
+          error={error}
+          projects={projects}
+        />
+      ) : first ? (
+        <Setup tools={tools} settings={host.settings} onDone={() => void changeSettings({ setupDone: true }).catch(() => {})} />
       ) : (
-        <Welcome recent={recent} opening={opening} onChoose={projects.choose} onOpen={projects.open} onAbout={() => setAbout(true)} onQuit={projects.quit} />
+        <Welcome
+          projects={projects}
+          opening={opening}
+          kicad={tools.kicad}
+          onSample={() => void readSample().then(setSample, () => {})}
+          onAbout={() => setAbout(true)}
+        />
       )}
+      {settings && <SettingsDialog tools={tools} settings={host.settings} onClose={() => setSettings(false)} />}
       {about && (
-        <About version={host.version} build={host.build} tools={host.tools} onClose={() => setAbout(false)} />
+        <About version={host.version} build={host.build} tools={tools} onClose={() => setAbout(false)} />
       )}
       {choosing && (
         <OpenProject

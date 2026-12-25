@@ -6,11 +6,14 @@ mod bridge;
 mod checks;
 mod folders;
 mod host;
+mod install;
+mod json;
 mod live;
 mod recent;
 mod render;
 mod scene;
 mod server;
+mod settings;
 mod tools;
 mod watch;
 
@@ -110,6 +113,7 @@ async fn serve(options: Options, way: &Way) -> Outcome {
         address.port,
         tools::Tools::new(options.kicad_cli.into_iter().collect()),
         recent::Recent::of_user(),
+        settings::Kept::of_user(),
     ));
     let looking = host.clone();
     tokio::spawn(async move { looking.tools().check().await });

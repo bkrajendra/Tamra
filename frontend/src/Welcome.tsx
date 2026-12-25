@@ -1,18 +1,21 @@
-import { Cpu, FolderOpen } from 'lucide-react';
+import { CircuitBoard, Cpu, FolderOpen } from 'lucide-react';
+import type { Projects } from './App';
+import type { Found } from './api';
 import { Logo } from './Logo';
 import { placeOf } from './paths';
 
 interface Props {
-  recent: string[];
+  projects: Projects;
   opening: boolean;
-  onChoose: () => void;
-  onOpen: (path: string) => void;
+  kicad: Found;
+  onSample: () => void;
   onAbout: () => void;
-  onQuit: () => void;
 }
 
 /** What is shown while no project is open. */
-export function Welcome({ recent, opening, onChoose, onOpen, onAbout, onQuit }: Props) {
+export function Welcome({ projects, opening, kicad, onSample, onAbout }: Props) {
+  const { recent } = projects;
+  const missing = kicad.state === 'missing';
   return (
     <main className="welcome">
       <section className="card" aria-labelledby="welcome-heading">
@@ -23,10 +26,24 @@ export function Welcome({ recent, opening, onChoose, onOpen, onAbout, onQuit }: 
             <p>AI-EDA Platform</p>
           </div>
         </div>
-        <button type="button" className="button main" disabled={opening} onClick={onChoose}>
-          <FolderOpen size={18} aria-hidden="true" />
-          Open project
-        </button>
+        {missing && (
+          <p className="notice">
+            KiCad was not found, so projects cannot be drawn yet.{' '}
+            <button type="button" className="link" onClick={projects.settings}>
+              Set it up
+            </button>
+          </p>
+        )}
+        <div className="choices">
+          <button type="button" className={missing ? 'button' : 'button main'} disabled={opening} onClick={projects.choose}>
+            <FolderOpen size={18} aria-hidden="true" />
+            Open project
+          </button>
+          <button type="button" className={missing ? 'button main' : 'button'} disabled={opening} onClick={onSample}>
+            <CircuitBoard size={18} aria-hidden="true" />
+            See a sample board
+          </button>
+        </div>
         {recent.length > 0 && (
           <>
             <h2>Recent projects</h2>
@@ -35,7 +52,7 @@ export function Welcome({ recent, opening, onChoose, onOpen, onAbout, onQuit }: 
                 const { name, folder } = placeOf(path);
                 return (
                   <li key={path}>
-                    <button type="button" className="row recent" disabled={opening} title={path} onClick={() => onOpen(path)}>
+                    <button type="button" className="row recent" disabled={opening} title={path} onClick={() => projects.open(path)}>
                       <Cpu size={18} aria-hidden="true" />
                       <span>
                         {name}
@@ -49,10 +66,13 @@ export function Welcome({ recent, opening, onChoose, onOpen, onAbout, onQuit }: 
           </>
         )}
         <div className="links">
+          <button type="button" className="link" onClick={projects.settings}>
+            Settings
+          </button>
           <button type="button" className="link" onClick={onAbout}>
             About Tamra
           </button>
-          <button type="button" className="link" onClick={onQuit}>
+          <button type="button" className="link" onClick={projects.quit}>
             Quit Tamra
           </button>
         </div>

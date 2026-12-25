@@ -1389,6 +1389,255 @@ table.tools th {
   color: var(--quiet);
 }
 
+.welcome .choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.notice {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--selected);
+  border-radius: 8px;
+}
+
+.setup .card {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.setup .brand p {
+  margin: 4px 0 0;
+}
+
+.setup ul {
+  max-height: none;
+  margin: 0;
+}
+
+.setup .finish {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings {
+  width: min(780px, calc(100vw - 32px));
+}
+
+.settings .tool-list {
+  padding: 4px 14px 10px;
+}
+
+.tool-list ul {
+  padding: 0;
+}
+
+.tool-list > ul > li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 2px 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tool-list p {
+  margin: 0;
+  color: var(--quiet);
+}
+
+.tool-list .state {
+  margin-top: 1px;
+  color: var(--quiet);
+}
+
+.tool-list [data-state='ready'] .state {
+  color: var(--good);
+}
+
+.tool-list [data-state='partial'] .state,
+.tool-list [data-state='missing'][data-need='Required'] .state {
+  color: var(--warn);
+}
+
+.tool-list [data-state='searching'] .state,
+.turning {
+  animation: turn 1s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+.need {
+  margin-left: 4px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+}
+
+a.button {
+  text-decoration: none;
+}
+
+.dialog-body a.button.main {
+  color: var(--panel);
+}
+
+.more {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: 8px;
+}
+
+.more:not(:empty) {
+  padding-top: 6px;
+}
+
+.more .bad {
+  color: var(--bad);
+}
+
+.more .warn {
+  color: var(--warn);
+}
+
+.more form,
+.more fieldset {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.more form label,
+.more .progress {
+  width: 100%;
+}
+
+.more legend {
+  margin-bottom: 4px;
+  padding: 0;
+  color: var(--quiet);
+}
+
+.more .field {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.more input[type='checkbox'] {
+  margin: 0 8px 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+}
+
+.more .effects {
+  padding-left: 16px;
+  list-style: disc;
+}
+
+.more .effects li + li {
+  margin-top: 2px;
+}
+
+.start,
+.again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.again {
+  padding-top: 12px;
+}
+
+.fresh a,
+.more a:not(.button) {
+  color: var(--accent);
+}
+
+.progress pre {
+  max-height: 180px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--bg);
+  border-radius: 6px;
+}
+
+.splash {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  min-height: 100dvh;
+  animation: appear 0.4s ease-out;
+}
+
+.splash h1 {
+  font-size: 30px;
+}
+
+.splash p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--quiet);
+}
+
+.splash ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  min-height: 20px;
+  color: var(--quiet);
+}
+
+.splash li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.splash li svg {
+  color: var(--good);
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash,
+  .turning,
+  .tool-list [data-state='searching'] .state {
+    animation: none;
+  }
+}
+
 /* Smaller windows: the side panel goes below the drawing, then the names of things go. */
 @media (max-width: 1240px) {
   header .brand small,

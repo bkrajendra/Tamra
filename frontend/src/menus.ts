@@ -62,7 +62,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
   return [
     {
       label: 'File',
-      items: [...projectItems(m.projects, m.path), '-', { label: 'Quit Tamra', run: m.projects.quit }],
+      items: [...projectItems(m.projects, m.path), '-', { label: 'Settings', run: m.projects.settings }, { label: 'Quit Tamra', run: m.projects.quit }],
     },
     {
       label: 'View',

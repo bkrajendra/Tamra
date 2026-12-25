@@ -1,0 +1,354 @@
+{
+ "name": "pic_programmer",
+ "exporter": {
+  "state": "searching"
+ },
+ "schematic": {
+  "status": {
+   "state": "ready",
+   "exportMs": 865
+  },
+  "items": [
+   {
+    "id": "/2e45d1d2-c73f-46e5-98d6-3a9dc360bff5",
+    "name": "pic_programmer",
+    "path": "/",
+    "file": "pic_programmer.kicad_sch",
+    "page": "1",
+    "depth": 0,
+    "asset": "/sample/47c868d28ca977e6687955efa3ccbdce.svg",
+    "viewBox": [
+     0,
+     0,
+     297.0022,
+     210.0072
+    ]
+   },
+   {
+    "id": "/2e45d1d2-c73f-46e5-98d6-3a9dc360bff5/00000000-0000-0000-0000-00004804a5e2",
+    "name": "pic_sockets",
+    "path": "/pic_sockets/",
+    "file": "pic_sockets.kicad_sch",
+    "page": "2",
+    "depth": 1,
+    "asset": "/sample/a2c73f0de63e13619ef0cc670c0d005b.svg",
+    "viewBox": [
+     0,
+     0,
+     297.0022,
+     210.0072
+    ]
+   }
+  ],
+  "update": {
+   "state": "current"
+  },
+  "unsaved": false,
+  "snapshot": "c615cbbafe520a17187b3c83c2264b0c744d122136185d6af075676272bf7708",
+  "details": "/sample/fe54278c09a1ad631b23bdd4f6ed3ce5.json",
+  "check": {
+   "state": "done",
+   "findings": "/sample/2af1a2e0b0f26048554dde369af1c412.json",
+   "errors": 0,
+   "warnings": 44,
+   "excluded": 0,
+   "current": true
+  }
+ },
+ "board": {
+  "status": {
+   "state": "ready",
+   "exportMs": 2099
+  },
+  "items": [
+   {
+    "id": "F.Cu",
+    "name": "top_layer",
+    "copper": true,
+    "asset": "/sample/97c922bd0ffc0f8657d74b871ec542b6.svg",
+    "color": "#C83434",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.Cu",
+    "name": "bottom_layer",
+    "copper": true,
+    "asset": "/sample/827e37116bb3debe010629df9122c0ec.svg",
+    "color": "#4D7FC4",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "F.Adhes",
+    "name": "F.Adhesive",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.Adhes",
+    "name": "B.Adhesive",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "F.Paste",
+    "name": "F.Paste",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.Paste",
+    "name": "B.Paste",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "F.SilkS",
+    "name": "F.Silkscreen",
+    "copper": false,
+    "asset": "/sample/37e98e5feabe5b91c0abd7580a814d89.svg",
+    "color": "#F2EDA1",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.SilkS",
+    "name": "B.Silkscreen",
+    "copper": false,
+    "asset": "/sample/6bf06c1ea22b0175a7252c20ec926ddd.svg",
+    "color": "#E8B2A7",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "F.Mask",
+    "name": "F.Mask",
+    "copper": false,
+    "asset": "/sample/004066cd6619c8c4caa350663dc27ab9.svg",
+    "color": "#D864FF",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.Mask",
+    "name": "B.Mask",
+    "copper": false,
+    "asset": "/sample/7d3f83a1c5756921b3342b033fe2bf2b.svg",
+    "color": "#02FFEE",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "Dwgs.User",
+    "name": "User.Drawings",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "Cmts.User",
+    "name": "User.Comments",
+    "copper": false,
+    "asset": "/sample/503bf8ebcf46614a5b0c852209471945.svg",
+    "color": "#5994DC",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "Eco1.User",
+    "name": "User.Eco1",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "Eco2.User",
+    "name": "User.Eco2",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "Edge.Cuts",
+    "name": "Edge.Cuts",
+    "copper": false,
+    "asset": "/sample/fe0c7abd7002fc183ff8b111528e5e11.svg",
+    "color": "#D0D2CD",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "Margin",
+    "name": "Margin",
+    "copper": false,
+    "asset": "/sample/ab754b107d7dcc60c398d21cd208b6c6.svg",
+    "color": null,
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "F.CrtYd",
+    "name": "F.Courtyard",
+    "copper": false,
+    "asset": "/sample/9d8521d115763e00e0e77275b41b57b9.svg",
+    "color": "#FF26E2",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.CrtYd",
+    "name": "B.Courtyard",
+    "copper": false,
+    "asset": "/sample/e1c88d0f155e2256b9b6490109858cbf.svg",
+    "color": "#26E9FF",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "F.Fab",
+    "name": "F.Fab",
+    "copper": false,
+    "asset": "/sample/2ddf8856496a58091411fee598c0d5b8.svg",
+    "color": "#AFAFAF",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   },
+   {
+    "id": "B.Fab",
+    "name": "B.Fab",
+    "copper": false,
+    "asset": "/sample/43870c6a22b5412a84418a511d88828a.svg",
+    "color": "#585D84",
+    "viewBox": [
+     73.66,
+     40.64,
+     160.02,
+     99.06
+    ]
+   }
+  ],
+  "update": {
+   "state": "current"
+  },
+  "unsaved": false,
+  "snapshot": "2076d79f9a77d4f274d0b4352701db945366e8520e2ee223142221199579b352",
+  "details": "/sample/d155d3db16494c7684b7322775923707.json",
+  "check": {
+   "state": "done",
+   "findings": "/sample/b1b8a701b0c2a2aded352f11f0bb1768.json",
+   "errors": 0,
+   "warnings": 41,
+   "excluded": 0,
+   "current": true
+  }
+ },
+ "scene": {
+  "making": false,
+  "shown": {
+   "asset": "/sample/fe82907da05d46b86053f402a60a4416.glb",
+   "current": true,
+   "exportMs": 9369,
+   "missingModels": []
+  },
+  "failed": null
+ },
+ "live": {
+  "connection": "none",
+  "activity": []
+ }
+}

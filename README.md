@@ -49,7 +49,7 @@ Tamra redraws what you save, usually within two seconds, and only the sheets and
 
 "Open project" in the File menu, or Ctrl+O (⌘O), opens another project in the same window. It lists the folders of your computer and the KiCad projects in them, and takes a typed path. The projects opened last are in the File menu, behind the project's name, and on the start page. Every page of the same Tamra shows the same project; start a second Tamra to see two at once.
 
-The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu, where the light or dark theme is chosen too. The status bar names the versions of KiCad, `kicad-ai-mcp` and Freerouting that are on your computer. "About Tamra" in the Help menu lists them too, with their licences and those of the software in Tamra. Only KiCad is needed.
+The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu, where the light or dark theme is chosen too. The status bar names the versions of KiCad, `kicad-ai-mcp` and Freerouting that are on your computer. "About Tamra" in the Help menu lists them too, with their licences and those of the software in Tamra. Only KiCad is needed. The first start shows what is missing and offers to install all but KiCad, which has its own installer; the settings in the File menu show the same later. Without KiCad you can still look at a sample board.
 
 In the sheet list, the up and down arrows go from sheet to sheet. "Keyboard shortcuts" in the Help menu lists the keys.
 
@@ -61,7 +61,7 @@ Click a part, pin, wire, pad or track to pick it. The panel then shows what it i
 
 ### Watch an AI assistant work
 
-Tamra can show each change that [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools) applies, before it is saved. This is off by default. Turn it on with `"viewer": true` in the server's `config.json`, or with `--viewer` in its arguments, and restart the assistant. Then start Tamra on the same project. The dot beside "AI" turns green within five seconds of the assistant opening it.
+Tamra can show each change that [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools) applies, before it is saved. This is on if Tamra installed it. Otherwise turn it on in Tamra's settings, which sets `"viewer": true` in the server's `config.json`, and restart the assistant. Then start Tamra on the same project. The dot beside "AI" turns green within five seconds of the assistant opening it.
 
 - Unsaved changes need KiCad 11 or 10.99. With KiCad 10, changes show as they are written to the files.
 - KiCad gives out only the first sheet of an unsaved schematic. Changes on other sheets show once they are saved.

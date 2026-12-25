@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::json;
+
 const KEPT: usize = 10;
 
 pub struct Recent {
@@ -46,26 +48,15 @@ impl Recent {
         paths.retain(|p| p != path);
         paths.insert(0, path.to_owned());
         paths.truncate(KEPT);
-        if let Err(error) = write(file, &paths) {
+        if let Err(error) = json::write(file, &paths) {
             tracing::warn!(file = %file.display(), %error, "could not note the project as opened");
         }
     }
 
     /// Nothing, if the file is not there or not readable: it is only a convenience.
     fn read(&self) -> Vec<String> {
-        let text = self.file.as_ref().and_then(|f| std::fs::read(f).ok());
-        text.and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
+        self.file.as_deref().and_then(json::read).unwrap_or_default()
     }
-}
-
-fn write(file: &Path, paths: &[String]) -> std::io::Result<()> {
-    let dir = file.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    // Moved into place whole, because another Tamra may be reading it.
-    let new = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer_pretty(&new, paths)?;
-    new.persist(file)?;
-    Ok(())
 }
 
 #[cfg(test)]

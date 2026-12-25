@@ -109,6 +109,8 @@ const sectionOf = (view: View, project: Project): Section<unknown> =>
 
 const LEFT = { schematic: 'Sheets', board: 'Layers', scene: '3D view' } as const;
 
+const DEMOS = 'https://gitlab.com/kicad/code/kicad/-/tree/master/demos/pic_programmer';
+
 const sheetKey = (id: string) => `sheet:${id}`;
 
 const wide = (px: number) => window.matchMedia(`(min-width: ${px}px)`).matches;
@@ -119,13 +121,15 @@ const isTyping = (target: EventTarget | null) =>
 interface Props {
   project: Project;
   path: string;
+  /** It is the board that comes with Tamra. */
+  sample?: boolean;
   tools: Tools;
   onAbout: () => void;
   error: string | null;
   projects: Projects;
 }
 
-export function Workspace({ project, path, tools, onAbout, error, projects }: Props) {
+export function Workspace({ project, path, sample = false, tools, onAbout, error, projects }: Props) {
   const { schematic, board } = project;
   const [view, setView] = useState<View>(schematic.status.state === 'absent' ? 'board' : 'schematic');
   const [sheetId, setSheetId] = useState<string | null>(null);
@@ -468,7 +472,16 @@ export function Workspace({ project, path, tools, onAbout, error, projects }: Pr
                 </span>
               </span>
             )}
-            {fresh && (
+            {sample && (
+              <span className="fresh">
+                Sample from{' '}
+                <a href={DEMOS} target="_blank" rel="noopener noreferrer">
+                  KiCad’s demos
+                </a>
+                , CC BY-SA 4.0
+              </span>
+            )}
+            {fresh && !sample && (
               <span
                 className="fresh"
                 data-state={fresh.state}
@@ -600,7 +613,7 @@ export function Workspace({ project, path, tools, onAbout, error, projects }: Pr
           </button>
         }
         tools={tools}
-        onTools={onAbout}
+        onTools={projects.settings}
         facts={facts.filter((f): f is string => Boolean(f))}
         showsPointer={view !== 'scene'}
       />
