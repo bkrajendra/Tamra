@@ -582,6 +582,8 @@ input[type='checkbox'] {
 .floating {
   position: absolute;
   z-index: 1;
+  -webkit-user-select: none;
+  user-select: none;
   transition:
     opacity 0.2s,
     translate 0.2s;
@@ -616,6 +618,7 @@ input[type='checkbox'] {
 
 .reveal {
   display: grid;
+  min-width: 0;
   grid-template-columns: 0fr;
   transition: grid-template-columns 0.2s ease;
 }
@@ -624,19 +627,26 @@ input[type='checkbox'] {
   grid-template-columns: 1fr;
 }
 
+/* Always one row, which is uncovered as the button opens. In a narrow window it can be scrolled. */
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-height: 34px;
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-[data-open='true'] .toolbar {
-  max-height: none;
-  padding-inline: 4px 6px;
+.toolbar > * {
+  flex: none;
+}
+
+.toolbar > :first-child {
+  margin-inline-start: 4px;
+}
+
+.toolbar > :last-child {
+  margin-inline-end: 6px;
 }
 
 .toolbar hr {
