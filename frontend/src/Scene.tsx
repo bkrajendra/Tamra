@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
+  AxesHelper,
   type BufferGeometry,
   Box3,
   Color,
@@ -21,24 +22,15 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sceneUrl } from './api';
+import { type Controls, type Side } from './controls';
+import { KINDS, type Kind, type Look } from './look';
 
 /** From where the board is seen. The file has the board's front up, along y. */
-const SIDES = {
+const FROM: Record<Side, Vector3> = {
   Tilted: new Vector3(0, 1, 0.9),
   Front: new Vector3(0, 1, 0.0001),
   Back: new Vector3(0, -1, 0.0001),
-} as const;
-
-/** What can be hidden, by the end of KiCad's name for its mesh. All else is parts. */
-const KINDS = [
-  { id: 'parts', label: 'Parts', ends: [] },
-  { id: 'silkscreen', label: 'Silkscreen', ends: ['_silkscreen'] },
-  { id: 'soldermask', label: 'Solder mask', ends: ['_soldermask'] },
-  { id: 'copper', label: 'Copper', ends: ['_copper', '_pad', '_via'] },
-  { id: 'board', label: 'Board', ends: ['_PCB'] },
-] as const;
-
-type Kind = (typeof KINDS)[number]['id'];
+};
 
 function kindOf(name: string): Kind {
   return KINDS.find(({ ends }) => ends.some((end) => name.endsWith(end)))?.id ?? 'parts';
@@ -51,9 +43,11 @@ function namesOf(parser: GLTFParser, part: Object3D): string {
 }
 
 interface Stage {
-  hide: (kinds: ReadonlySet<string>) => void;
+  dress: (look: Look) => void;
   show: (model: Object3D) => void;
-  look: (side: keyof typeof SIDES) => void;
+  look: (side: Side) => void;
+  zoom: (factor: number) => void;
+  picture: () => Promise<Blob | null>;
   remove: () => void;
 }
 
@@ -111,16 +105,14 @@ function stage(frame: HTMLElement): Stage {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   frame.append(renderer.domElement);
   const world = new World();
-  world.background = new Color('#d9dde3');
   const light = new PMREMGenerator(renderer);
   const room = new RoomEnvironment();
   const surroundings = light.fromScene(room, 0.04);
   world.environment = surroundings.texture;
-  world.environmentIntensity = 0.45;
   room.dispose();
   light.dispose();
   const camera = new PerspectiveCamera(35, 1, 0.001, 10);
-  const lamp = new DirectionalLight('#ffffff', 1.5);
+  const lamp = new DirectionalLight('#ffffff');
   lamp.position.set(0.4, 0.6, 1);
   camera.add(lamp);
   world.add(camera);
@@ -145,20 +137,31 @@ function stage(frame: HTMLElement): Stage {
   sizes.observe(frame);
 
   let model: Object3D | null = null;
-  let hidden: ReadonlySet<string> = new Set();
-  const hide = (kinds: ReadonlySet<string>) => {
-    hidden = kinds;
-    for (const mesh of model?.children ?? []) mesh.visible = !hidden.has(mesh.name);
+  let axes: AxesHelper | null = null;
+  let dressed: Look | null = null;
+  const dress = (look: Look) => {
+    dressed = look;
+    for (const mesh of model?.children ?? []) mesh.visible = !look.hidden.has(mesh.name as Kind);
+    if (axes) axes.visible = look.axes;
+    world.background = new Color(look.background);
+    world.environmentIntensity = (look.light / 100) * 0.65;
+    lamp.intensity = (look.light / 100) * 2.1;
     draw();
   };
+  const dropAxes = () => {
+    if (!axes) return;
+    world.remove(axes);
+    axes.dispose();
+    axes = null;
+  };
   const around = new Sphere();
-  const look = (side: keyof typeof SIDES) => {
+  const look = (side: Side) => {
     const { radius, center } = around;
     if (radius <= 0) return;
     const half = (camera.fov / 360) * Math.PI;
     const narrow = Math.min(half, Math.atan(Math.tan(half) * camera.aspect));
     controls.target.copy(center);
-    camera.position.copy(SIDES[side]).setLength((radius / Math.sin(narrow)) * 0.95).add(center);
+    camera.position.copy(FROM[side]).setLength((radius / Math.sin(narrow)) * 0.95).add(center);
     controls.minDistance = radius / 50;
     controls.maxDistance = radius * 10;
     controls.update();
@@ -166,7 +169,19 @@ function stage(frame: HTMLElement): Stage {
   };
   return {
     look,
-    hide,
+    dress,
+    zoom: (factor) => {
+      const from = camera.position.clone().sub(controls.target);
+      const length = Math.min(controls.maxDistance, Math.max(controls.minDistance, from.length() / factor));
+      camera.position.copy(controls.target).add(from.setLength(length));
+      controls.update();
+      draw();
+    },
+    picture: () => {
+      // What was drawn last is gone by now, so it is drawn again and read at once.
+      renderer.render(world, camera);
+      return new Promise((done) => renderer.domElement.toBlob(done));
+    },
     show: (next) => {
       const first = model === null;
       if (model) {
@@ -175,19 +190,27 @@ function stage(frame: HTMLElement): Stage {
       }
       model = next;
       world.add(next);
-      new Box3().setFromObject(next).getBoundingSphere(around);
+      const bounds = new Box3().setFromObject(next);
+      bounds.getBoundingSphere(around);
       camera.near = around.radius / 200;
       camera.far = around.radius * 20;
       camera.updateProjectionMatrix();
       // An update leaves the camera where the person put it.
       if (first) look('Tilted');
-      hide(hidden);
+      dropAxes();
+      axes = new AxesHelper(around.radius / 2);
+      // The file has y up and the board's lower edge towards +z. KiCad's 3D view has z up and y away.
+      axes.rotation.x = -Math.PI / 2;
+      axes.position.set(bounds.min.x, bounds.min.y, bounds.max.z);
+      world.add(axes);
+      if (dressed) dress(dressed);
     },
     remove: () => {
       cancelAnimationFrame(asked);
       sizes.disconnect();
       controls.dispose();
       if (model) free(model);
+      dropAxes();
       surroundings.dispose();
       renderer.dispose();
       renderer.domElement.remove();
@@ -196,18 +219,21 @@ function stage(frame: HTMLElement): Stage {
 }
 
 /** The board in 3D, to turn with the pointer. */
-export default function Scene({ asset }: { asset: string }) {
+export default function Scene({ asset, look, controls }: { asset: string; look: Look; controls: Ref<Controls> }) {
   const frame = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState<Stage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [reading, setReading] = useState(true);
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (id: string) => {
-    const next = new Set(hidden);
-    if (!next.delete(id)) next.add(id);
-    setHidden(next);
-    on?.hide(next);
-  };
+  useImperativeHandle(
+    controls,
+    () => ({
+      zoom: (factor) => on?.zoom(factor),
+      fit: () => on?.look('Tilted'),
+      look: (side) => on?.look(side),
+      picture: () => on?.picture() ?? Promise.resolve(null),
+    }),
+    [on],
+  );
   useEffect(() => {
     if (!frame.current) return;
     let made: Stage;
@@ -223,6 +249,7 @@ export default function Scene({ asset }: { asset: string }) {
       made.remove();
     };
   }, []);
+  useEffect(() => on?.dress(look), [on, look]);
   useEffect(() => {
     if (!on) return;
     let done = false;
@@ -251,20 +278,6 @@ export default function Scene({ asset }: { asset: string }) {
           {problem ?? 'Reading the 3D file…'}
         </p>
       )}
-      <div className="zoom kinds" role="group" aria-label="Show">
-        {KINDS.map(({ id, label }) => (
-          <button key={id} type="button" aria-pressed={!hidden.has(id)} onClick={() => toggle(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="zoom" role="group" aria-label="Look from">
-        {(Object.keys(SIDES) as (keyof typeof SIDES)[]).map((side) => (
-          <button key={side} type="button" onClick={() => on?.look(side)}>
-            {side}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

@@ -56,7 +56,30 @@ export interface Layer {
   name: string;
   copper: boolean;
   asset: string | null;
+  /** The colour KiCad draws it in. */
+  color: string | null;
   viewBox: ViewBox | null;
+}
+
+/** What Tamra has open. */
+export interface Host {
+  version: string;
+  /** `id` is another one each time a project is opened. */
+  open: { id: number; path: string; project: Project } | null;
+}
+
+/** A folder to choose a project in. */
+export interface Folder {
+  path: string;
+  parent: string | null;
+  places: Entry[];
+  folders: Entry[];
+  projects: Entry[];
+}
+
+export interface Entry {
+  name: string;
+  path: string;
 }
 
 export interface Project {
@@ -151,6 +174,9 @@ export interface BoardDetails {
   sizeMm: [number, number] | null;
   thicknessMm: number | null;
   copperLayers: number;
+  /** From the front to the back. Empty where the board file names no layers. */
+  stackup: { name: string; copper: boolean; thicknessMm: number }[];
+  finish: string | null;
   nets: string[];
   tracks: Track[];
   vias: { net: NetIndex; layers: string[]; atMm: Point; diameterMm: number }[];
@@ -165,6 +191,36 @@ export async function readDetails<T>(id: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** Opens another project in place of this one. Fails with the reason, in words. */
+export async function openProject(path: string): Promise<void> {
+  const response = await fetch('/api/v1/open', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+  if (!response.ok) throw new Error(await reason(response));
+}
+
+export const closeProject = () => fetch('/api/v1/close', { method: 'POST' });
+
+/** The files of the projects opened last, the newest first. */
+export async function readRecent(): Promise<string[]> {
+  const response = await fetch('/api/v1/recent');
+  return response.ok ? ((await response.json()) as string[]) : [];
+}
+
+/** Without a path, the user's own folder. */
+export async function readFolder(path: string | null): Promise<Folder> {
+  const response = await fetch(`/api/v1/folders${path === null ? '' : `?path=${encodeURIComponent(path)}`}`);
+  if (!response.ok) throw new Error(await reason(response));
+  return (await response.json()) as Folder;
+}
+
+async function reason(response: Response): Promise<string> {
+  const { error } = (await response.json().catch(() => ({}))) as { error?: string };
+  return error ?? `the server answered ${response.status}`;
+}
+
 /** Asks for KiCad's check of a document. How it goes comes with the project. */
 export const runCheck = (document: 'schematic' | 'board') => start(`checks/${document}`);
 
@@ -177,9 +233,9 @@ async function start(work: string): Promise<void> {
   if (!response.ok && response.status !== 409) throw new Error(`the server answered ${response.status}`);
 }
 
-/** Whether this browser may see the project: false when the address was opened without its key. */
+/** Whether this browser may use Tamra: false when the address was opened without its key. */
 export async function isSignedIn(): Promise<boolean> {
-  const response = await fetch('/api/v1/project');
+  const response = await fetch('/api/v1/recent');
   return response.status !== 401;
 }
 

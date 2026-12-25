@@ -50,6 +50,8 @@ class Lines:
 
 class Tamra(Lines):
     def __init__(self, program, project, env):
+        # Kept beside the test's other files, so that the copies it opens do not become the user's recent projects.
+        env = {**env, "TAMRA_RECENT_FILE": str(pathlib.Path(env["TAMRA_VIEWERS_DIR"]).parent / "recent.json")}
         super().__init__([program, "serve", str(project)], env, "stderr")
         while not (found := re.search(r"(http://\S+?)/\?token=\S+", line := self.lines.get(timeout=30))):
             pass

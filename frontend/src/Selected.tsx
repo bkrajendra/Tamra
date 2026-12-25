@@ -1,9 +1,10 @@
+import { Cpu, Waypoints, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Part, Pin, Sheet } from './api';
 import { facts, mm, partName, Rows, type Row } from './facts';
 import { trackLength } from './geometry';
 import { isSelected, netBoxOnBoard, netBoxOnSheet, partBox, partsOf, selectPart, type Documents, type Selection } from './selection';
-import type { Show } from './App';
+import type { Show } from './Workspace';
 
 interface Props {
   selection: Selection;
@@ -20,11 +21,14 @@ export function Selected(props: Props) {
   const { selection, onSelect } = props;
   const title = selection.kind === 'net' ? `Net ${selection.name}` : partTitle(props);
   return (
-    <section className="properties selected" aria-labelledby="selected-heading">
+    <section className="card selected" aria-labelledby="selected-heading">
       <div className="heading">
-        <h2 id="selected-heading">{title}</h2>
-        <button type="button" onClick={() => onSelect(null)}>
-          Clear
+        <h2 id="selected-heading">
+          {selection.kind === 'net' ? <Waypoints size={18} aria-hidden="true" /> : <Cpu size={18} aria-hidden="true" />}
+          {title}
+        </h2>
+        <button type="button" className="icon" aria-label="Clear the selection" title="Clear (Esc)" onClick={() => onSelect(null)}>
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
       {selection.kind === 'net' ? <NetFacts {...props} name={selection.name} /> : <PartFacts {...props} />}

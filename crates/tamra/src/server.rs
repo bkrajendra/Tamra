@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The browser's side: the embedded web interface and the API behind it, which changes nothing in the project.
+//! The browser's side: the embedded web interface and the API behind it, which changes nothing in a project.
 //!
 //! The server listens on loopback, but any page open in the user's browser can send requests there.
 //! So the API needs a cookie that only the printed address hands out, and every request must name
 //! this server as its host, which stops another site from reaching it through DNS rebinding.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, Request, State as Shared};
+use axum::extract::{FromRequestParts, Path, Query, Request, State as Shared};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -17,17 +19,20 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use rust_embed::RustEmbed;
 use serde::Deserialize;
+use serde_json::json;
 
 use tamra_core::bridge::Document;
+use tokio::sync::watch;
 
-use crate::bridge::{self, Bridge};
-use crate::render::State;
+use crate::bridge;
+use crate::folders::{self, Folder};
+use crate::host::{Host, HostView, Open};
 
 #[derive(RustEmbed)]
 #[folder = "../../frontend/dist"]
 struct Web;
 
-const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; \
      connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /// For drawings: they come from project files, so nothing in them may run or load.
 const DRAWING_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -70,9 +75,9 @@ pub fn new_token() -> Result<String, getrandom::Error> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-pub fn router(state: Arc<State>, port: u16, token: String, bridge: Bridge) -> Router {
+pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
     let access = Arc::new(Access { port, token });
-    let tools = bridge::routes(state.clone(), bridge);
+    let tools = bridge::routes(host.clone());
     let api = Router::new()
         .route("/project", get(project))
         .route("/updates", get(updates))
@@ -81,7 +86,11 @@ pub fn router(state: Arc<State>, port: u16, token: String, bridge: Bridge) -> Ro
         .route("/checks/{document}", post(check))
         .route("/scene", post(make_scene))
         .route("/scene/{id}", get(scene))
-        .with_state(state)
+        .route("/open", post(open))
+        .route("/close", post(close))
+        .route("/recent", get(recent))
+        .route("/folders", get(folder))
+        .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
     Router::new()
@@ -161,26 +170,90 @@ fn embedded(path: &str) -> Response {
     }
 }
 
-async fn project(Shared(state): Shared<Arc<State>>) -> Response {
-    Json(state.view()).into_response()
+/// The open project, for a request that is about one.
+struct Current(Arc<Open>);
+
+impl FromRequestParts<Arc<Host>> for Current {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(_: &mut Parts, host: &Arc<Host>) -> Result<Self, StatusCode> {
+        host.current().map(Self).ok_or(StatusCode::NOT_FOUND)
+    }
 }
 
-/// The project now and after every change, as server-sent events.
-async fn updates(Shared(state): Shared<Arc<State>>) -> Response {
-    let changes = state.changes();
-    let events = futures_util::stream::unfold((state, changes, true), |(state, mut changes, first)| async move {
-        if !first {
-            changes.changed().await.ok()?;
-        }
-        changes.mark_unchanged();
-        let event = SseEvent::default().json_data(state.view());
-        Some((event, (state, changes, false)))
+async fn project(Current(open): Current) -> Response {
+    Json(open.state.view()).into_response()
+}
+
+/// What is open, now and after every change, as server-sent events.
+async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
+    let mut opened = host.changes();
+    opened.mark_changed();
+    let events = futures_util::stream::unfold((opened, None), |(mut opened, mut changes)| async move {
+        let other = match &mut changes {
+            None => opened.changed().await,
+            Some(changes) => tokio::select! {
+                other = opened.changed() => other,
+                changed = watch::Receiver::<u64>::changed(changes) => {
+                    // Its sender goes with a project that is closed.
+                    if changed.is_err() { opened.changed().await } else { Ok(()) }
+                }
+            },
+        };
+        other.ok()?;
+        let open = opened.borrow_and_update().clone();
+        // Marked as seen before the view is made, so that a change in between is sent next.
+        changes = open.as_ref().map(|o| o.state.changes());
+        let event = SseEvent::default().json_data(HostView::of(open.as_deref()));
+        Some((event, (opened, changes)))
     });
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()
 }
 
-async fn asset(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Response {
-    let Some(content) = state.asset(&id).await else {
+#[derive(Deserialize)]
+struct Place {
+    path: PathBuf,
+}
+
+/// Opens another project in place of the one that is shown.
+async fn open(Shared(host): Shared<Arc<Host>>, Json(place): Json<Place>) -> Response {
+    // Goes on when the page that asked is gone, so that no project is left half open.
+    let opening = tokio::spawn(async move { host.open(&place.path).await });
+    match opening.await.unwrap_or_else(|e| Err(e.to_string())) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => refused(message),
+    }
+}
+
+async fn close(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+    let _ = tokio::spawn(async move { host.close().await }).await;
+    StatusCode::NO_CONTENT
+}
+
+async fn recent(Shared(host): Shared<Arc<Host>>) -> Json<Vec<String>> {
+    Json(host.recent().list())
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    path: Option<PathBuf>,
+}
+
+/// The folders and projects in a folder, for choosing one. It names no other files.
+async fn folder(Query(asked): Query<Asked>) -> Result<Json<Folder>, Response> {
+    tokio::task::spawn_blocking(move || folders::list(asked.path.as_deref()))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map(Json)
+        .map_err(refused)
+}
+
+fn refused(message: String) -> Response {
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": message }))).into_response()
+}
+
+async fn asset(Current(open): Current, Path(id): Path<String>) -> Response {
+    let Some(content) = open.state.asset(&id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
     match content {
@@ -199,24 +272,24 @@ async fn asset(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Res
     }
 }
 
-async fn details(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Response {
-    match state.details(&id) {
+async fn details(Current(open): Current, Path(id): Path<String>) -> Response {
+    match open.state.details(&id) {
         Some(json) => ([(header::CONTENT_TYPE, "application/json")], json.to_string()).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
 /// Starts making the board in 3D. The result comes with the project's view.
-async fn make_scene(Shared(state): Shared<Arc<State>>) -> StatusCode {
-    if state.want_scene() {
+async fn make_scene(Current(open): Current) -> StatusCode {
+    if open.state.want_scene() {
         StatusCode::ACCEPTED
     } else {
         StatusCode::CONFLICT
     }
 }
 
-async fn scene(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Response {
-    match state.scene_file(&id).await {
+async fn scene(Current(open): Current, Path(id): Path<String>) -> Response {
+    match open.state.scene_file(&id).await {
         None => StatusCode::NOT_FOUND.into_response(),
         Some(Ok(glb)) => ([(header::CONTENT_TYPE, "model/gltf-binary")], glb).into_response(),
         Some(Err(error)) => {
@@ -227,8 +300,8 @@ async fn scene(Shared(state): Shared<Arc<State>>, Path(id): Path<String>) -> Res
 }
 
 /// Starts KiCad's check of a document. What it finds comes with the project's view.
-async fn check(Shared(state): Shared<Arc<State>>, Path(document): Path<Document>) -> StatusCode {
-    if state.want_check(document) {
+async fn check(Current(open): Current, Path(document): Path<Document>) -> StatusCode {
+    if open.state.want_check(document) {
         StatusCode::ACCEPTED
     } else {
         StatusCode::CONFLICT
@@ -238,8 +311,10 @@ async fn check(Shared(state): Shared<Arc<State>>, Path(document): Path<Document>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::Bridge;
+    use crate::render::State;
     use http_body_util::BodyExt;
-    use serde_json::{json, Value};
+    use serde_json::Value;
     use tamra_core::bridge::PROTOCOL;
     use tower::ServiceExt;
 
@@ -272,7 +347,7 @@ mod tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let app = router(state.clone(), PORT, "secret".into(), bridge());
+        let app = router(Host::showing(state.clone(), bridge()), PORT, "secret".into());
         let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
         let (parts, body) = response.into_parts();
         let body = body.collect().await.unwrap().to_bytes();
@@ -326,7 +401,7 @@ mod tests {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let app = router(state.clone(), PORT, "secret".into(), bridge());
+        let app = router(Host::showing(state.clone(), bridge()), PORT, "secret".into());
         let request = request.body(Body::from(body.to_string())).unwrap();
         let (parts, body) = app.oneshot(request).await.unwrap().into_parts();
         let body = body.collect().await.unwrap().to_bytes();
@@ -848,5 +923,108 @@ for n in $names"#,
         let later = serde_json::to_value(s.view()).unwrap();
         assert_eq!(first["schematic"]["items"], later["schematic"]["items"]);
         drawing.abort();
+    }
+
+    #[tokio::test]
+    async fn opens_another_project_and_keeps_the_open_one_when_it_cannot() {
+        let host = Arc::new(Host::new(
+            0,
+            vec!["/no/kicad-cli".into()],
+            crate::recent::Recent::nowhere(),
+        ));
+        let request = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {
+            let mut request = Request::builder().method(method).uri(path).header("host", HOST);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let request = request.header("content-type", "application/json");
+            let app = router(host.clone(), PORT, "secret".into());
+            let answer = app
+                .oneshot(request.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            let (parts, body) = answer.into_parts();
+            let body = body.collect().await.unwrap().to_bytes();
+            (parts.status, serde_json::from_slice::<Value>(&body).unwrap_or_default())
+        };
+        let page = [("cookie", "tamra_4100=secret")];
+        let elsewhere = [page[0], ("origin", "http://127.0.0.1:9")];
+        let mixer = json!({ "path": fixture() });
+
+        let open = "/api/v1/open";
+        assert_eq!(
+            request("GET", "/api/v1/project", &page, Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            request("POST", open, &[], mixer.clone()).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            request("POST", open, &elsewhere, mixer.clone()).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            request("GET", "/api/v1/folders", &[], Value::Null).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(host.current().is_none());
+
+        let mut opened = host.changes();
+        assert_eq!(
+            request("POST", open, &page, mixer.clone()).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert!(opened.has_changed().unwrap());
+        let first = opened.borrow_and_update().clone().unwrap();
+        assert_eq!(
+            request("GET", "/api/v1/project", &page, Value::Null).await.1["name"],
+            "mixer"
+        );
+
+        let (status, answer) = request("POST", open, &page, json!({ "path": "/no/such/project" })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(answer["error"].as_str().unwrap().contains("such"));
+        assert!(!opened.has_changed().unwrap());
+
+        // A tool that knew the last project must not report on this one.
+        assert_eq!(request("POST", open, &page, mixer).await.0, StatusCode::NO_CONTENT);
+        let second = host.current().unwrap();
+        assert_ne!(first.bridge.credential, second.bridge.credential);
+        for (open, expected) in [(first, StatusCode::UNAUTHORIZED), (second, StatusCode::OK)] {
+            let tool = ("authorization", format!("Bearer {}", open.bridge.credential));
+            let answer = request("POST", "/bridge/v1/attach", &[(tool.0, &tool.1)], attach()).await;
+            assert_eq!(answer.0, expected);
+        }
+        assert_eq!(
+            request("POST", "/api/v1/close", &page, Value::Null).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert!(host.current().is_none());
+    }
+
+    #[tokio::test]
+    async fn updates_follow_the_project_that_is_open() {
+        let host = Host::showing(state(), bridge());
+        let request = Request::get("/api/v1/updates")
+            .header("host", HOST)
+            .header("cookie", "tamra_4100=secret");
+        let app = router(host.clone(), PORT, "secret".into());
+        let mut body = app
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .into_body();
+        let mut next = async || {
+            let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame()).await;
+            let data = frame.expect("no update").unwrap().unwrap().into_data().unwrap();
+            let text = String::from_utf8(data.to_vec()).unwrap();
+            serde_json::from_str::<Value>(text.trim().strip_prefix("data:").unwrap()).unwrap()
+        };
+        assert_eq!(next().await["open"]["project"]["name"], "mixer");
+        host.current().unwrap().state.want_check(Document::Board);
+        assert_eq!(next().await["open"]["project"]["board"]["check"]["state"], "running");
+        host.close().await;
+        assert_eq!(next().await["open"], Value::Null);
     }
 }

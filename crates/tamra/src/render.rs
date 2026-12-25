@@ -70,23 +70,24 @@ struct Shown<T> {
 struct Drawing {
     path: PathBuf,
     view_box: Option<[f64; 4]>,
+    color: Option<String>,
     /// The folder of the export, removed with its last drawing.
     _dir: Arc<TempDir>,
 }
 
 pub trait Item: Clone {
-    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>);
+    fn set_drawing(&mut self, asset: String, view_box: Option<[f64; 4]>, color: Option<String>);
 }
 
 impl Item for SheetView {
-    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>) {
-        (self.asset, self.view_box) = (asset, view_box);
+    fn set_drawing(&mut self, asset: String, view_box: Option<[f64; 4]>, _: Option<String>) {
+        (self.asset, self.view_box) = (Some(asset), view_box);
     }
 }
 
 impl Item for LayerView {
-    fn set_drawing(&mut self, asset: Option<String>, view_box: Option<[f64; 4]>) {
-        (self.asset, self.view_box) = (asset, view_box);
+    fn set_drawing(&mut self, asset: String, view_box: Option<[f64; 4]>, color: Option<String>) {
+        (self.asset, self.view_box, self.color) = (Some(asset), view_box, color);
     }
 }
 
@@ -229,8 +230,9 @@ impl<T: Item> Slot<T> {
         let details = details.as_ref().and_then(as_json);
         let mut items = items.clone();
         for (item, drawing) in items.iter_mut().zip(&drawn) {
-            let (asset, view_box) = drawing.as_ref().map(|(id, d)| (id.clone(), d.view_box)).unzip();
-            item.set_drawing(asset, view_box.flatten());
+            if let Some((id, drawing)) = drawing {
+                item.set_drawing(id.clone(), drawing.view_box, drawing.color.clone());
+            }
         }
         let mut shown = self.0.write().unwrap();
         shown.previous = std::mem::replace(&mut shown.assets, drawn.into_iter().flatten().collect());
@@ -268,6 +270,7 @@ async fn identified(files: Vec<Option<PathBuf>>, dir: Arc<TempDir>) -> Result<Ve
                     short_hash(&export::what_it_shows(&content)),
                     Drawing {
                         view_box: export::view_box(&content),
+                        color: export::color(&content),
                         path,
                         _dir: dir.clone(),
                     },
