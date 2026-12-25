@@ -41,10 +41,11 @@ def main():
     latest = options.dist / "latest.json"
     latest.write_text(json.dumps({"version": options.version, "files": files}, indent=2) + "\n", encoding="utf-8")
 
-    comment = f"Tamra {options.version}"
-    sign = ["minisign", "-S", "-s", str(options.key), "-m", str(latest), "-t", comment]
+    # Named here, because minisign 2 gives signatures of its newer kind of key another ending.
+    files = ["-m", str(latest), "-x", f"{latest}.minisig"]
+    sign = ["minisign", "-S", "-s", str(options.key), *files, "-t", f"Tamra {options.version}"]
     subprocess.run(sign, check=True, text=True, input=os.environ["UPDATE_KEY_PASSWORD"] + "\n", stdout=subprocess.DEVNULL)
-    checks = (["minisign", "-V", "-q", "-P", key, "-m", str(latest)] for key in trusted_keys())
+    checks = (["minisign", "-V", "-q", "-P", key, *files] for key in trusted_keys())
     if not any(subprocess.run(check, stderr=subprocess.DEVNULL).returncode == 0 for check in checks):
         raise SystemExit("Tamra would not trust this signature: its key is not in crates/tamra/src/fetch.rs")
 

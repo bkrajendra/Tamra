@@ -33,8 +33,10 @@ The secrets are in the environment `release`, which only `main` may use:
 
 | Secret | What it is |
 | --- | --- |
-| `MACOS_CERTIFICATE`, `MACOS_CERTIFICATE_PASSWORD` | A Developer ID Application certificate with its key, as base64 of a `.p12` file |
-| `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | An App Store Connect team key with the Developer role |
+| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | A Developer ID Application certificate with its key, as base64 of a `.p12` file |
+| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | The account for notarising, with an app-specific password |
 | `UPDATE_KEY`, `UPDATE_KEY_PASSWORD` | The minisign key that signs the list of a release |
+
+On a Mac, `scripts/apple-secrets.sh` keeps Apple's in the keychain for all projects. `check` tells whether they still work, and `push bkrajendra/Tamra release` sets them.
 
 `KEYS` in `crates/tamra/src/fetch.rs` has the public half of the minisign key, and of a spare. Tamra takes updates that either of them signed. If the first key is lost, sign with the spare, and release a version that knows a new one.
