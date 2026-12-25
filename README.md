@@ -62,6 +62,10 @@ cargo test --workspace
 | `crates/tamra-kicad` | Finding `kicad-cli`, reading KiCad projects, exporting SVG |
 | `frontend` | The web interface |
 
+## Release
+
+Raise `version` in `Cargo.toml`, run `cargo build` so that `Cargo.lock` follows, and merge that to `main`. [package.yml](.github/workflows/package.yml) then builds and tries out the archives for all systems, and if every one works, it tags the commit `v<version>` and publishes the release. A version like `0.2.0-rc.1` becomes a pre-release. A version that has a tag is never released again. If a job fails, run the failed jobs again on GitHub.
+
 ## Licence
 
 GPL-3.0-or-later. Tamra links crates from [thingsvu-tools](https://github.com/bkrajendra/thingsvu-tools), which has the same licence.

@@ -1,10 +1,10 @@
 name: Packages
 
-# Builds the archives that people download. A tag `v<version>` also makes a draft release with them,
-# which a person looks at and publishes. Nothing is public before that.
+# Builds the archives that people download. When the version in Cargo.toml has no tag yet, a push to
+# main also publishes them: the tag `v<version>` and the release are made once every archive works.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   pull_request:
     paths:
       - .github/workflows/package.yml
@@ -15,12 +15,38 @@ on:
 permissions:
   contents: read
 
+# One after the other, so that no version is released twice.
+concurrency:
+  group: packages-${{ github.ref }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+      release: ${{ steps.look.outputs.release }}
+    steps:
+      # This repository uses SHA-256 objects, which older checkout versions cannot fetch.
+      - uses: actions/checkout@v7
+      - id: look
+        name: Look for the tag of this version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::no version in Cargo.toml"; exit 1; }
+          tags=$(git ls-remote --tags origin "refs/tags/v$version")
+          release=false
+          if [[ $GITHUB_EVENT_NAME == push && -z $tags ]]; then release=true; fi
+          echo "v$version, release: $release"
+          { echo "tag=v$version"; echo "release=$release"; } >> "$GITHUB_OUTPUT"
+
   package:
     name: ${{ matrix.platform }}
+    needs: version
+    if: github.event_name != 'push' || needs.version.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -36,11 +62,7 @@ jobs:
       run:
         shell: bash
     steps:
-      # This repository uses SHA-256 objects, which older checkout versions cannot fetch.
       - uses: actions/checkout@v7
-      - name: Compare the tag with the version
-        if: github.ref_type == 'tag'
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: frontend/package.json
@@ -97,10 +119,10 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  draft:
-    name: Draft release
-    if: github.ref_type == 'tag'
-    needs: package
+  release:
+    name: Release
+    needs: [version, package]
+    if: github.event_name == 'push' && needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -109,7 +131,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - env:
+      - name: Publish
+        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "Tamra $GITHUB_REF_NAME" dist/*
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          options=(--target "$GITHUB_SHA" --generate-notes --title "Tamra $TAG")
+          # Such as 0.2.0-rc.1.
+          if [[ $TAG == *-* ]]; then options+=(--prerelease); fi
+          gh release create "$TAG" "${options[@]}" dist/*
