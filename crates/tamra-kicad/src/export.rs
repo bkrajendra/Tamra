@@ -97,7 +97,96 @@ pub async fn board_svg(
     // KiCad names the file after the layer's displayed name in some versions, its fixed one in others.
     let shown = matched(out, by(|l| &l.name))?;
     let fixed = matched(out, by(|l| &l.id))?;
-    Ok(shown.into_iter().zip(fixed).map(|(a, b)| a.or(b)).collect())
+    let files: Vec<Option<PathBuf>> = shown.into_iter().zip(fixed).map(|(a, b)| a.or(b)).collect();
+    if !placed(&files) {
+        place(install, board, &ids, &files, out).await?;
+    }
+    Ok(files)
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Whether the drawings say where on the page they are. KiCad 10 starts all of them at 0, 0.
+fn placed(files: &[Option<PathBuf>]) -> bool {
+    let first = files.iter().flatten().next().and_then(|f| view_box(&read(f).ok()?));
+    !matches!(first, Some([0.0, 0.0, ..]))
+}
+
+/// Puts drawings that start at 0, 0 where the board is on the page. KiCad draws the whole page for
+/// that, which has everything in its place, and it is cut to the area of the drawings.
+async fn place(
+    install: &KicadInstall,
+    board: &Path,
+    ids: &[String],
+    files: &[Option<PathBuf>],
+    out: &Path,
+) -> Result<(), String> {
+    let pages = out.join("pages");
+    std::fs::create_dir(&pages).map_err(|e| format!("{}: {e}", pages.display()))?;
+    let args: Vec<OsString> = vec![
+        "pcb".into(),
+        "export".into(),
+        "svg".into(),
+        "--mode-multi".into(),
+        "--exclude-drawing-sheet".into(),
+        "--page-size-mode".into(),
+        "1".into(),
+        "--output".into(),
+        pages.clone().into(),
+        "--layers".into(),
+        ids.join(",").into(),
+        "--check-zones".into(),
+        board.into(),
+    ];
+    run(&install.cli, &args, LIMIT).await?;
+    let mut both = Vec::new();
+    for cut in files.iter().flatten() {
+        let page = pages.join(cut.file_name().unwrap_or_default());
+        both.push((cut, read(cut)?, read(&page)?));
+    }
+    // The same shape is the first one in both drawings of a layer, unless the layer is empty.
+    let Some([left, top]) = both.iter().find_map(|(_, cut, page)| {
+        let ([x, y], [on_page_x, on_page_y]) = (first_place(cut)?, first_place(page)?);
+        Some([on_page_x - x, on_page_y - y])
+    }) else {
+        return Ok(());
+    };
+    for (file, cut, page) in &both {
+        let placed = cut_to(page, cut, [left, top]).ok_or("KiCad's drawing of the board is not as expected")?;
+        std::fs::write(file, placed).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// The first place that a drawing's shapes name.
+fn first_place(svg: &[u8]) -> Option<[f64; 2]> {
+    let text = String::from_utf8_lossy(svg);
+    let shape = ["<path", "<circle"].iter().filter_map(|s| text.find(s)).min()?;
+    let digits = |c: char| c.is_ascii_digit() || c == '.' || c == '-';
+    let shape = &text[shape..];
+    // Styles hold numbers too.
+    let start = ["d=\"", "cx=\""]
+        .iter()
+        .filter_map(|s| shape.find(&format!(" {s}")))
+        .min()?;
+    let mut numbers = shape[start..].split(|c| !digits(c)).filter_map(|n| n.parse().ok());
+    Some([numbers.next()?, numbers.next()?])
+}
+
+/// `page` with the size of `cut`, which begins at `origin` on it.
+fn cut_to(page: &[u8], cut: &[u8], [left, top]: [f64; 2]) -> Option<Vec<u8>> {
+    let find = |text: &[u8], what: &[u8]| text.windows(what.len()).position(|w| w == what);
+    let head = |svg: &[u8]| {
+        let start = find(svg, b"<svg")?;
+        let from = start + find(&svg[start..], b" width=").or_else(|| find(&svg[start..], b"\nwidth="))?;
+        Some((from, start + find(&svg[start..], b">")?))
+    };
+    let (from, to) = head(page)?;
+    let [_, _, width, height] = view_box(cut)?;
+    let size = format!(" width=\"{width}mm\" height=\"{height}mm\" viewBox=\"{left:.4} {top:.4} {width} {height}\"");
+    Some([&page[..from], size.as_bytes(), &page[to..]].concat())
 }
 
 /// `mixer` for the root, `mixer-CH1-Filter` for `/CH1/Filter/`.
@@ -209,6 +298,31 @@ mod tests {
         ] {
             assert_eq!(view_box(odd.as_bytes()), None, "{odd}");
         }
+    }
+
+    #[test]
+    fn a_drawing_from_0_0_is_put_in_its_place_on_the_page() {
+        let svg = |size: &str, shape: &str| {
+            format!(
+                "<?xml version=\"1.0\"?><svg\n  xmlns=\"x\"\n  {size}>\n<g style=\"fill:#000000\">{shape}</g></svg>"
+            )
+        };
+        let whole = "width=\"297.0022mm\" height=\"210.0072mm\" viewBox=\"0.0000 0.0000 297.0022 210.0072\"";
+        let board = "width=\"58.4200mm\" height=\"22.8600mm\" viewBox=\"0.0000 0.0000 58.4200 22.8600\"";
+        let shape = "<path style=\"stroke-width:0.1\" d=\"M174.9800 116.4100 L1 2\" />";
+        let (page, cut) = (
+            svg(whole, shape),
+            svg(board, "<path style=\"a\" d=\"M55.8800,22.8600 L1 2\" />"),
+        );
+        let ([x, y], [on_x, on_y]) = (
+            first_place(cut.as_bytes()).unwrap(),
+            first_place(page.as_bytes()).unwrap(),
+        );
+        let placed = cut_to(page.as_bytes(), cut.as_bytes(), [on_x - x, on_y - y]).unwrap();
+        assert_eq!(view_box(&placed), Some([119.1, 93.55, 58.42, 22.86]));
+        let text = String::from_utf8(placed).unwrap();
+        assert!(text.contains(shape) && text.contains("xmlns=\"x\"") && !text.contains("297.0022"));
+        assert_eq!(first_place(svg(whole, "").as_bytes()), None);
     }
 
     #[test]
