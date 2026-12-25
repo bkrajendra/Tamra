@@ -94,7 +94,7 @@ pub async fn download(address: &str, to: &Path, say: Say<'_>) -> Result<(), Stri
 
 /// A program of the system. On Windows, others with the same name often come first, such as Git's
 /// `tar`, which cannot read a zip file.
-fn system(name: &str) -> Command {
+pub fn system(name: &str) -> Command {
     let root = std::env::var_os("SystemRoot").filter(|_| cfg!(windows));
     command(match root {
         Some(root) => PathBuf::from(root).join("System32").join(name).with_extension("exe"),

@@ -295,6 +295,10 @@ impl Updates {
     pub async fn keep_looking(&self, mut settings: watch::Receiver<Settings>) {
         let Some(unit) = &self.unit else { return };
         let tidy = async {
+            #[cfg(windows)]
+            if matches!(self.view(), View::Updated { .. }) {
+                name_version_in_windows(unit).await;
+            }
             tokio::time::sleep(SETTLED).await;
             if let Err(error) = remove(&unit.before()) {
                 tracing::info!(%error, "the version before is still there");
@@ -400,6 +404,39 @@ impl Updates {
             if let Some(swapped) = self.swapped.lock().unwrap().take() {
                 return swapped;
             }
+        }
+    }
+}
+
+/// The list of installed apps in Windows names the version that the installer brought. Changes nothing
+/// if this copy was not installed.
+#[cfg(windows)]
+async fn name_version_in_windows(unit: &Unit) {
+    const ENTRY: &str =
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E0B6D52-3C1B-4B0E-9C55-6B1F0E6C5A41}_is1";
+    let entry = fetch::system("reg")
+        .args(["query", ENTRY, "/v", "InstallLocation"])
+        .output()
+        .await;
+    let Ok(entry) = entry else { return };
+    let folder = unit
+        .place
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_string_lossy()
+        .to_lowercase();
+    let known = String::from_utf8_lossy(&entry.stdout).to_lowercase();
+    if !entry.status.success() || !known.contains(&folder) {
+        return;
+    }
+    for (name, value) in [
+        ("DisplayVersion", env!("CARGO_PKG_VERSION").to_owned()),
+        ("DisplayName", format!("Tamra {}", env!("CARGO_PKG_VERSION"))),
+    ] {
+        let mut set = fetch::system("reg");
+        set.args(["add", ENTRY, "/v", name, "/d", &value, "/f"]);
+        if let Err(error) = fetch::run(set, QUIET).await {
+            tracing::warn!(error, "could not note the new version in Windows");
         }
     }
 }
