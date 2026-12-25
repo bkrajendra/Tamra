@@ -60,7 +60,10 @@ const toggle = (label: string, { shown, set }: Part, more = {}) => ({
 export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
   const zoom = (label: string, shortcut: string, run: () => void) => ({ label, shortcut, disabled: !m.onScreen, run });
   return [
-    { label: 'File', items: projectItems(m.projects, m.path) },
+    {
+      label: 'File',
+      items: [...projectItems(m.projects, m.path), '-', { label: 'Quit Tamra', run: m.projects.quit }],
+    },
     {
       label: 'View',
       items: [

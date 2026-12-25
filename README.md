@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/bkrajendra/Tamra?color=b8622f)](https://github.com/bkrajendra/Tamra/releases)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-b8622f)](LICENSE)
 [![Written in Rust](https://img.shields.io/badge/written_in-Rust-b8622f?logo=rust)](https://www.rust-lang.org)
-[![KiCad 10 or newer](https://img.shields.io/badge/KiCad-10_or_newer-314cb0?logo=kicad)](https://www.kicad.org)
+[![KiCad 11 recommended](https://img.shields.io/badge/KiCad-11_recommended-314cb0?logo=kicad)](https://www.kicad.org)
 
 </div>
 
@@ -33,12 +33,15 @@ The programs are not signed by a known publisher. macOS refuses to open one that
 You need KiCad, because its `kicad-cli` makes the drawings. Use KiCad 11; its nightly builds and release candidates are fine too. KiCad 10 works in part: unsaved changes do not show, and boards take longer to draw.
 
 ```sh
+tamra                             # runs in the background, without a terminal
 tamra open                        # starts without a project, to choose one in the browser
 tamra open path/to/project        # a folder, .kicad_pro, .kicad_sch, or .kicad_pcb
 tamra serve path/to/project       # prints the address and starts no browser
 ```
 
 `--port <n>` chooses the port and `--kicad-cli <path>` the KiCad to use; otherwise Tamra takes the newest one it finds. `TAMRA_LOG=debug` logs more. Ctrl+C stops Tamra and removes its temporary files.
+
+`tamra` alone is what an icon starts. It opens the start page, and starting it again shows the same Tamra. It ends with "Quit Tamra" in the File menu, or ten minutes after its last page was closed. Its log is `tamra.log` in `~/.local/state/tamra`, or `%LOCALAPPDATA%\Tamra` on Windows.
 
 The address holds a key that is new on every start, so other pages in your browser cannot read the project. Open the full address as printed.
 

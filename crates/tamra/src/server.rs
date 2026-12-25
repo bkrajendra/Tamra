@@ -90,6 +90,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/close", post(close))
         .route("/recent", get(recent))
         .route("/folders", get(folder))
+        .route("/quit", post(quit))
         .route("/tools/check", post(check_tools))
         .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
@@ -191,8 +192,8 @@ async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
     let (mut opened, tools) = (host.changes(), host.tools().changes());
     opened.mark_changed();
     let events = futures_util::stream::unfold(
-        (host, opened, tools, None::<watch::Receiver<u64>>),
-        |(host, mut opened, mut tools, mut changes)| async move {
+        (host.page(), opened, tools, None::<watch::Receiver<u64>>),
+        |(page, mut opened, mut tools, mut changes)| async move {
             tokio::select! {
                 other = opened.changed() => other.ok()?,
                 other = tools.changed() => other.ok()?,
@@ -202,8 +203,8 @@ async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
             let open = opened.borrow_and_update().clone();
             // Marked as seen before the view is made, so that a change in between is sent next.
             changes = open.as_ref().map(|o| o.state.changes());
-            let event = SseEvent::default().json_data(HostView::of(&host, open.as_deref()));
-            Some((event, (host, opened, tools, changes)))
+            let event = SseEvent::default().json_data(HostView::of(&page.0, open.as_deref()));
+            Some((event, (page, opened, tools, changes)))
         },
     );
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()
@@ -217,6 +218,16 @@ async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
         }
     }
     std::future::pending().await
+}
+
+async fn quit(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+    tracing::info!("asked to quit");
+    // After the answer is on its way.
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        host.quit();
+    });
+    StatusCode::ACCEPTED
 }
 
 /// Looks for the tools again. What is found comes with the updates.
