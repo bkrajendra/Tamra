@@ -10,6 +10,7 @@ mod recent;
 mod render;
 mod scene;
 mod server;
+mod tools;
 mod watch;
 
 use std::net::Ipv4Addr;
@@ -76,9 +77,11 @@ async fn run(options: Options, browser: bool) -> Result<(), Box<dyn std::error::
 
     let host = Arc::new(host::Host::new(
         port,
-        options.kicad_cli.into_iter().collect(),
+        tools::Tools::new(options.kicad_cli.into_iter().collect()),
         recent::Recent::of_user(),
     ));
+    let looking = host.clone();
+    tokio::spawn(async move { looking.tools().check().await });
     if let Some(path) = &options.path {
         host.open(path).await?;
     }

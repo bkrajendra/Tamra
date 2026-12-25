@@ -30,7 +30,7 @@ The programs are not signed by a known publisher. macOS refuses to open one that
 
 ## Use
 
-You need KiCad 10 or newer, because its `kicad-cli` makes the drawings.
+You need KiCad, because its `kicad-cli` makes the drawings. Use KiCad 11; its nightly builds and release candidates are fine too. KiCad 10 works in part: unsaved changes do not show, and boards take longer to draw.
 
 ```sh
 tamra open                        # starts without a project, to choose one in the browser
@@ -46,7 +46,9 @@ Tamra redraws what you save, usually within two seconds, and only the sheets and
 
 "Open project" in the File menu, or Ctrl+O (⌘O), opens another project in the same window. It lists the folders of your computer and the KiCad projects in them, and takes a typed path. The projects opened last are in the File menu, behind the project's name, and on the start page. Every page of the same Tamra shows the same project; start a second Tamra to see two at once.
 
-The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu, where the light or dark theme is chosen too. In the sheet list, the up and down arrows go from sheet to sheet. "Keyboard shortcuts" in the Help menu lists the keys.
+The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu, where the light or dark theme is chosen too. The status bar names the versions of KiCad, `kicad-ai-mcp` and Freerouting that are on your computer. "About Tamra" in the Help menu lists them too, with their licences and those of the software in Tamra. Only KiCad is needed.
+
+In the sheet list, the up and down arrows go from sheet to sheet. "Keyboard shortcuts" in the Help menu lists the keys.
 
 Click a part, pin, wire, pad or track to pick it. The panel then shows what it is, lists its pins and nets, and has buttons that bring its counterpart into view on the PCB or on the right sheet. Parts and nets can also be found by name in the panel. A net is highlighted on the layers you have on. Escape clears the choice.
 

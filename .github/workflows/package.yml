@@ -85,6 +85,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-about@0.9.3
+      # Part of the program, for its About window, and of the archive.
+      - name: List the licences of the crates
+        run: cargo about generate --locked about.hbs -o frontend/dist/crates.md
       - name: Build
         env:
           # So that Windows needs no Visual C++ runtime.
@@ -106,13 +109,12 @@ jobs:
             Windows) cp "${built[0]}.exe" target/package/ ;;
             *) cp "${built[0]}" target/package/ ;;
           esac
-          cargo about generate --locked about.hbs -o target/package/crates.md
       - name: Package and try out
         env:
           PLATFORM: ${{ matrix.platform }}
         run: |
           program=$(ls target/package/tamra*)
-          python3 scripts/package.py --platform "$PLATFORM" --program "$program" --licences target/package/crates.md --out dist
+          python3 scripts/package.py --platform "$PLATFORM" --program "$program" --licences frontend/dist/crates.md --out dist
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}

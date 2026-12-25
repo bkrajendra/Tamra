@@ -90,6 +90,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/close", post(close))
         .route("/recent", get(recent))
         .route("/folders", get(folder))
+        .route("/tools/check", post(check_tools))
         .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -185,29 +186,43 @@ async fn project(Current(open): Current) -> Response {
     Json(open.state.view()).into_response()
 }
 
-/// What is open, now and after every change, as server-sent events.
+/// What is open and which tools there are, now and after every change, as server-sent events.
 async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
-    let mut opened = host.changes();
+    let (mut opened, tools) = (host.changes(), host.tools().changes());
     opened.mark_changed();
-    let events = futures_util::stream::unfold((opened, None), |(mut opened, mut changes)| async move {
-        let other = match &mut changes {
-            None => opened.changed().await,
-            Some(changes) => tokio::select! {
-                other = opened.changed() => other,
-                changed = watch::Receiver::<u64>::changed(changes) => {
-                    // Its sender goes with a project that is closed.
-                    if changed.is_err() { opened.changed().await } else { Ok(()) }
-                }
-            },
-        };
-        other.ok()?;
-        let open = opened.borrow_and_update().clone();
-        // Marked as seen before the view is made, so that a change in between is sent next.
-        changes = open.as_ref().map(|o| o.state.changes());
-        let event = SseEvent::default().json_data(HostView::of(open.as_deref()));
-        Some((event, (opened, changes)))
-    });
+    let events = futures_util::stream::unfold(
+        (host, opened, tools, None::<watch::Receiver<u64>>),
+        |(host, mut opened, mut tools, mut changes)| async move {
+            tokio::select! {
+                other = opened.changed() => other.ok()?,
+                other = tools.changed() => other.ok()?,
+                () = changed(changes.as_mut()) => {}
+            }
+            tools.mark_unchanged();
+            let open = opened.borrow_and_update().clone();
+            // Marked as seen before the view is made, so that a change in between is sent next.
+            changes = open.as_ref().map(|o| o.state.changes());
+            let event = SseEvent::default().json_data(HostView::of(&host, open.as_deref()));
+            Some((event, (host, opened, tools, changes)))
+        },
+    );
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()
+}
+
+/// Waits for the open project to change: for ever, if there is none or it is being closed.
+async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
+    if let Some(changes) = changes {
+        if changes.changed().await.is_ok() {
+            return;
+        }
+    }
+    std::future::pending().await
+}
+
+/// Looks for the tools again. What is found comes with the updates.
+async fn check_tools(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+    tokio::spawn(async move { host.tools().check().await });
+    StatusCode::ACCEPTED
 }
 
 #[derive(Deserialize)]
@@ -333,6 +348,11 @@ mod tests {
         let project = tamra_kicad::Project::locate(dir).unwrap();
         let loaded = project.load(&Default::default()).unwrap();
         Arc::new(State::new(project, &loaded))
+    }
+
+    async fn draw_with(state: Arc<State>, cli: PathBuf) {
+        let found = watch::Sender::new(Some(Arc::new(tamra_kicad::find(&[cli]).await)));
+        crate::render::keep_drawn(state, found.subscribe()).await
     }
 
     fn bridge() -> Bridge {
@@ -493,7 +513,7 @@ for n in $names; do echo "<svg xmlns='http://www.w3.org/2000/svg'><title>$n</tit
         let before = contents();
 
         let s = state();
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli));
         settled(&s).await;
         let view = serde_json::to_value(s.view()).unwrap();
         assert_eq!(view["exporter"]["version"], "11.0.0-rc1-389-g9ab32ac040");
@@ -584,7 +604,7 @@ exit 0
         let titled = |t: &str| on_disk.replacen("(layers", &format!("(title_block (title \"{t}\"))\n(layers"), 1);
 
         let s = opened(&project);
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli));
         let first = settled(&s).await;
         assert_eq!(first["board"]["unsaved"], false);
         post(&s, "/bridge/v1/attach", &[TOOL], attach()).await;
@@ -638,7 +658,7 @@ exit 0
 
         let s = opened(&project);
         let watcher = crate::watch::Watcher::new(&project);
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli));
         let first = settled(&s).await;
         let watched = s.clone();
         let watching = tokio::spawn(watcher.run(move || watched.files_changed()));
@@ -700,7 +720,7 @@ exit 0
         write_script(&cli, TITLES);
         let s = opened(&copied(dir.path()));
         assert!(s.view().board.details.is_none());
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli));
         let view = settled(&s).await;
         let read = async |section: &str| -> Value {
             let path = format!("/api/v1/details/{}", view[section]["details"].as_str().unwrap());
@@ -732,7 +752,7 @@ exit 0
         write_script(&cli, &script);
         let project = copied(dir.path());
         let s = opened(&project);
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli));
         let checking = tokio::spawn(crate::render::keep_checked(s.clone()));
         let first = settled(&s).await;
         assert_eq!(
@@ -809,7 +829,7 @@ for n in $names"#,
         write_script(&cli, &script);
         let project = copied(dir.path());
         let s = opened(&project);
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli.clone()]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli.clone()));
         let making = tokio::spawn(crate::render::keep_scene(s.clone()));
         let first = settled(&s).await;
         assert_eq!(
@@ -903,7 +923,7 @@ for n in $names"#,
         assert!(slow.contains("/go") && slow.contains("R1"));
         write_script(&cli, &slow);
         let s = opened(&copied(dir.path()));
-        let drawing = tokio::spawn(crate::render::keep_drawn(s.clone(), vec![cli]));
+        let drawing = tokio::spawn(draw_with(s.clone(), cli));
         let nets = |view: &Value| {
             let details = s.details(view["schematic"]["details"].as_str().unwrap()).unwrap();
             serde_json::from_str::<Value>(&details).unwrap()["nets"].clone()
@@ -929,7 +949,7 @@ for n in $names"#,
     async fn opens_another_project_and_keeps_the_open_one_when_it_cannot() {
         let host = Arc::new(Host::new(
             0,
-            vec!["/no/kicad-cli".into()],
+            crate::tools::Tools::nowhere(),
             crate::recent::Recent::nowhere(),
         ));
         let request = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {

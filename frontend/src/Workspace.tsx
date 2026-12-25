@@ -13,6 +13,7 @@ import {
   type SchematicDetails,
   type Section,
   type Status,
+  type Tools,
   type ViewBox,
 } from './api';
 import { BoardScene } from './BoardScene';
@@ -22,7 +23,7 @@ import type { Controls, Tool } from './controls';
 import { mm } from './facts';
 import { boxOf, type Box } from './geometry';
 import { Header } from './Header';
-import { About, Shortcuts } from './Help';
+import { Shortcuts } from './Help';
 import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
 import { FIRST_LOOK } from './look';
@@ -118,12 +119,13 @@ const isTyping = (target: EventTarget | null) =>
 interface Props {
   project: Project;
   path: string;
-  version: string;
+  tools: Tools;
+  onAbout: () => void;
   error: string | null;
   projects: Projects;
 }
 
-export function Workspace({ project, path, version, error, projects }: Props) {
+export function Workspace({ project, path, tools, onAbout, error, projects }: Props) {
   const { schematic, board } = project;
   const [view, setView] = useState<View>(schematic.status.state === 'absent' ? 'board' : 'schematic');
   const [sheetId, setSheetId] = useState<string | null>(null);
@@ -139,7 +141,7 @@ export function Workspace({ project, path, version, error, projects }: Props) {
   const [grid, setGrid] = useState(true);
   const [look, setLook] = useState(FIRST_LOOK);
   const [theme, setTheme] = useState<Theme>(savedTheme);
-  const [help, setHelp] = useState<'shortcuts' | 'about' | null>(null);
+  const [help, setHelp] = useState(false);
   const [cameras, setCameras] = useState<Record<string, Camera>>({});
   const [selection, setSelection] = useState<Selection | null>(null);
   /** Waits here until the view it is for is on screen. */
@@ -345,7 +347,8 @@ export function Workspace({ project, path, version, error, projects }: Props) {
     },
     findPart,
     clear: selection ? () => setSelection(null) : null,
-    onHelp: setHelp,
+    onHelp: () => setHelp(true),
+    onAbout,
   });
 
   const name = kind === 'board' ? 'DRC' : 'ERC';
@@ -376,7 +379,7 @@ export function Workspace({ project, path, version, error, projects }: Props) {
         onView={goToView}
         onFind={findPart}
         onActivity={() => openTab('activity')}
-        onHelp={() => setHelp('shortcuts')}
+        onHelp={() => setHelp(true)}
       />
 
       {showLeft && (
@@ -596,12 +599,12 @@ export function Workspace({ project, path, version, error, projects }: Props) {
             {checked}
           </button>
         }
-        exporter={project.exporter}
+        tools={tools}
+        onTools={onAbout}
         facts={facts.filter((f): f is string => Boolean(f))}
         showsPointer={view !== 'scene'}
       />
-      {help === 'shortcuts' && <Shortcuts onClose={() => setHelp(null)} />}
-      {help === 'about' && <About version={version} exporter={project.exporter} onClose={() => setHelp(null)} />}
+      {help && <Shortcuts onClose={() => setHelp(false)} />}
     </div>
   );
 }

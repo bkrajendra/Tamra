@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { About } from './About';
 import { closeProject, openProject, readRecent } from './api';
 import { OpenProject } from './OpenProject';
 import { besides } from './paths';
@@ -18,6 +19,7 @@ export interface Projects {
 
 export function App() {
   const { host, error } = useHost();
+  const [about, setAbout] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -67,12 +69,16 @@ export function App() {
           key={`${open.id} ${open.path}`}
           project={open.project}
           path={open.path}
-          version={host.version}
+          tools={host.tools}
+          onAbout={() => setAbout(true)}
           error={error}
           projects={projects}
         />
       ) : (
-        <Welcome recent={recent} opening={opening} onChoose={projects.choose} onOpen={projects.open} />
+        <Welcome recent={recent} opening={opening} onChoose={projects.choose} onOpen={projects.open} onAbout={() => setAbout(true)} />
+      )}
+      {about && (
+        <About version={host.version} build={host.build} tools={host.tools} onClose={() => setAbout(false)} />
       )}
       {choosing && (
         <OpenProject

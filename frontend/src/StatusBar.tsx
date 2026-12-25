@@ -1,21 +1,8 @@
 import { CircleAlert, Crosshair } from 'lucide-react';
 import type { ReactNode } from 'react';
-import type { Project } from './api';
+import type { Tools } from './api';
 import { usePointer } from './controls';
-
-/** KiCad's version without the part that only names the build. */
-const shortVersion = (version: string) => /^[\d.]+(?:-rc\d+)?/.exec(version)?.[0] ?? version;
-
-function Exporter({ exporter }: { exporter: Project['exporter'] }) {
-  switch (exporter.state) {
-    case 'searching':
-      return <span>Looking for KiCad…</span>;
-    case 'available':
-      return <span title={exporter.version}>{`${exporter.name} ${shortVersion(exporter.version)}`}</span>;
-    case 'missing':
-      return <span title={exporter.message}>KiCad unavailable</span>;
-  }
-}
+import { versionsOf } from './tools';
 
 function Pointer() {
   const at = usePointer();
@@ -33,12 +20,13 @@ interface Props {
   /** Takes the place of the check's result, because it says why the drawing may be wrong. */
   problem: string | null;
   check: ReactNode;
-  exporter: Project['exporter'];
+  tools: Tools;
+  onTools: () => void;
   facts: string[];
   showsPointer: boolean;
 }
 
-export function StatusBar({ problem, check, exporter, facts, showsPointer }: Props) {
+export function StatusBar({ problem, check, tools, onTools, facts, showsPointer }: Props) {
   return (
     <footer className="card">
       <span className="first" role="status">
@@ -51,7 +39,15 @@ export function StatusBar({ problem, check, exporter, facts, showsPointer }: Pro
           check
         )}
       </span>
-      <Exporter exporter={exporter} />
+      <span className="versions">
+        <button type="button" onClick={onTools}>
+          {versionsOf(tools).map(({ name, text, title }) => (
+            <span key={name} title={title}>
+              {text}
+            </span>
+          ))}
+        </button>
+      </span>
       {facts.map((fact) => (
         <span key={fact}>{fact}</span>
       ))}

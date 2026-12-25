@@ -64,9 +64,26 @@ export interface Layer {
 /** What Tamra has open. */
 export interface Host {
   version: string;
+  /** The commit it was built from. */
+  build: string | null;
+  tools: Tools;
   /** `id` is another one each time a project is opened. */
   open: { id: number; path: string; project: Project } | null;
 }
+
+/** The programs that Tamra works with. */
+export interface Tools {
+  checking: boolean;
+  kicad: Found;
+  kicadAi: Found;
+  freerouting: Found;
+  pcbparts: Found;
+}
+
+export type Found =
+  | { state: 'searching' }
+  | { state: 'missing'; message: string | null }
+  | { state: 'ready'; version: string | null; path: string | null; partial: boolean };
 
 /** A folder to choose a project in. */
 export interface Folder {
@@ -231,6 +248,13 @@ async function start(work: string): Promise<void> {
   const response = await fetch(`/api/v1/${work}`, { method: 'POST' });
   // 409: it is running already.
   if (!response.ok && response.status !== 409) throw new Error(`the server answered ${response.status}`);
+}
+
+/** A file that comes with the page. */
+export async function readText(path: string): Promise<string> {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`the server answered ${response.status}`);
+  return response.text();
 }
 
 /** Whether this browser may use Tamra: false when the address was opened without its key. */

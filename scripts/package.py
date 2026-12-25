@@ -42,7 +42,7 @@ def pack(platform, program, licences, out):
     return archive
 
 
-def try_out(archive, program_name):
+def try_out(archive, program_name, licences):
     # Tamra may still hold a file for a moment after it ended, which Windows does not let go.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         shutil.unpack_archive(archive, work)
@@ -58,6 +58,7 @@ def try_out(archive, program_name):
             assert scripts, "the page names no script"
             for script in scripts:
                 assert opener.open(address[1] + script, timeout=30).read(), f"{script} is empty"
+            assert opener.open(f"{address[1]}/crates.md", timeout=30).read() == licences.read_bytes(), "no licences"
             project = json.load(opener.open(f"{address[1]}/api/v1/project", timeout=30))
             assert project["name"] == "mixer" and len(project["board"]["items"]) > 1, project
         finally:
@@ -73,7 +74,7 @@ def main():
     parser.add_argument("--out", required=True, type=pathlib.Path)
     options = parser.parse_args()
     archive = pack(options.platform, options.program.resolve(), options.licences, options.out.resolve())
-    try_out(archive, options.program.name)
+    try_out(archive, options.program.name, options.licences)
     print(f"{archive} works")
 
 
