@@ -143,7 +143,7 @@ pub fn another_is_running() -> bool {
 pub struct Place {
     dir: PathBuf,
     /// Locked as long as it is open, so that a crash leaves nothing behind.
-    _lock: File,
+    lock: File,
 }
 
 impl Place {
@@ -158,7 +158,7 @@ impl Place {
         match lock.try_lock() {
             Ok(()) => {
                 HERE.store(true, Ordering::Relaxed);
-                Ok(Some(Self { dir, _lock: lock }))
+                Ok(Some(Self { dir, lock }))
             }
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
@@ -183,6 +183,8 @@ impl Drop for Place {
     fn drop(&mut self) {
         HERE.store(false, Ordering::Relaxed);
         let _ = std::fs::remove_file(address_file(&self.dir));
+        // Closing the file is not enough while a program that is being started still has it too.
+        let _ = self.lock.unlock();
     }
 }
 
@@ -221,6 +223,8 @@ mod tests {
         let token = "key".to_owned();
         place.announce(&Address { port, token }).unwrap();
         assert_eq!(running(dir.path()), None);
+        // As a program has it for a moment when it is started just then.
+        let _inherited = place.lock.try_clone().unwrap();
         drop(place);
         assert!(!address_file(dir.path()).exists());
         assert!(Place::take_in(dir.path().into()).unwrap().is_some());

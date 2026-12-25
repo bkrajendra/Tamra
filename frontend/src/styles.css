@@ -213,17 +213,12 @@ header .actions {
 .brand strong,
 .brand h1 {
   color: var(--accent);
-}
-
-.brand strong,
-.brand h1 {
   display: block;
   font-size: 20px;
   font-weight: 750;
   line-height: 1.1;
 }
 
-.brand small,
 .brand p {
   display: block;
   margin: 0;
@@ -257,25 +252,78 @@ header > .menu-place {
 }
 
 .views {
+  --step: 0;
+  position: relative;
   display: flex;
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 
-.views button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 118px;
-  height: 38px;
-  padding: 0 14px;
-  border-radius: calc(var(--radius) - 1px);
-  font-size: 14px;
-  font-weight: 550;
+.views[data-view='board'] {
+  --step: 1;
 }
 
-.views button[aria-pressed='true'],
+.views[data-view='scene'] {
+  --step: 2;
+}
+
+/* Slides below the view that is on. */
+.views::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  width: 56px;
+  background: var(--selected);
+  border-radius: calc(var(--radius) - 1px);
+  translate: calc(var(--step) * 100%);
+  transition: translate 0.25s ease;
+}
+
+.views button {
+  position: relative;
+  display: grid;
+  place-content: center;
+  width: 56px;
+  height: 38px;
+  border-radius: calc(var(--radius) - 1px);
+  transition: color 0.25s;
+}
+
+.views button[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.views .dot {
+  position: absolute;
+  inset: 6px 10px auto auto;
+}
+
+.tip {
+  position: absolute;
+  z-index: 10;
+  inset: calc(100% + 8px) auto auto 50%;
+  translate: -50%;
+  padding: 4px 10px;
+  background: var(--text);
+  color: var(--panel);
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.tip kbd {
+  margin-inline-start: 6px;
+  color: inherit;
+  opacity: 0.7;
+}
+
+:is(button:hover, button:focus-visible) > .tip {
+  opacity: 1;
+}
+
 .chips button[aria-pressed='true'],
 .row[aria-current],
 .row[aria-pressed='true'],
@@ -522,22 +570,80 @@ input[type='checkbox'] {
 
 /* Toolbar, tabs and the drawing */
 
+/* Lies over the drawing, which shows through. */
+.glass {
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--panel) 40%, transparent);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+  -webkit-backdrop-filter: blur(10px) saturate(1.5);
+  backdrop-filter: blur(10px) saturate(1.5);
+}
+
+.floating {
+  position: absolute;
+  z-index: 1;
+  transition:
+    opacity 0.2s,
+    translate 0.2s;
+}
+
+/*
+ * With a mouse, what floats goes away once the pointer has left the drawing. It comes back for the
+ * keyboard, and a touch screen, which has no pointer to come back with, always shows it.
+ */
+@media (hover: hover) {
+  .stage-area:not(:hover, :has(:focus-visible)) > .floating {
+    opacity: 0;
+    translate: 0 var(--away);
+    transition-delay: 0.3s;
+  }
+}
+
+.tools-button {
+  --away: -8px;
+  inset: 12px auto auto 12px;
+  display: flex;
+  align-items: flex-start;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border-radius: 22px;
+}
+
+.tools-button > .icon {
+  border-radius: 50%;
+  color: var(--accent);
+}
+
+.reveal {
+  display: grid;
+  grid-template-columns: 0fr;
+  transition: grid-template-columns 0.2s ease;
+}
+
+[data-open='true'] > .reveal {
+  grid-template-columns: 1fr;
+}
+
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  padding: 4px 6px;
+  min-width: 0;
+  max-height: 34px;
+  overflow: hidden;
+}
+
+[data-open='true'] .toolbar {
+  max-height: none;
+  padding-inline: 4px 6px;
 }
 
 .toolbar hr {
   height: 22px;
   margin: 0 6px;
   border: 0;
-  border-inline-start: 1px solid var(--line);
-}
-
-.toolbar .gap {
-  flex: 1;
+  border-inline-start: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
 }
 
 .segments {
@@ -586,6 +692,10 @@ main.card {
   font-weight: 550;
 }
 
+.tab .bar {
+  opacity: 0.5;
+}
+
 .tab .close {
   display: grid;
   margin: 0 6px 0 -6px;
@@ -622,44 +732,8 @@ main.card {
   min-height: 0;
 }
 
-.path {
-  position: absolute;
-  z-index: 1;
-  inset: 10px auto auto 10px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  max-width: calc(100% - 20px);
-  min-height: 32px;
-  padding: 4px 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  box-shadow: var(--shadow);
-}
-
-.path:empty {
-  display: none;
-}
-
-.path button {
-  padding: 2px 4px;
-  margin-inline-start: -4px;
-}
-
-.path button:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
-.path .slash {
-  margin: 0 8px;
-  color: var(--quiet);
-}
-
 .zoom {
-  position: absolute;
-  z-index: 1;
+  --away: 8px;
   inset: auto 14px 14px auto;
   display: flex;
   gap: 10px;
@@ -669,10 +743,7 @@ main.card {
   display: flex;
   align-items: center;
   padding: 2px;
-  background: var(--panel);
-  border: 1px solid var(--line);
   border-radius: 8px;
-  box-shadow: var(--shadow);
 }
 
 .percent {
@@ -821,6 +892,38 @@ main.message {
 }
 
 /* Lists */
+
+.ways {
+  display: grid;
+  gap: 6px;
+  padding: 4px 14px 10px;
+}
+
+.ways:empty {
+  display: none;
+}
+
+.button.go {
+  width: 100%;
+  padding: 6px 12px;
+  background: var(--tool);
+  border-color: color-mix(in srgb, var(--text) 14%, var(--tool));
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.button.go:hover {
+  background: color-mix(in srgb, var(--text) 8%, var(--tool));
+}
+
+.go span {
+  flex: 1;
+}
+
+.go svg {
+  flex: none;
+  color: light-dark(#5b3fa0, #c5b3f5);
+}
 
 .heading {
   display: flex;
@@ -1674,17 +1777,18 @@ a.button {
   .tool-list [data-state='searching'] .state {
     animation: none;
   }
+
+  .floating,
+  .reveal,
+  .views::before {
+    transition: none;
+  }
 }
 
 /* Smaller windows: the side panel goes below the drawing, then the names of things go. */
 @media (max-width: 1240px) {
-  header .brand small,
   footer > span:nth-of-type(n + 4):not(.pointer) {
     display: none;
-  }
-
-  .views button {
-    min-width: 0;
   }
 }
 
@@ -1703,7 +1807,7 @@ a.button {
     grid-template-columns: 220px minmax(0, 1fr);
   }
 
-  header .brand div {
+  header .brand strong {
     display: none;
   }
 }
@@ -1714,8 +1818,7 @@ a.button {
     grid-template-columns: 150px minmax(0, 1fr);
   }
 
-  .pointer,
-  .views svg {
+  .pointer {
     display: none;
   }
 
@@ -1723,8 +1826,9 @@ a.button {
     gap: 6px;
   }
 
+  .views::before,
   .views button {
-    padding: 0 8px;
+    width: 44px;
   }
 }
 
