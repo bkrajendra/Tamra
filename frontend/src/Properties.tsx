@@ -332,7 +332,7 @@ export function SceneProperties({ project: { scene, exporter } }: { project: Pro
         <button
           type="button"
           className="button"
-          disabled={making}
+          disabled={making || exporter.state !== 'available'}
           onClick={() =>
             void makeScene().then(
               () => setRefused(false),

@@ -15,6 +15,7 @@ use crate::bridge::{self, Bridge, Registered};
 use crate::folders::shown;
 use crate::recent::Recent;
 use crate::render::{self, State};
+use crate::settings::{Kept, Settings};
 use crate::tools::{Tools, ToolsView};
 use crate::watch::Watcher;
 
@@ -22,6 +23,7 @@ pub struct Host {
     port: u16,
     tools: Tools,
     recent: Recent,
+    settings: Kept,
     current: watch::Sender<Option<Arc<Open>>>,
     /// How many pages follow what is open.
     pages: watch::Sender<usize>,
@@ -64,6 +66,7 @@ pub struct HostView {
     /// The commit it was built from, where the build named it.
     build: Option<&'static str>,
     tools: ToolsView,
+    settings: Settings,
     open: Option<OpenView>,
 }
 
@@ -80,6 +83,7 @@ impl HostView {
             version: env!("CARGO_PKG_VERSION"),
             build: option_env!("GITHUB_SHA"),
             tools: host.tools.view(),
+            settings: host.settings.now(),
             open: open.map(|o| OpenView {
                 id: o.id,
                 path: o.path.clone(),
@@ -90,11 +94,13 @@ impl HostView {
 }
 
 impl Host {
-    pub fn new(port: u16, tools: Tools, recent: Recent) -> Self {
+    pub fn new(port: u16, tools: Tools, recent: Recent, settings: Kept) -> Self {
+        tools.choose_kicad(settings.now().kicad_cli);
         Self {
             port,
             tools,
             recent,
+            settings,
             current: watch::Sender::new(None),
             pages: watch::Sender::new(0),
             quit: Notify::new(),
@@ -106,7 +112,7 @@ impl Host {
     /// Shows a project that nothing works for.
     #[cfg(test)]
     pub fn showing(state: Arc<State>, bridge: Bridge) -> Arc<Self> {
-        let host = Self::new(0, Tools::nowhere(), Recent::nowhere());
+        let host = Self::new(0, Tools::nowhere(), Recent::nowhere(), Kept::nowhere());
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
             path: String::new(),
@@ -149,6 +155,10 @@ impl Host {
 
     pub fn recent(&self) -> &Recent {
         &self.recent
+    }
+
+    pub fn settings(&self) -> &Kept {
+        &self.settings
     }
 
     /// Opens the project that `path` belongs to. If it cannot be opened, the one before stays.

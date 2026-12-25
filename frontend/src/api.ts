@@ -67,9 +67,21 @@ export interface Host {
   /** The commit it was built from. */
   build: string | null;
   tools: Tools;
+  settings: Settings;
   /** `id` is another one each time a project is opened. */
   open: { id: number; path: string; project: Project } | null;
 }
+
+/** What the user chose. */
+export interface Settings {
+  /** The setup was finished or skipped. */
+  setupDone: boolean;
+  /** The kicad-cli to use before any that is found. */
+  kicadCli: string | null;
+}
+
+/** An AI assistant that an installer can set up. */
+export type Client = 'claudeCode' | 'claudeDesktop';
 
 /** The programs that Tamra works with. */
 export interface Tools {
@@ -78,6 +90,17 @@ export interface Tools {
   kicadAi: Found;
   freerouting: Found;
   pcbparts: Found;
+  /** Which assistants are on this computer. */
+  assistants: Record<Client, boolean>;
+  /** Whether kicad-ai-mcp reports its changes to Tamra. */
+  live: boolean;
+  /** The last installation since Tamra started. */
+  install: {
+    tool: 'kicadAi' | 'freerouting' | 'pcbparts';
+    state: 'running' | 'done' | 'failed';
+    message?: string;
+    log: string[];
+  } | null;
 }
 
 export type Found =
@@ -202,20 +225,46 @@ export interface BoardDetails {
   parts: Part[];
 }
 
+/** Where to read a drawing or the like of the open project. The sample board names files of the page. */
+const sourceOf = (kind: 'details' | 'assets' | 'scene', id: string) =>
+  id.startsWith('/') ? id : `/api/v1/${kind}/${encodeURIComponent(id)}`;
+
 export async function readDetails<T>(id: string): Promise<T> {
-  const response = await fetch(`/api/v1/details/${encodeURIComponent(id)}`);
+  const response = await fetch(sourceOf('details', id));
   if (!response.ok) throw new Error(`the server answered ${response.status}`);
   return (await response.json()) as T;
 }
 
 /** Opens another project in place of this one. Fails with the reason, in words. */
-export async function openProject(path: string): Promise<void> {
-  const response = await fetch('/api/v1/open', {
+export const openProject = (path: string) => send('open', { path });
+
+/** What is left out stays as it is. An empty `kicadCli` stands for none. */
+export const changeSettings = (change: Partial<{ setupDone: boolean; kicadCli: string }>) => send('settings', change);
+
+/** Starts an installation. How it goes comes with the tools. */
+export const installTool = (
+  wanted: { tool: 'kicadAi'; clients: Client[] } | { tool: 'freerouting' | 'pcbparts' },
+) => send('tools/install', wanted);
+
+/** Whether kicad-ai-mcp reports its changes to Tamra. */
+export const setLive = (on: boolean) => send('tools/live', { on });
+
+/** Looks for the tools again. */
+export const checkTools = () => start('tools/check');
+
+/** Fails with the reason, in words. */
+async function send(what: string, body: unknown): Promise<void> {
+  const response = await fetch(`/api/v1/${what}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ path }),
+    body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error(await reason(response));
+}
+
+/** A board to look at without KiCad. */
+export async function readSample(): Promise<Project> {
+  return JSON.parse(await readText('/sample/project.json')) as Project;
 }
 
 export const closeProject = () => fetch('/api/v1/close', { method: 'POST' });
@@ -266,6 +315,6 @@ export async function isSignedIn(): Promise<boolean> {
   return response.status !== 401;
 }
 
-export const sceneUrl = (id: string) => `/api/v1/scene/${encodeURIComponent(id)}`;
+export const sceneUrl = (id: string) => sourceOf('scene', id);
 
-export const assetUrl = (id: string) => `/api/v1/assets/${encodeURIComponent(id)}`;
+export const assetUrl = (id: string) => sourceOf('assets', id);

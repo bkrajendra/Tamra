@@ -12,10 +12,17 @@ use serde_json::Value;
 use tamra_kicad::{Freerouting, KicadInstall, Search};
 use tokio::sync::{watch, Mutex};
 
+use crate::install::{self, Tool, Wanted};
+use crate::json;
+
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
+/// How much of what an installer writes is kept.
+const LOG_LINES: usize = 200;
 
 pub struct Tools {
     configured: Vec<PathBuf>,
+    /// The user's choice in the settings.
+    chosen: std::sync::Mutex<Option<PathBuf>>,
     places: Places,
     view: watch::Sender<ToolsView>,
     /// `None` until KiCad has been looked for.
@@ -32,6 +39,35 @@ pub struct ToolsView {
     freerouting: Found,
     /// An online service, so this is about whether Claude Code has its address.
     pcbparts: Found,
+    assistants: Assistants,
+    /// Whether `kicad-ai-mcp` reports its changes to Tamra.
+    live: bool,
+    /// The last one since Tamra started.
+    install: Option<Installing>,
+}
+
+/// The AI assistants on this machine that an installer can set up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Assistants {
+    claude_code: bool,
+    claude_desktop: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct Installing {
+    tool: Tool,
+    #[serde(flatten)]
+    outcome: Outcome,
+    log: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+enum Outcome {
+    Running,
+    Done,
+    Failed { message: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +106,7 @@ struct Places {
     kicad_ai: Vec<PathBuf>,
     kicad_ai_config: Option<PathBuf>,
     claude_config: Option<PathBuf>,
+    claude_desktop: Option<PathBuf>,
 }
 
 impl Places {
@@ -92,6 +129,14 @@ impl Places {
                 .chain(std::env::split_paths(&path).map(|dir| dir.join(&program)))
                 .collect(),
             kicad_ai_config: var("THINGSVU_CONFIG").or_else(|| data.map(|d| d.join("config.json"))),
+            claude_desktop: if cfg!(windows) {
+                var("APPDATA")
+            } else if cfg!(target_os = "macos") {
+                home.as_ref().map(|h| h.join("Library/Application Support"))
+            } else {
+                var("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config")))
+            }
+            .map(|d| d.join("Claude")),
             claude_config: var("CLAUDE_CONFIG_DIR").or(home).map(|d| d.join(".claude.json")),
         }
     }
@@ -112,6 +157,7 @@ impl Tools {
     fn looking_in(configured: Vec<PathBuf>, places: Places) -> Self {
         Self {
             configured,
+            chosen: Default::default(),
             places,
             view: watch::Sender::new(ToolsView {
                 checking: false,
@@ -119,6 +165,9 @@ impl Tools {
                 kicad_ai: Found::Searching,
                 freerouting: Found::Searching,
                 pcbparts: Found::Searching,
+                assistants: Assistants::default(),
+                live: false,
+                install: None,
             }),
             kicad: watch::Sender::new(None),
             checking: Mutex::new(()),
@@ -141,13 +190,13 @@ impl Tools {
     /// Looks for all of them. Each is known as soon as it has answered; until then, what was known
     /// before stays.
     pub async fn check(&self) {
-        let Ok(_one_at_a_time) = self.checking.try_lock() else {
-            return;
-        };
+        let _one_at_a_time = self.checking.lock().await;
         self.view.send_modify(|v| v.checking = true);
         tokio::join!(
             async {
-                let search = tamra_kicad::find(&self.configured).await;
+                let chosen = self.chosen.lock().unwrap().clone();
+                let preferred: Vec<_> = self.configured.iter().cloned().chain(chosen).collect();
+                let search = tamra_kicad::find(&preferred).await;
                 let found = kicad(&search);
                 self.view.send_modify(|v| v.kicad = found);
                 self.kicad.send_replace(Some(Arc::new(search)));
@@ -157,27 +206,120 @@ impl Tools {
                 self.view.send_modify(|v| v.kicad_ai = found);
             },
             async {
-                let (freerouting, pcbparts) = self.read_settings().await;
+                let (freerouting, pcbparts, live, assistants) = self.read_settings().await;
                 self.view.send_modify(|v| {
                     v.freerouting = freerouting;
                     v.pcbparts = pcbparts;
+                    v.live = live;
+                    v.assistants = assistants;
                 });
             }
         );
         self.view.send_modify(|v| v.checking = false);
     }
 
-    async fn read_settings(&self) -> (Found, Found) {
+    /// The `kicad-cli` to try before searching, from the next check on.
+    pub fn choose_kicad(&self, cli: Option<PathBuf>) {
+        *self.chosen.lock().unwrap() = cli;
+    }
+
+    /// Begins an installation. `false` if one is running.
+    pub fn begin_install(&self, wanted: &Wanted) -> bool {
+        self.view.send_if_modified(|v| {
+            let running = v.install.as_ref().is_some_and(|i| i.outcome == Outcome::Running);
+            if !running {
+                v.install = Some(Installing {
+                    tool: wanted.tool(),
+                    outcome: Outcome::Running,
+                    log: vec![],
+                });
+            }
+            !running
+        })
+    }
+
+    /// Does what was begun, and looks for the tools again.
+    pub async fn finish_install(&self, wanted: Wanted) {
+        let replace = matches!(self.view.borrow().freerouting, Found::Ready { .. });
+        let say = |line: String| {
+            tracing::info!(line, "installing");
+            self.change_install(|i| {
+                if i.log.len() == LOG_LINES {
+                    i.log.remove(0);
+                }
+                i.log.push(line);
+            });
+        };
+        let mut result = install::install(&wanted, replace, &say).await;
+        if result.is_ok() && wanted.tool() == Tool::KicadAi {
+            result = self.report_unless_chosen().await;
+        }
+        self.check().await;
+        self.change_install(|i| {
+            i.outcome = match result {
+                Ok(()) => Outcome::Done,
+                Err(message) => {
+                    tracing::warn!(message, "the installation failed");
+                    Outcome::Failed { message }
+                }
+            }
+        });
+    }
+
+    fn change_install(&self, change: impl FnOnce(&mut Installing)) {
+        self.view.send_modify(|v| {
+            if let Some(install) = &mut v.install {
+                change(install);
+            }
+        });
+    }
+
+    /// A new installation reports its changes to Tamra, unless the user decided about that before.
+    async fn report_unless_chosen(&self) -> Result<(), String> {
+        let config = self.places.kicad_ai_config.as_deref().and_then(json::read::<Value>);
+        if config.is_some_and(|c| c.get("viewer").is_some()) {
+            return Ok(());
+        }
+        self.set_live(true).await
+    }
+
+    /// Sets whether `kicad-ai-mcp` reports its changes to Tamra. It reads that when it starts.
+    pub async fn set_live(&self, on: bool) -> Result<(), String> {
+        let file = self
+            .places
+            .kicad_ai_config
+            .clone()
+            .ok_or("There is no place for its settings.")?;
+        let write = move || {
+            let mut config = match json::read(&file) {
+                Some(Value::Object(config)) => config,
+                None if !file.exists() => Default::default(),
+                _ => return Err(format!("{} could not be read, so it was not changed.", file.display())),
+            };
+            config.insert("viewer".to_owned(), on.into());
+            json::write(&file, &config).map_err(|e| format!("{} could not be written: {e}", file.display()))
+        };
+        tokio::task::spawn_blocking(write).await.map_err(|e| e.to_string())??;
+        self.view.send_modify(|v| v.live = on);
+        Ok(())
+    }
+
+    async fn read_settings(&self) -> (Found, Found, bool, Assistants) {
         let places = self.places.clone();
         let read = move || {
             (
                 freerouting(places.kicad_ai_config.as_deref()),
                 pcbparts(places.claude_config.as_deref()),
+                reports(places.kicad_ai_config.as_deref()),
+                Assistants {
+                    claude_code: install::claude_code().is_some(),
+                    claude_desktop: places.claude_desktop.is_some_and(|d| d.is_dir()),
+                },
             )
         };
         tokio::task::spawn_blocking(read)
             .await
-            .unwrap_or_else(|_| (Found::missing(), Found::missing()))
+            .unwrap_or_else(|_| (Found::missing(), Found::missing(), false, Assistants::default()))
     }
 }
 
@@ -251,10 +393,15 @@ fn freerouting(config: Option<&Path>) -> Found {
         return Found::missing();
     };
     let noted = config
-        .and_then(read_json)
+        .and_then(json::read::<Value>)
         .and_then(|c| Some(c.get("freeroutingVersion")?.as_str()?.to_owned()));
     let version = noted.or_else(|| version_in_path(&router.program));
     Found::at(&router.program, version)
+}
+
+fn reports(config: Option<&Path>) -> bool {
+    let config: Option<Value> = config.and_then(json::read);
+    config.is_some_and(|c| c.get("viewer") == Some(&Value::Bool(true)))
 }
 
 /// As in `freerouting-2.6.0.jar`, or a folder named like that.
@@ -270,7 +417,7 @@ fn version_in_path(path: &Path) -> Option<String> {
 
 /// Whether Claude Code has the service, for every project or for one.
 fn pcbparts(claude: Option<&Path>) -> Found {
-    let config = claude.and_then(read_json).unwrap_or_default();
+    let config = claude.and_then(json::read::<Value>).unwrap_or_default();
     let has = |of: &Value| {
         let servers = of.get("mcpServers").and_then(Value::as_object);
         let mut addresses = servers
@@ -293,12 +440,6 @@ fn pcbparts(claude: Option<&Path>) -> Found {
     } else {
         Found::missing()
     }
-}
-
-/// Windows PowerShell writes a byte-order mark before the text.
-fn read_json(file: &Path) -> Option<Value> {
-    let text = std::fs::read_to_string(file).ok()?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
 
 #[cfg(test)]
@@ -345,6 +486,41 @@ mod tests {
         let project =
             r#"{"projects":{"/x":{"mcpServers":{"parts":{"type":"http","url":"https://pcbparts.dev/mcp"}}}}}"#;
         assert!(matches!(pcbparts(Some(&file("b.json", project))), Found::Ready { .. }));
+    }
+
+    #[tokio::test]
+    async fn changes_only_whether_changes_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.json");
+        let places = Places {
+            kicad_ai_config: Some(file.clone()),
+            ..Default::default()
+        };
+        let tools = Tools::looking_in(vec![], places);
+        std::fs::write(&file, r#"{"freerouting":"/x","viewer":false}"#).unwrap();
+        tools.report_unless_chosen().await.unwrap();
+        assert!(!reports(Some(&file)));
+        tools.set_live(true).await.unwrap();
+        assert!(reports(Some(&file)) && tools.view().live);
+        assert_eq!(json::read::<Value>(&file).unwrap()["freerouting"], "/x");
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(tools.set_live(false).await.is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ not json");
+        std::fs::remove_file(&file).unwrap();
+        tools.report_unless_chosen().await.unwrap();
+        assert!(reports(Some(&file)));
+    }
+
+    #[test]
+    fn installs_one_at_a_time() {
+        let tools = Tools::nowhere();
+        assert!(tools.begin_install(&Wanted::Freerouting));
+        assert!(!tools.begin_install(&Wanted::Pcbparts));
+        let view = serde_json::to_value(tools.view()).unwrap();
+        assert_eq!(view["install"]["tool"], "freerouting");
+        assert_eq!(view["install"]["state"], "running");
+        tools.change_install(|i| i.outcome = Outcome::Done);
+        assert!(tools.begin_install(&Wanted::Pcbparts));
     }
 
     fn json(fields: &[(&str, &str)]) -> Value {

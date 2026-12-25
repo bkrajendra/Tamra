@@ -71,6 +71,10 @@ export function About({ version, build, tools, onClose }: Props) {
           These are separate programs by their own authors and are not part of Tamra. Tamra is not affiliated with or
           endorsed by the KiCad project.
         </p>
+        <p className="quiet">
+          The sample board is pic_programmer from KiCad’s demos, by the KiCad developers and contributors, under{' '}
+          <Link to="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</Link>. Its 3D view was simplified.
+        </p>
       </div>
       <div className="buttons">
         <button type="button" className="button" onClick={() => setLicences(true)}>

@@ -27,6 +27,8 @@ use tokio::sync::watch;
 use crate::bridge;
 use crate::folders::{self, Folder};
 use crate::host::{Host, HostView, Open};
+use crate::install::Wanted;
+use crate::settings::Change;
 
 #[derive(RustEmbed)]
 #[folder = "../../frontend/dist"]
@@ -92,6 +94,9 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/folders", get(folder))
         .route("/quit", post(quit))
         .route("/tools/check", post(check_tools))
+        .route("/tools/install", post(install))
+        .route("/tools/live", post(set_live))
+        .route("/settings", post(change_settings))
         .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -163,10 +168,18 @@ async fn web(uri: Uri) -> Response {
 }
 
 fn embedded(path: &str) -> Response {
-    match Web::get(path) {
+    let kind = mime_guess::from_path(path).first_or_octet_stream().to_string();
+    if let Some(file) = Web::get(path) {
+        return ([(header::CONTENT_TYPE, kind)], Body::from(file.data)).into_response();
+    }
+    // The sample board is kept packed, and every browser can unpack it.
+    match Web::get(&format!("{path}.gz")) {
         Some(file) => {
-            let kind = mime_guess::from_path(path).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, kind.to_string())], Body::from(file.data)).into_response()
+            let headers = [
+                (header::CONTENT_TYPE, kind),
+                (header::CONTENT_ENCODING, "gzip".to_owned()),
+            ];
+            (headers, Body::from(file.data)).into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -189,22 +202,24 @@ async fn project(Current(open): Current) -> Response {
 
 /// What is open and which tools there are, now and after every change, as server-sent events.
 async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
-    let (mut opened, tools) = (host.changes(), host.tools().changes());
+    let (mut opened, tools, settings) = (host.changes(), host.tools().changes(), host.settings().changes());
     opened.mark_changed();
     let events = futures_util::stream::unfold(
-        (host.page(), opened, tools, None::<watch::Receiver<u64>>),
-        |(page, mut opened, mut tools, mut changes)| async move {
+        (host.page(), opened, tools, settings, None::<watch::Receiver<u64>>),
+        |(page, mut opened, mut tools, mut settings, mut changes)| async move {
             tokio::select! {
                 other = opened.changed() => other.ok()?,
                 other = tools.changed() => other.ok()?,
+                other = settings.changed() => other.ok()?,
                 () = changed(changes.as_mut()) => {}
             }
             tools.mark_unchanged();
+            settings.mark_unchanged();
             let open = opened.borrow_and_update().clone();
             // Marked as seen before the view is made, so that a change in between is sent next.
             changes = open.as_ref().map(|o| o.state.changes());
             let event = SseEvent::default().json_data(HostView::of(&page.0, open.as_deref()));
-            Some((event, (page, opened, tools, changes)))
+            Some((event, (page, opened, tools, settings, changes)))
         },
     );
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()
@@ -236,6 +251,42 @@ async fn check_tools(Shared(host): Shared<Arc<Host>>) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
+/// Installs one of the tools. How it goes comes with the updates.
+async fn install(Shared(host): Shared<Arc<Host>>, Json(wanted): Json<Wanted>) -> StatusCode {
+    if !host.tools().begin_install(&wanted) {
+        return StatusCode::CONFLICT;
+    }
+    tokio::spawn(async move { host.tools().finish_install(wanted).await });
+    StatusCode::ACCEPTED
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+async fn set_live(Shared(host): Shared<Arc<Host>>, Json(switch): Json<Switch>) -> Response {
+    done(host.tools().set_live(switch.on).await)
+}
+
+async fn change_settings(Shared(host): Shared<Arc<Host>>, Json(change): Json<Change>) -> Response {
+    let before = host.settings().now().kicad_cli;
+    let result = host.settings().change(change);
+    let chosen = host.settings().now().kicad_cli;
+    if chosen != before {
+        host.tools().choose_kicad(chosen);
+        tokio::spawn(async move { host.tools().check().await });
+    }
+    done(result)
+}
+
+fn done(result: Result<(), String>) -> Response {
+    match result {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => refused(message),
+    }
+}
+
 #[derive(Deserialize)]
 struct Place {
     path: PathBuf,
@@ -245,10 +296,7 @@ struct Place {
 async fn open(Shared(host): Shared<Arc<Host>>, Json(place): Json<Place>) -> Response {
     // Goes on when the page that asked is gone, so that no project is left half open.
     let opening = tokio::spawn(async move { host.open(&place.path).await });
-    match opening.await.unwrap_or_else(|e| Err(e.to_string())) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(message) => refused(message),
-    }
+    done(opening.await.unwrap_or_else(|e| Err(e.to_string())))
 }
 
 async fn close(Shared(host): Shared<Arc<Host>>) -> StatusCode {
@@ -963,6 +1011,7 @@ for n in $names"#,
             0,
             crate::tools::Tools::nowhere(),
             crate::recent::Recent::nowhere(),
+            crate::settings::Kept::nowhere(),
         ));
         let request = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {
             let mut request = Request::builder().method(method).uri(path).header("host", HOST);
