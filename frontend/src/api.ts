@@ -68,6 +68,7 @@ export interface Host {
   build: string | null;
   tools: Tools;
   settings: Settings;
+  update: NewVersion;
   /** `id` is another one each time a project is opened. */
   open: { id: number; path: string; project: Project } | null;
 }
@@ -78,7 +79,16 @@ export interface Settings {
   setupDone: boolean;
   /** The kicad-cli to use before any that is found. */
   kicadCli: string | null;
+  /** Look for a new version once a day. */
+  checkUpdates: boolean;
 }
+
+/** Tamra's own updates. */
+export type NewVersion =
+  | { state: 'off' | 'unknown' | 'checking' | 'newest' }
+  | { state: 'available' | 'updated'; version: string }
+  | { state: 'working'; version: string; step: string }
+  | { state: 'failed'; message: string };
 
 /** An AI assistant that an installer can set up. */
 export type Client = 'claudeCode' | 'claudeDesktop';
@@ -239,7 +249,7 @@ export async function readDetails<T>(id: string): Promise<T> {
 export const openProject = (path: string) => send('open', { path });
 
 /** What is left out stays as it is. An empty `kicadCli` stands for none. */
-export const changeSettings = (change: Partial<{ setupDone: boolean; kicadCli: string }>) => send('settings', change);
+export const changeSettings = (change: Partial<{ setupDone: boolean; kicadCli: string; checkUpdates: boolean }>) => send('settings', change);
 
 /** Starts an installation. How it goes comes with the tools. */
 export const installTool = (
@@ -248,6 +258,11 @@ export const installTool = (
 
 /** Whether kicad-ai-mcp reports its changes to Tamra. */
 export const setLive = (on: boolean) => send('tools/live', { on });
+
+/** Puts the newest version in the place of this one, which then starts again. */
+export const startUpdate = () => send('update', {});
+
+export const lookForUpdate = () => start('update/check');
 
 /** Looks for the tools again. */
 export const checkTools = () => start('tools/check');

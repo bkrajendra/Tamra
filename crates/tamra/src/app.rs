@@ -8,7 +8,8 @@ use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -71,7 +72,7 @@ pub fn show() -> std::io::Result<()> {
     let address = match running(&dir) {
         Some(address) => address,
         None => {
-            start()?;
+            start(&std::env::current_exe()?, false)?;
             let started = Instant::now();
             loop {
                 if let Some(address) = running(&dir) {
@@ -95,10 +96,12 @@ pub fn show() -> std::io::Result<()> {
     Ok(())
 }
 
-fn start() -> std::io::Result<()> {
-    let mut command = Command::new(std::env::current_exe()?);
+/// Starts a Tamra in the background. With `resume` it goes on where one ended for an update.
+pub fn start(program: &Path, resume: bool) -> std::io::Result<Child> {
+    let mut command = Command::new(program);
     command
         .arg("background")
+        .args(resume.then_some("--resume"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -113,7 +116,27 @@ fn start() -> std::io::Result<()> {
             DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
         );
     }
-    command.spawn().map(drop)
+    command.spawn()
+}
+
+/// Whether a Tamra answers there before the time is over, or `alive` tells that it ended.
+pub fn wait_for(address: &Address, limit: Duration, alive: &mut dyn FnMut() -> bool) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < limit && alive() {
+        if address.answers() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Whether this process has the [`Place`].
+static HERE: AtomicBool = AtomicBool::new(false);
+
+pub fn another_is_running() -> bool {
+    let taken = || Place::take().is_ok_and(|place| place.is_none());
+    !HERE.load(Ordering::Relaxed) && taken()
 }
 
 /// The place of the one Tamra in the background. It is given up when dropped.
@@ -133,7 +156,10 @@ impl Place {
         create_private_dir(&dir)?;
         let lock = File::create(dir.join("app.lock"))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(Self { dir, _lock: lock })),
+            Ok(()) => {
+                HERE.store(true, Ordering::Relaxed);
+                Ok(Some(Self { dir, _lock: lock }))
+            }
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
@@ -155,6 +181,7 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
+        HERE.store(false, Ordering::Relaxed);
         let _ = std::fs::remove_file(address_file(&self.dir));
     }
 }

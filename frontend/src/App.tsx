@@ -6,6 +6,7 @@ import { besides } from './paths';
 import { SettingsDialog } from './SettingsDialog';
 import { Setup, Splash } from './Setup';
 import { TOOLS } from './tools';
+import { UpdateNotice } from './Updates';
 import { useHost } from './useHost';
 import { Welcome } from './Welcome';
 import { Workspace } from './Workspace';
@@ -116,7 +117,8 @@ export function App() {
           onAbout={() => setAbout(true)}
         />
       )}
-      {settings && <SettingsDialog tools={tools} settings={host.settings} onClose={() => setSettings(false)} />}
+      {!settings && <UpdateNotice update={host.update} />}
+      {settings && <SettingsDialog host={host} onClose={() => setSettings(false)} />}
       {about && (
         <About version={host.version} build={host.build} tools={tools} onClose={() => setAbout(false)} />
       )}

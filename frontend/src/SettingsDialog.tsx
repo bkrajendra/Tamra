@@ -1,19 +1,21 @@
-import type { Settings, Tools } from './api';
+import type { Host } from './api';
 import { Dialog } from './Dialog';
 import { ToolList } from './ToolList';
+import { UpdateSettings } from './Updates';
 
 interface Props {
-  tools: Tools;
-  settings: Settings;
+  host: Host;
   onClose: () => void;
 }
 
-export function SettingsDialog({ tools, settings, onClose }: Props) {
+export function SettingsDialog({ host, onClose }: Props) {
   return (
     <Dialog title="Settings" className="settings" onClose={onClose}>
       <div className="scroll">
         <h3>Tools</h3>
-        <ToolList tools={tools} settings={settings} />
+        <ToolList tools={host.tools} settings={host.settings} />
+        <h3>Updates</h3>
+        <UpdateSettings version={host.version} update={host.update} settings={host.settings} />
       </div>
     </Dialog>
   );

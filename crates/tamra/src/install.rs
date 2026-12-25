@@ -3,15 +3,13 @@
 //! installer of thingsvu-tools, from the package of its newest release. KiCad is not installed by
 //! Tamra; it has its own installer.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
+
+use crate::fetch::{self, command, download, run, search_path, Say};
 
 const RELEASES: &str = "https://github.com/bkrajendra/thingsvu-tools/releases";
 const SUMS: &str = "SHA256SUMS.txt";
@@ -93,7 +91,7 @@ impl Wanted {
 }
 
 /// Does the work, and tells `say` each line that a program writes meanwhile.
-pub async fn install(wanted: &Wanted, replace: bool, say: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+pub async fn install(wanted: &Wanted, replace: bool, say: Say<'_>) -> Result<(), String> {
     let work = async {
         if *wanted == Wanted::Pcbparts {
             return add_parts_service(say).await;
@@ -112,32 +110,27 @@ pub async fn install(wanted: &Wanted, replace: bool, say: &(dyn Fn(String) + Syn
 }
 
 /// Gets the newest package, checks it and unpacks it. Returns the folder with the installer.
-async fn fetch_package(dir: &Path, say: &(dyn Fn(String) + Sync)) -> Result<PathBuf, String> {
+async fn fetch_package(dir: &Path, say: Say<'_>) -> Result<PathBuf, String> {
     say("Looking for the newest thingsvu-tools".to_owned());
-    let sums = dir.join(SUMS);
-    download(&format!("{RELEASES}/latest/download/{SUMS}"), &sums, say).await?;
-    let sums = std::fs::read_to_string(&sums).map_err(|e| e.to_string())?;
+    let address = format!("{RELEASES}/latest/download/{SUMS}");
+    let sums = if fetch::keys().is_empty() {
+        let sums = dir.join(SUMS);
+        download(&address, &sums, say).await?;
+        std::fs::read_to_string(&sums).map_err(|e| e.to_string())?
+    } else {
+        fetch::signed(&address, dir, say).await?
+    };
     let package = Package::in_sums(&sums, platform()).ok_or("The newest release has no package for this computer.")?;
 
     say(format!("Downloading thingsvu-tools {}", package.version));
     let archive = dir.join(&package.name);
     let address = format!("{RELEASES}/download/v{}/{}", package.version, package.name);
     download(&address, &archive, say).await?;
-    let file = archive.clone();
-    let sum = tokio::task::spawn_blocking(move || sha256(&file))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    if sum != package.sum {
-        return Err("The download does not match its published checksum, so it was not used.".to_owned());
-    }
+    fetch::check(&archive, &package.sum).await?;
     say("The checksum is right".to_owned());
 
     let files = dir.join("files");
-    std::fs::create_dir(&files).map_err(|e| e.to_string())?;
-    let mut unpack = system("tar");
-    unpack.arg("-xf").arg(&archive).arg("-C").arg(&files);
-    run(unpack, say).await?;
+    fetch::unpack(&archive, &files, say).await?;
     // The archives for macOS and Linux hold one folder, and the one for Windows may hold the files.
     let inner = std::fs::read_dir(&files)
         .map_err(|e| e.to_string())?
@@ -190,40 +183,6 @@ impl Package {
     }
 }
 
-fn sha256(file: &Path) -> std::io::Result<String> {
-    let mut hash = Sha256::new();
-    std::io::copy(&mut std::fs::File::open(file)?, &mut hash)?;
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// `curl` and `tar` come with Windows 10, macOS and nearly every Linux.
-async fn download(address: &str, to: &Path, say: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let mut curl = system("curl");
-    curl.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https"])
-        .args(["--retry", "2", "--connect-timeout", "20", "-o"])
-        .arg(to)
-        .arg(address);
-    run(curl, say).await.map_err(|e| format!("The download failed. {e}"))
-}
-
-/// A program of the system. On Windows, others with the same name often come first, such as Git's
-/// `tar`, which cannot read a zip file.
-fn system(name: &str) -> Command {
-    let root = std::env::var_os("SystemRoot").filter(|_| cfg!(windows));
-    command(match root {
-        Some(root) => PathBuf::from(root).join("System32").join(name).with_extension("exe"),
-        None => PathBuf::from(name),
-    })
-}
-
-fn command(program: impl AsRef<Path>) -> Command {
-    let mut command = Command::new(program.as_ref());
-    command.env("PATH", search_path());
-    #[cfg(windows)]
-    command.creation_flags(crate::tools::NO_WINDOW);
-    command
-}
-
 fn installer(package: &Path, arguments: &[String]) -> Command {
     let script = package.join(INSTALLER);
     if cfg!(windows) {
@@ -247,7 +206,7 @@ fn installer(package: &Path, arguments: &[String]) -> Command {
     shell
 }
 
-async fn add_parts_service(say: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+async fn add_parts_service(say: Say<'_>) -> Result<(), String> {
     let claude = claude_code().ok_or("Claude Code was not found.")?;
     let mut add = command(claude);
     add.args(["mcp", "add", "--scope", "user", "--transport", "http"])
@@ -265,63 +224,6 @@ pub fn claude_code() -> Option<PathBuf> {
     std::env::split_paths(&search_path())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|p| p.is_file())
-}
-
-/// The places to look for programs in. A program that is started from an icon on macOS or Linux does
-/// not get the ones that the user's shell adds.
-fn search_path() -> OsString {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
-    let own = [".local/bin", ".claude/local", ".npm-global/bin"];
-    let own = home.iter().flat_map(|home| own.iter().map(move |p| home.join(p)));
-    let shared = ["/opt/homebrew/bin", "/usr/local/bin"];
-    let shared = shared.iter().filter(|_| cfg!(unix)).map(PathBuf::from);
-    let all: Vec<_> = std::env::split_paths(&path).chain(own).chain(shared).collect();
-    std::env::join_paths(all).unwrap_or(path)
-}
-
-/// Runs a program to its end. What it wrote last tells why it failed.
-async fn run(mut command: Command, say: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let name = command.as_std().get_program().to_string_lossy().into_owned();
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("{name} could not be started: {e}"))?;
-    let last = std::sync::Mutex::new(String::new());
-    let tell = |line: String| {
-        last.lock().unwrap().clone_from(&line);
-        say(line);
-    };
-    let (out, err) = (child.stdout.take(), child.stderr.take());
-    let (_, _, status) = tokio::join!(lines(out, &tell), lines(err, &tell), child.wait());
-    let status = status.map_err(|e| e.to_string())?;
-    if status.success() {
-        return Ok(());
-    }
-    let last = last.into_inner().unwrap();
-    let last = last.trim_start_matches("ERROR: ");
-    Err(if last.is_empty() {
-        format!("{name} ended with {status}.")
-    } else {
-        last.to_owned()
-    })
-}
-
-async fn lines(from: Option<impl AsyncRead + Unpin>, tell: &(dyn Fn(String) + Sync)) {
-    let Some(from) = from else { return };
-    let mut from = BufReader::new(from);
-    let mut line = Vec::new();
-    // Not as text at once: Windows programs may write in another encoding.
-    while from.read_until(b'\n', &mut line).await.is_ok_and(|n| n > 0) {
-        let text = String::from_utf8_lossy(&line).trim().to_owned();
-        line.clear();
-        if !text.is_empty() {
-            tell(text);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -364,23 +266,5 @@ mod tests {
             arguments(Wanted::Freerouting, true),
             "--freerouting-only --download-freerouting"
         );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn tells_what_a_program_wrote_and_why_it_failed() {
-        let told = std::sync::Mutex::new(vec![]);
-        let say = |line| told.lock().unwrap().push(line);
-        let shell = |script: &str| {
-            let mut shell = command("sh");
-            shell.args(["-c", script]);
-            shell
-        };
-        run(shell("echo one; echo; echo two"), &say).await.unwrap();
-        assert_eq!(*told.lock().unwrap(), ["one", "two"]);
-        let failed = run(shell("echo 'ERROR: no room' >&2; exit 3"), &say).await;
-        assert_eq!(failed.unwrap_err(), "no room");
-        assert!(run(shell("exit 3"), &say).await.unwrap_err().contains('3'));
-        assert!(run(command("/no/such"), &say).await.is_err());
     }
 }

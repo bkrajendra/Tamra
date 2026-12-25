@@ -97,6 +97,8 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/tools/install", post(install))
         .route("/tools/live", post(set_live))
         .route("/settings", post(change_settings))
+        .route("/update", post(update))
+        .route("/update/check", post(look_for_update))
         .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -202,24 +204,31 @@ async fn project(Current(open): Current) -> Response {
 
 /// What is open and which tools there are, now and after every change, as server-sent events.
 async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
-    let (mut opened, tools, settings) = (host.changes(), host.tools().changes(), host.settings().changes());
+    let mut opened = host.changes();
+    let (tools, settings, news) = (
+        host.tools().changes(),
+        host.settings().changes(),
+        host.updates().changes(),
+    );
     opened.mark_changed();
     let events = futures_util::stream::unfold(
-        (host.page(), opened, tools, settings, None::<watch::Receiver<u64>>),
-        |(page, mut opened, mut tools, mut settings, mut changes)| async move {
+        (host.page(), opened, tools, settings, news, None::<watch::Receiver<u64>>),
+        |(page, mut opened, mut tools, mut settings, mut news, mut changes)| async move {
             tokio::select! {
                 other = opened.changed() => other.ok()?,
                 other = tools.changed() => other.ok()?,
                 other = settings.changed() => other.ok()?,
+                other = news.changed() => other.ok()?,
                 () = changed(changes.as_mut()) => {}
             }
             tools.mark_unchanged();
             settings.mark_unchanged();
+            news.mark_unchanged();
             let open = opened.borrow_and_update().clone();
             // Marked as seen before the view is made, so that a change in between is sent next.
             changes = open.as_ref().map(|o| o.state.changes());
             let event = SseEvent::default().json_data(HostView::of(&page.0, open.as_deref()));
-            Some((event, (page, opened, tools, settings, changes)))
+            Some((event, (page, opened, tools, settings, news, changes)))
         },
     );
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()
@@ -278,6 +287,20 @@ async fn change_settings(Shared(host): Shared<Arc<Host>>, Json(change): Json<Cha
         tokio::spawn(async move { host.tools().check().await });
     }
     done(result)
+}
+
+/// Puts the newest version in the place of this one. How it goes comes with the updates.
+async fn update(Shared(host): Shared<Arc<Host>>) -> Response {
+    if host.tools().is_installing() {
+        return refused("Wait until the installation is done.".to_owned());
+    }
+    tokio::spawn(async move { host.updates().update().await });
+    StatusCode::ACCEPTED.into_response()
+}
+
+async fn look_for_update(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+    tokio::spawn(async move { host.updates().look(true).await });
+    StatusCode::ACCEPTED
 }
 
 fn done(result: Result<(), String>) -> Response {
@@ -1012,6 +1035,7 @@ for n in $names"#,
             crate::tools::Tools::nowhere(),
             crate::recent::Recent::nowhere(),
             crate::settings::Kept::nowhere(),
+            crate::update::Updates::off(),
         ));
         let request = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {
             let mut request = Request::builder().method(method).uri(path).header("host", HOST);
