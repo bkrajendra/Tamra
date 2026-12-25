@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/bkrajendra/Tamra/main/docs/logo.svg" alt="Tamra logo: a copper leaf with circuit board tracks for veins" width="140">
+<img src="https://raw.githubusercontent.com/bkrajendra/Tamra/main/docs/logo.svg" alt="Tamra logo: a leaf with circuit board tracks for veins, on a board with its layers below" width="140">
 
 # Tamra
 

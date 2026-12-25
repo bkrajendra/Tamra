@@ -210,7 +210,6 @@ header .actions {
   gap: 8px;
 }
 
-.logo,
 .brand strong,
 .brand h1 {
   color: var(--accent);

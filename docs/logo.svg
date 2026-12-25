@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Tamra: a copper leaf with circuit board tracks for veins">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Tamra: a leaf with circuit board tracks for veins, on a board with its layers below">
   <defs>
     <linearGradient id="copper" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#e8a06f"/>
@@ -6,10 +6,15 @@
       <stop offset="1" stop-color="#7d3a17"/>
     </linearGradient>
   </defs>
-  <path d="M26 102 11 117" stroke="#a8572a" stroke-width="8" stroke-linecap="round"/>
-  <path d="M118 10C60 4 6 42 23 105 86 122 124 68 118 10Z" fill="url(#copper)"/>
-  <g fill="none" stroke="#fff1e4" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M26 102 86 42"/><circle cx="91" cy="37" r="7"/>
-    <path d="M50 78V56"/><circle cx="50" cy="49" r="7"/>
+  <rect x="13" y="3" width="102" height="98" rx="20" fill="url(#copper)"/>
+  <path d="M13 91a20 20 0 0 0 20 12h62a20 20 0 0 0 20-12v2a20 20 0 0 1-20 20H33a20 20 0 0 1-20-20z" fill="#b8622f"/>
+  <path d="M13 103a20 20 0 0 0 20 12h62a20 20 0 0 0 20-12v2a20 20 0 0 1-20 20H33a20 20 0 0 1-20-20z" fill="#7d3a17"/>
+  <g transform="translate(23 11) scale(.64)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 102 11 117" stroke="#fff1e4" stroke-width="9"/>
+    <path d="M118 10C60 4 6 42 23 105 86 122 124 68 118 10Z" fill="#fff1e4"/>
+    <g fill="none" stroke="#a8481c" stroke-width="8">
+      <path d="M26 102 86 42"/><circle cx="91" cy="37" r="7"/>
+      <path d="M50 78V56"/><circle cx="50" cy="49" r="7"/>
+    </g>
   </g>
 </svg>
