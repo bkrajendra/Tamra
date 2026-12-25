@@ -239,7 +239,7 @@ pub fn what_it_shows(svg: &[u8]) -> [&[u8]; 2] {
 /// Runs `cli` directly, never through a shell, and returns what it said. The process is ended at the time limit, or when the
 /// future is dropped.
 pub(crate) async fn run(cli: &Path, args: &[OsString], limit: Duration) -> Result<String, String> {
-    let output = tokio::process::Command::new(cli)
+    let output = tokio::process::Command::new(kicad_cli_runner::launch_path(cli))
         .args(args)
         .stdin(Stdio::null())
         .kill_on_drop(true)
