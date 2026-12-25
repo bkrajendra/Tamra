@@ -160,16 +160,14 @@ jobs:
       - name: Get the certificate ready
         if: needs.version.outputs.signed == 'true'
         env:
-          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          KEY: ${{ secrets.NOTARY_KEY }}
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
-          [[ -n $CERTIFICATE && -n $PASSWORD && -n $KEY ]] || { echo "::error::the environment 'release' lacks MACOS_CERTIFICATE, MACOS_CERTIFICATE_PASSWORD or NOTARY_KEY"; exit 1; }
+          [[ -n $CERTIFICATE && -n $PASSWORD ]] || { echo "::error::the environment 'release' lacks APPLE_CERTIFICATE or APPLE_CERTIFICATE_PASSWORD"; exit 1; }
           umask 077
           keychain=$RUNNER_TEMP/tamra.keychain-db
           own=$(uuidgen)
           printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/tamra.p12"
-          printf '%s\n' "$KEY" > "$RUNNER_TEMP/notary.p8"
           security create-keychain -p "$own" "$keychain"
           security set-keychain-settings -lut 7200 "$keychain"
           security unlock-keychain -p "$own" "$keychain"
@@ -178,20 +176,20 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$own" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
           identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*) \([0-9A-F]*\) "Developer ID Application.*/\1/p' | head -n 1)
-          [[ -n $identity ]] || { echo "::error::MACOS_CERTIFICATE holds no valid Developer ID Application certificate with its key"; exit 1; }
+          [[ -n $identity ]] || { echo "::error::APPLE_CERTIFICATE holds no valid Developer ID Application certificate with its key"; exit 1; }
           echo "IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Package and try out
         env:
-          NOTARY_KEY: ${{ runner.temp }}/notary.p8
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           chmod 755 target/package/tamra
           python3 scripts/package.py --platform macos-universal --program target/package/tamra --out dist --identity "${IDENTITY:--}"
       - name: Remove the certificate
         if: always() && needs.version.outputs.signed == 'true'
         run: |
-          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/tamra.p12"
+          rm -f "$RUNNER_TEMP/tamra.p12"
           security delete-keychain "$RUNNER_TEMP/tamra.keychain-db" || true
       - uses: actions/upload-artifact@v7
         with:

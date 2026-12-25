@@ -8,8 +8,8 @@ The web interface has to be built, with cargo-about's list of the crates in fron
 Everything is unpacked or installed again, and that tamra has to show the test project. KiCad is not
 needed for that. This takes Python 3.12 or newer.
 
-On macOS this makes Tamra.app. `--identity` names the certificate to sign it with. With NOTARY_KEY
-(the path of the key), NOTARY_KEY_ID and NOTARY_ISSUER_ID set, Apple also notarises it.
+On macOS this makes Tamra.app. `--identity` names the certificate to sign it with. Apple then also
+notarises it, for the account in APPLE_ID, APPLE_PASSWORD (an app-specific one) and APPLE_TEAM_ID.
 """
 
 import argparse
@@ -114,11 +114,12 @@ def for_macos(program, folder, out, options):
 
 
 def notarise(sent, ticket_for):
-    key = ["--key", os.environ["NOTARY_KEY"], "--key-id", os.environ["NOTARY_KEY_ID"], "--issuer", os.environ["NOTARY_ISSUER_ID"]]
-    submit = ["xcrun", "notarytool", "submit", sent, *key, "--wait", "--timeout", "45m", "--output-format", "json"]
+    names = {"--apple-id": "APPLE_ID", "--password": "APPLE_PASSWORD", "--team-id": "APPLE_TEAM_ID"}
+    account = [part for option, name in names.items() for part in (option, os.environ[name])]
+    submit = ["xcrun", "notarytool", "submit", sent, *account, "--wait", "--timeout", "45m", "--output-format", "json"]
     answer = json.loads(run(*submit, stdout=subprocess.PIPE).stdout)
     if answer.get("status") != "Accepted":
-        run("xcrun", "notarytool", "log", answer["id"], *key)
+        run("xcrun", "notarytool", "log", answer["id"], *account)
         raise SystemExit(f"Apple did not notarise {sent.name}: {answer.get('status')}")
     run("xcrun", "stapler", "staple", ticket_for)
 
