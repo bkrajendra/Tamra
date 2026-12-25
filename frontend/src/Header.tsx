@@ -1,4 +1,4 @@
-import { ChevronDown, CircleQuestionMark, Menu as MenuIcon, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, CircleQuestionMark, Menu as MenuIcon, PanelRight, Search, Sparkles } from 'lucide-react';
 import type { Projects } from './App';
 import type { Project } from './api';
 import { Logo } from './Logo';
@@ -20,6 +20,8 @@ interface Props {
   freshOf: Record<View, Freshness | null>;
   showLeft: boolean;
   onLeft: () => void;
+  showRight: boolean;
+  onRight: () => void;
   onView: (view: View) => void;
   onFind: () => void;
   onActivity: () => void;
@@ -27,7 +29,7 @@ interface Props {
 }
 
 export function Header(props: Props) {
-  const { project, path, projects, view, freshOf, showLeft } = props;
+  const { project, path, projects, view, freshOf, showLeft, showRight } = props;
   const { connection } = project.live;
   return (
     <header>
@@ -43,26 +45,24 @@ export function Header(props: Props) {
       </button>
       <div className="brand">
         <Logo />
-        <div>
-          <strong>Tamra</strong>
-          <small>AI-EDA Platform</small>
-        </div>
+        <strong>Tamra</strong>
       </div>
       <MenuButton label="Project" className="project" items={projectItems(projects, path)} onOpen={projects.refresh}>
         <span title={path}>{project.name}</span>
         <ChevronDown size={18} aria-hidden="true" />
       </MenuButton>
-      <nav className="views" aria-label="Views">
-        {VIEWS.map(({ id, label, Icon }) => {
-          const fresh = freshOf[id];
+      <nav className="views" aria-label="Views" data-view={view}>
+        {VIEWS.map(({ id, label, Icon }, i) => {
+          // The view that is shown has its own label over the drawing.
+          const fresh = id !== view && id !== 'scene' && freshOf[id]?.state !== 'saved' ? freshOf[id] : null;
+          const name = fresh ? `${label}: ${fresh.label}` : label;
           return (
-            <button key={id} type="button" aria-pressed={view === id} onClick={() => props.onView(id)}>
-              <Icon size={18} aria-hidden="true" />
-              {label}
-              {/* The view that is shown has its own label over the drawing. */}
-              {id !== view && id !== 'scene' && fresh && fresh.state !== 'saved' && (
-                <span className="dot" data-state={fresh.state} role="img" aria-label={fresh.label} title={fresh.label} />
-              )}
+            <button key={id} type="button" aria-label={name} aria-pressed={view === id} onClick={() => props.onView(id)}>
+              <Icon size={20} aria-hidden="true" />
+              {fresh && <span className="dot" data-state={fresh.state} />}
+              <span className="tip" aria-hidden="true">
+                {name} <kbd>{i + 1}</kbd>
+              </span>
             </button>
           );
         })}
@@ -84,6 +84,16 @@ export function Header(props: Props) {
         </button>
         <button type="button" className="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={props.onHelp}>
           <CircleQuestionMark size={20} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="icon"
+          aria-label="Side panel"
+          title="Show or hide the side panel"
+          aria-expanded={showRight}
+          onClick={props.onRight}
+        >
+          <PanelRight size={20} aria-hidden="true" />
         </button>
       </div>
     </header>

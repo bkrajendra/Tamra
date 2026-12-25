@@ -1,4 +1,4 @@
-import { Cpu, Waypoints, X } from 'lucide-react';
+import { ArrowRight, Cpu, Spline, Waypoints, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Part, Pin, Sheet } from './api';
 import { facts, mm, partName, Rows, type Row } from './facts';
@@ -57,6 +57,20 @@ function Jump({ children, onClick }: { children: ReactNode; onClick: () => void 
   );
 }
 
+/** Goes to the picked part or net in one of the views. */
+function Go({ to, children, onClick }: { to: 'schematic' | 'board'; children: ReactNode; onClick: () => void }) {
+  const Icon = to === 'board' ? Cpu : Spline;
+  return (
+    <li>
+      <button type="button" className="button go" onClick={onClick}>
+        <Icon size={16} aria-hidden="true" />
+        <span>{children}</span>
+        <ArrowRight size={16} aria-hidden="true" />
+      </button>
+    </li>
+  );
+}
+
 function PartFacts(props: Props) {
   const { selection, net, view, documents, sheets, onSelect, onShow } = props;
   const { symbols, footprints } = found(props);
@@ -73,17 +87,17 @@ function PartFacts(props: Props) {
     <>
       {pin && <Rows rows={pinFacts(pin, net)} />}
       {parts[0] && <Rows rows={facts(parts[0])} />}
-      <ul>
+      <ul className="ways">
         {symbols.map(({ sheet, part }) => (
-          <Jump key={sheet + part.id} onClick={() => onShow({ view: 'schematic', sheet, box: partBox(part), room: 5 })}>
+          <Go key={sheet + part.id} to="schematic" onClick={() => onShow({ view: 'schematic', sheet, box: partBox(part), room: 5 })}>
             Show {partName(part)} on sheet {nameOf(sheet)}
-          </Jump>
+          </Go>
         ))}
         {footprints.length === 1 &&
           footprints.map((part) => (
-            <Jump key={part.id} onClick={() => onShow({ view: 'board', box: partBox(part), room: 5 })}>
+            <Go key={part.id} to="board" onClick={() => onShow({ view: 'board', box: partBox(part), room: 5 })}>
               Show {partName(part)} on the PCB
-            </Jump>
+            </Go>
           ))}
       </ul>
       {footprints.length > 1 && <p className="quiet">More than one footprint is linked to this symbol.</p>}
@@ -159,16 +173,16 @@ function NetFacts({ name, documents: { schematic, board }, sheets, onSelect, onS
           ]}
         />
       )}
-      <ul>
+      <ul className="ways">
         {on.map(({ sheet, box }) => (
-          <Jump key={sheet.id} onClick={() => onShow({ view: 'schematic', sheet: sheet.id, box, room: 1.4 })}>
+          <Go key={sheet.id} to="schematic" onClick={() => onShow({ view: 'schematic', sheet: sheet.id, box, room: 1.4 })}>
             Show on sheet {sheet.name}
-          </Jump>
+          </Go>
         ))}
         {board && onBoard >= 0 && (
-          <Jump onClick={() => onShow({ view: 'board', box: netBoxOnBoard(board, onBoard), room: 1.4 })}>
+          <Go to="board" onClick={() => onShow({ view: 'board', box: netBoxOnBoard(board, onBoard), room: 1.4 })}>
             Show on the PCB
-          </Jump>
+          </Go>
         )}
       </ul>
       {schematic && on.length === 0 && <p className="quiet">The schematic has no net of this name.</p>}

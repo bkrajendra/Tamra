@@ -39,6 +39,7 @@ interface Means {
   onScreen: boolean;
   left: Part & { name: string };
   right: Part;
+  tools: Part;
   grid: Part;
   fullScreen: () => void;
   theme: { now: Theme; set: (theme: Theme) => void };
@@ -81,6 +82,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
         '-',
         toggle(`${m.left.name} panel`, m.left, { shortcut: shortcut('B') }),
         toggle('Side panel', m.right),
+        toggle('Floating tools', m.tools),
         toggle('Grid', m.grid, { disabled: m.view !== 'schematic' }),
         '-',
         { heading: 'Theme' },

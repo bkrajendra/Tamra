@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Point } from './api';
+import { readCookie, writeCookie } from './cookie';
 
 /** What the toolbar and the menus can do with the view that is on screen. */
 export interface Controls {
@@ -18,6 +19,12 @@ export const ZOOM_OUT = 0.8;
 
 /** Select picks what is clicked, and pan only moves the drawing. Dragging moves it in both. */
 export type Tool = 'select' | 'pan';
+
+const TOOLS_COOKIE = 'tamra_tools';
+
+/** Whether the tools button floats over the drawing. */
+export const savedToolsShown = () => readCookie(TOOLS_COOKIE) !== 'hidden';
+export const saveToolsShown = (shown: boolean) => writeCookie(TOOLS_COOKIE, shown ? 'shown' : 'hidden');
 
 /** Where the pointer is over the drawing. Kept apart, so that only the status bar follows it. */
 let pointer: Point | null = null;
