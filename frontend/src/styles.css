@@ -883,7 +883,7 @@ main.message {
   border-radius: 8px;
 }
 
-/* On an update the last scene stays until the new one is there, so the words lie over it. */
+/* On an update the last scene stays until the new one is there, so a problem's words lie over it. */
 .scene,
 .stage {
   position: absolute;
@@ -899,6 +899,89 @@ main.message {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+/* While the board in 3D is made. It has the background of the 3D view, which it then uncovers. */
+.scene-loading {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9cqmin;
+  overflow: hidden;
+}
+
+.scene-loading[data-done='true'] {
+  pointer-events: none;
+  animation: leave 0.5s ease-out both;
+}
+
+.films {
+  --gap: 7cqmin;
+  position: relative;
+  width: min(46cqi, 46cqb * var(--ratio), 420px, 420px * var(--ratio));
+  aspect-ratio: var(--ratio);
+  transform-style: preserve-3d;
+  transform: rotateX(56deg) rotateZ(-32deg);
+}
+
+.films > div {
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--color) 75%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color) var(--tint, 14%), transparent);
+  translate: 0 0 calc((var(--at) - 2) * var(--gap));
+  animation:
+    show 0.5s calc(0.15s + var(--at) * 0.12s) ease-out backwards,
+    stack 2.2s calc(0.8s + var(--at) * 0.08s) cubic-bezier(0.65, 0, 0.35, 1) infinite alternate;
+}
+
+/* So that together they look like a board. */
+.films > [data-kind='board'],
+.films > [data-kind='soldermask'] {
+  --tint: 60%;
+}
+
+/* The drawing gives the shape, and the layer its colour. */
+.films span {
+  position: absolute;
+  inset: 0;
+  background: var(--color);
+  mask-size: 100% 100%;
+}
+
+/* Words over the 3D view, whose background can be any. */
+.scene .message .card,
+.scene-loading .card {
+  padding: 10px 18px;
+  text-align: center;
+}
+
+.scene-loading .card p {
+  margin: 2px 0 0;
+  color: var(--quiet);
+}
+
+@keyframes stack {
+  to {
+    translate: 0 0 calc((var(--at) - 2) * 2px);
+  }
+}
+
+@keyframes show {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
 }
 
 /* Lists */
@@ -1784,6 +1867,7 @@ a.button {
 @media (prefers-reduced-motion: reduce) {
   .splash,
   .turning,
+  .films > div,
   .tool-list [data-state='searching'] .state {
     animation: none;
   }
