@@ -106,10 +106,8 @@ pub fn system(name: &str) -> Command {
 }
 
 pub fn command(program: impl AsRef<Path>) -> Command {
-    let mut command = Command::new(program.as_ref());
+    let mut command = tamra_kicad::command(program.as_ref());
     command.env("PATH", search_path());
-    #[cfg(windows)]
-    command.creation_flags(crate::tools::NO_WINDOW);
     command
 }
 
