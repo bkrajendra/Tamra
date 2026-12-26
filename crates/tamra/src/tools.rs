@@ -363,10 +363,8 @@ async fn kicad_ai(candidates: &[PathBuf]) -> Found {
 
 /// Asks with `--version`, which answers "name version" on either stream.
 async fn version_of(program: &Path) -> Result<String, String> {
-    let mut command = tokio::process::Command::new(program);
+    let mut command = tamra_kicad::command(program);
     command.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(NO_WINDOW);
     let out = tokio::time::timeout(ANSWER_LIMIT, command.output())
         .await
         .map_err(|_| "no answer in time".to_owned())?
@@ -378,10 +376,6 @@ async fn version_of(program: &Path) -> Result<String, String> {
         .map(str::to_owned)
         .ok_or_else(|| "it named no version".to_owned())
 }
-
-/// Keeps a console window from flashing up for each program that is started.
-#[cfg(windows)]
-pub const NO_WINDOW: u32 = 0x0800_0000;
 
 fn is_version(word: &str) -> bool {
     let core = word.split(['-', '+']).next().unwrap_or_default();
