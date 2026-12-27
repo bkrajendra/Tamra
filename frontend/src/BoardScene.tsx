@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type Ref } from 'react';
 import { makeScene, type Project } from './api';
 import type { Controls } from './controls';
 import type { Look } from './look';
+import { SceneLoading } from './SceneLoading';
 
 // The 3D library is large, so it is only read when it is needed.
 const Scene = lazy(() => import('./Scene'));
@@ -20,6 +21,9 @@ const isDue = ({ scene, board }: Project) =>
 export function BoardScene({ project, look, controls }: { project: Project; look: Look; controls: Ref<Controls> }) {
   const { scene, board, exporter } = project;
   const [refused, setRefused] = useState(false);
+  /** The 3D view is on screen, or says why it cannot be. */
+  const [settled, setSettled] = useState(false);
+  const [covered, setCovered] = useState(true);
   const due = isDue(project) && exporter.state === 'available';
   const ask = () =>
     makeScene().then(
@@ -30,29 +34,38 @@ export function BoardScene({ project, look, controls }: { project: Project; look
     if (due) void ask();
   }, [due]);
 
-  if (scene.shown) {
-    return (
-      <Suspense fallback={<p className="message">Opening the 3D view…</p>}>
-        <Scene asset={scene.shown.asset} look={look} controls={controls} />
-      </Suspense>
-    );
-  }
-  if (exporter.state === 'missing') return <p className="message">{exporter.message}</p>;
-  if (board.status.state === 'failed') return <p className="message">{board.status.message}</p>;
   const failed = !scene.making && (refused ? 'The 3D export could not be started.' : scene.failed?.message);
-  if (!failed) {
-    return (
-      <p className="message" role="status">
-        KiCad is making the 3D view. This can take a minute.
-      </p>
-    );
+  if (!scene.shown) {
+    if (exporter.state === 'missing') return <p className="message">{exporter.message}</p>;
+    if (board.status.state === 'failed') return <p className="message">{board.status.message}</p>;
+    if (failed) {
+      return (
+        <div className="message" role="alert">
+          <p>{failed}</p>
+          <button type="button" className="button" onClick={ask}>
+            Try again
+          </button>
+        </div>
+      );
+    }
   }
   return (
-    <div className="message" role="alert">
-      <p>{failed}</p>
-      <button type="button" className="button" onClick={ask}>
-        Try again
-      </button>
-    </div>
+    <>
+      {scene.shown && (
+        <Suspense>
+          <Scene asset={scene.shown.asset} look={look} controls={controls} onSettled={() => setSettled(true)} />
+        </Suspense>
+      )}
+      {covered && (
+        <SceneLoading
+          board={board}
+          look={look}
+          message={scene.shown ? 'Opening the 3D view' : 'KiCad is making the 3D view'}
+          hint={scene.shown ? undefined : 'This can take a minute.'}
+          done={settled}
+          onGone={() => setCovered(false)}
+        />
+      )}
+    </>
   );
 }

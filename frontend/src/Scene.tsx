@@ -218,12 +218,19 @@ function stage(frame: HTMLElement): Stage {
   };
 }
 
+interface Props {
+  asset: string;
+  look: Look;
+  controls: Ref<Controls>;
+  /** The board is there, or a problem is told in its place. */
+  onSettled: () => void;
+}
+
 /** The board in 3D, to turn with the pointer. */
-export default function Scene({ asset, look, controls }: { asset: string; look: Look; controls: Ref<Controls> }) {
+export default function Scene({ asset, look, controls, onSettled }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState<Stage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [reading, setReading] = useState(true);
   useImperativeHandle(
     controls,
     () => ({
@@ -241,6 +248,7 @@ export default function Scene({ asset, look, controls }: { asset: string; look: 
       made = stage(frame.current);
     } catch {
       setProblem('This browser cannot show 3D: WebGL is off or missing.');
+      onSettled();
       return;
     }
     setOn(made);
@@ -258,12 +266,12 @@ export default function Scene({ asset, look, controls }: { asset: string; look: 
         if (done) return free(scene);
         on.show(joined(scene, parser));
         setProblem(null);
-        setReading(false);
+        onSettled();
       },
       () => {
         if (done) return;
         setProblem('The 3D file could not be read.');
-        setReading(false);
+        onSettled();
       },
     );
     return () => {
@@ -273,9 +281,9 @@ export default function Scene({ asset, look, controls }: { asset: string; look: 
   return (
     <div className="scene">
       <div ref={frame} className="stage" role="img" aria-label="Board in 3D" />
-      {(problem ?? (reading ? 'Reading the 3D file…' : null)) && (
-        <p className="message" role={problem ? 'alert' : 'status'}>
-          {problem ?? 'Reading the 3D file…'}
+      {problem && (
+        <p className="message" role="alert">
+          <span className="card">{problem}</span>
         </p>
       )}
     </div>
