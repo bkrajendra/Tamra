@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Mutex, Notify};
 
 use crate::app::{self, Address};
-use crate::bridge::state_dir;
+use crate::bridge::{create_private_dir, state_dir};
 use crate::fetch::{self, Say};
 use crate::json;
 use crate::settings::Settings;
@@ -562,10 +562,18 @@ fn last_look() -> Option<Duration> {
 
 fn note_look(version: &str) {
     if let Some(file) = look_file() {
-        if let Err(error) = std::fs::write(&file, version) {
+        if let Err(error) = note_in(&file, version) {
             tracing::warn!(file = %file.display(), %error, "could not note the time");
         }
     }
+}
+
+/// At the first start, the folder is not there yet.
+fn note_in(file: &Path, version: &str) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        create_private_dir(dir)?;
+    }
+    std::fs::write(file, version)
 }
 
 #[cfg(test)]
@@ -578,6 +586,14 @@ mod tests {
         assert!(!is_newer(env!("CARGO_PKG_VERSION")));
         assert!(!is_newer("0.0.9") && !is_newer("999.0.0-rc.1") && !is_newer("999.0") && !is_newer(""));
         assert!(numbers("0.10.0") > numbers("0.9.9"));
+    }
+
+    #[test]
+    fn notes_the_time_at_the_first_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state/tamra/looked-for-updates");
+        note_in(&file, "0.1.0").unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "0.1.0");
     }
 
     #[test]

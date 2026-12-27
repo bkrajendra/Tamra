@@ -1,0 +1,3 @@
+[[disallowed-methods]]
+path = "tokio::process::Command::new"
+reason = "opens a console window on Windows; use tamra_kicad::command"
