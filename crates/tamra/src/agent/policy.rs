@@ -17,6 +17,8 @@ pub enum Verdict {
 
 const ONLY_LOOKS: &str = "This conversation may only look at the project.";
 const AS_TEXT: &str = "KiCad files are not edited as text. Use the tools of kicad-ai-mcp.";
+const SAVE_FIRST: &str =
+    "Save the schematic and the board first (sch_save, pcb_save), because this is about the saved files.";
 const CHECKPOINT_FIRST: &str =
     "Make a checkpoint of the project first (checkpoint_create) and wait for it. Then try this again.";
 
@@ -110,6 +112,12 @@ const READING: &[&str] = &[
 pub fn decide(access: Access, design: &Design, tool: &Tool) -> Verdict {
     if tool.kind == Kind::Write && tool.files.iter().any(|file| is_design(file)) {
         return Verdict::Refuse(AS_TEXT);
+    }
+    // Its result is kept with the files, and would be taken for theirs.
+    let about_files =
+        tool.name == "pcb_fab_package" || (tool.name == "design_readiness" && tool.input["record"] == true);
+    if tool.kind == Kind::Mcp(KICAD.to_owned()) && about_files && !design.unsaved().is_empty() {
+        return Verdict::Refuse(SAVE_FIRST);
     }
     let harmless = match &tool.kind {
         Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| is_inside(design.dir(), file)),
@@ -217,6 +225,21 @@ mod tests {
             assert_eq!(of(Access::Edit, kind.clone(), name), Verdict::Ask, "{name}");
             assert_eq!(of(Access::Look, kind, name), Verdict::Refuse(ONLY_LOOKS), "{name}");
         }
+    }
+
+    #[test]
+    fn what_is_recorded_is_about_saved_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut design = Design::new(dir.path().to_owned());
+        let review = |record: bool| call("design_readiness", json!({ "session_id": "s", "record": record }));
+        let package = call("pcb_fab_package", json!({ "session": "b" }));
+        design.open("s", &dir.path().join("a.kicad_sch"));
+        assert_eq!(decide(Access::Ask, &design, &review(true)), Verdict::Run);
+        assert_eq!(decide(Access::Ask, &design, &package), Verdict::Ask);
+        design.did("sch_apply_plan", json!({ "session": "s" }), json!({}));
+        assert_eq!(decide(Access::Ask, &design, &review(false)), Verdict::Run);
+        assert_eq!(decide(Access::Ask, &design, &review(true)), Verdict::Refuse(SAVE_FIRST));
+        assert_eq!(decide(Access::Edit, &design, &package), Verdict::Refuse(SAVE_FIRST));
     }
 
     #[test]

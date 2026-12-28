@@ -14,6 +14,7 @@ use tokio::task::JoinSet;
 
 use crate::agent::{self, Manager, Use};
 use crate::bridge::{self, Bridge, Registered};
+use crate::flow::{self, Flow};
 use crate::folders::shown;
 use crate::recent::Recent;
 use crate::render::{self, State};
@@ -45,6 +46,7 @@ pub struct Open {
     id: u64,
     path: String,
     pub state: Arc<State>,
+    pub flow: Arc<Flow>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
 }
@@ -87,6 +89,7 @@ struct OpenView {
     id: u64,
     path: String,
     project: ProjectView,
+    flow: flow::View,
 }
 
 impl HostView {
@@ -98,10 +101,14 @@ impl HostView {
             settings: host.settings.now(),
             update: host.updates.view(),
             agent: host.agents.status(),
-            open: open.map(|o| OpenView {
-                id: o.id,
-                path: o.path.clone(),
-                project: o.state.view(),
+            open: open.map(|o| {
+                let project = o.state.view();
+                OpenView {
+                    id: o.id,
+                    path: o.path.clone(),
+                    flow: o.flow.view(&project, o.state.kicad()),
+                    project,
+                }
             }),
         }
     }
@@ -147,6 +154,7 @@ impl Host {
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
             path: String::new(),
+            flow: Arc::new(Flow::with(state.dir(), "", None)),
             state,
             bridge,
         })));
@@ -229,6 +237,8 @@ impl Host {
         tasks.spawn(render::watch_publishers(state.clone()));
         tasks.spawn(render::keep_checked(state.clone()));
         tasks.spawn(render::keep_scene(state.clone()));
+        let flow = Arc::new(Flow::new(&project.dir, &project.name));
+        tasks.spawn(flow::keep_known(flow.clone(), state.clone()));
         let watched = state.clone();
         tasks.spawn(watcher.run(move || watched.files_changed()));
 
@@ -240,6 +250,7 @@ impl Host {
             id,
             path: path.clone(),
             state,
+            flow,
             bridge: bridge.clone(),
         })));
         *running = Some(Running {

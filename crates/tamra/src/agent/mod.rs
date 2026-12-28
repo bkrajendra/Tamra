@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 pub use api::routes;
-pub use design::KICAD;
+pub use design::{is_inside, KICAD};
 pub use manager::{not_saved, Manager, Status, Use};
 pub use policy::PARTS;
 #[cfg(debug_assertions)]
@@ -83,7 +83,12 @@ pub struct Start {
     pub access: Access,
     /// The only MCP servers that it may use, where the program lets Tamra choose.
     pub servers: Vec<Server>,
+    /// What every agent is told about its work, whoever made it.
+    pub instructions: &'static str,
 }
+
+/// The same for all conversations: a program may keep what it was told first.
+pub const GUIDE: &str = include_str!("guide.md");
 
 #[derive(Debug, Clone)]
 pub struct Server {

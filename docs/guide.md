@@ -28,13 +28,17 @@ Tamra redraws what you save, usually within two seconds, and only the sheets and
 
 "New project" on the start page and in the File menu creates an empty schematic and board in a new folder. It never overwrites anything. With the chat turned on, it also takes a first message, such as what you want to build. KiCad 10 and 11 open the files.
 
+Above the chat are the stages from a brief to manufacturing files: brief, parts, schematic, board, review and files. Press one to see how far it is and what to do next. You approve the brief and the list of parts after reading them. The others turn green by a check: ERC, DRC, the review by `kicad-ai-mcp`, and the files in the folder `fab`. A stage goes back when the design changes. You can start at any of them, and nothing is ordered or uploaded. An engineer has to review the design before you order it.
+
+To ask about something in the drawing, pick a part, a net or a finding, and press it above the message field. What is sent about it shows when you press it again.
+
 The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu, where the light or dark theme is chosen too. The status bar names the versions of KiCad, `kicad-ai-mcp` and Freerouting that are on your computer. "About Tamra" in the Help menu lists them too, with their licences and those of the software in Tamra. Only KiCad is needed.
 
 In the sheet list, the up and down arrows go from sheet to sheet. "Keyboard shortcuts" in the Help menu lists the keys.
 
 Click a part, pin, wire, pad or track to pick it. The panel then shows what it is, lists its pins and nets, and has buttons that bring its counterpart into view on the PCB or on the right sheet. Parts and nets can also be found by name in the panel. A net is highlighted on the layers you have on. Escape clears the choice.
 
-"Checks" shows what KiCad's own rule checks find: ERC for the schematic, DRC for the board, which also compares it with the schematic. They run when you press "Run", on what is shown, with unsaved changes included. Pick a finding to go to the place. Results are marked "Out of date" once the design changes; a change in a library is not noticed. Zones are checked as they were last filled.
+"Checks" shows what KiCad's own rule checks find: ERC for the schematic, DRC for the board, which also compares it with the schematic. They run when you press "Run", and after an assistant in the chat changed the design, on what is shown, with unsaved changes included. Pick a finding to go to the place. Results are marked "Out of date" once the design changes; a change in a library is not noticed. Zones are checked as they were last filled.
 
 "3D" shows the board as KiCad exports it, to turn with the mouse. It is made when you open the view, which can take a minute and shows the layers of your board coming together meanwhile, and again after changes while the view is open. Models that KiCad did not find are listed under "Details". Parts, silkscreen, solder mask, copper and the board itself can be hidden. A change in the file of a 3D model is not noticed: use "Make again" after one.
 

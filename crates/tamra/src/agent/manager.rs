@@ -4,7 +4,6 @@
 //! Each running program has a task, [`Work`], that alone talks to it. Requests of pages reach the
 //! task as [`Order`]s, and what happens reaches the pages through the conversation's log.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,10 +15,10 @@ use tokio::time::Instant;
 
 use super::design::Design;
 use super::policy::{decide, Verdict};
-use super::store::{now, Conversation, Log, Store};
+use super::store::{now, Conversation, Hold, Log, Store};
 use super::{
     providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Provider, Server, Session, Start,
-    Tool,
+    Tool, GUIDE,
 };
 use crate::folders::shown;
 use crate::server::new_token;
@@ -328,6 +327,7 @@ impl Manager {
                 model: conversation.model.clone(),
                 access: conversation.access,
                 servers,
+                instructions: GUIDE,
             },
             conversation,
             store: self.store.clone(),
@@ -439,7 +439,7 @@ struct Work {
     /// Keeps Tamra from ending while something is not saved.
     keep: Option<Use>,
     /// Keeps other Tamras away.
-    _hold: File,
+    _hold: Hold,
 }
 
 /// Why the task goes on or ends.
@@ -456,6 +456,7 @@ impl Work {
             model: self.start.model.take(),
             access: self.start.access,
             servers: std::mem::take(&mut self.start.servers),
+            instructions: self.start.instructions,
         };
         let reason = match self.open(&*provider, start, &mut inbox).await {
             Ok(session) => self.talk(session, prompt, &mut inbox).await,

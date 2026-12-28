@@ -111,6 +111,7 @@ export function App() {
         <Workspace
           key={`${open.id} ${open.path}`}
           project={open.project}
+          flow={open.flow}
           path={open.path}
           tools={tools}
           onAbout={() => setAbout(true)}

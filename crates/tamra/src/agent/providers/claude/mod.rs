@@ -5,11 +5,13 @@
 mod messages;
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tempfile::TempPath;
 use tokio::sync::mpsc;
 
 use self::messages::{Out, Reader};
@@ -78,8 +80,10 @@ impl Provider for Claude {
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>> {
         Box::pin(async move {
             let program = claude_code().ok_or("Claude Code was not found on this computer.")?;
+            // In a file, because the command line is short on Windows, and its shell knows no new lines.
+            let guide = written(start.instructions).map_err(|e| format!("Claude Code could not be started: {e}"))?;
             let mut command = fetch::command(program);
-            command.args(arguments(&start)).current_dir(&start.dir);
+            command.args(arguments(&start, &guide)).current_dir(&start.dir);
             // Set where Tamra itself was started by Claude Code, which refuses to run inside itself.
             command.env_remove("CLAUDECODE");
             let mut program = Program::start(command).map_err(|e| format!("Claude Code could not be started: {e}"))?;
@@ -95,13 +99,26 @@ impl Provider for Claude {
             }
             let (commands, orders) = mpsc::channel(WAITING);
             let (to, events) = mpsc::channel(WAITING);
-            tokio::spawn(translate(program, orders, to));
+            tokio::spawn(async move {
+                translate(program, orders, to).await;
+                drop(guide);
+            });
             Ok(Session { commands, events })
         })
     }
 }
 
-fn arguments(start: &Start) -> Vec<OsString> {
+/// The file is there until the answer is dropped.
+fn written(text: &str) -> std::io::Result<TempPath> {
+    let mut file = tempfile::Builder::new()
+        .prefix("tamra-guide-")
+        .suffix(".md")
+        .tempfile()?;
+    file.write_all(text.as_bytes())?;
+    Ok(file.into_temp_path())
+}
+
+fn arguments(start: &Start, guide: &Path) -> Vec<OsString> {
     let tools = match start.access {
         Access::Look => READING.to_vec(),
         Access::Ask | Access::Edit => [READING, CHANGING].concat(),
@@ -128,6 +145,9 @@ fn arguments(start: &Start) -> Vec<OsString> {
     arguments.push(format!("--tools={}", tools.join(",")).into());
     arguments.push(format!("--settings={settings}").into());
     arguments.push(format!("--mcp-config={}", servers_of(&start.servers)).into());
+    let mut guided = OsString::from("--append-system-prompt-file=");
+    guided.push(guide);
+    arguments.push(guided);
     if let Some(native) = &start.resume {
         arguments.push(format!("--resume={native}").into());
     }
@@ -249,9 +269,10 @@ mod tests {
                     at: At::Address("https://pcbparts.dev/mcp".into()),
                 },
             ],
+            instructions: "Be brief.",
         };
         let of = |access| {
-            let arguments = arguments(&start(access)).into_iter();
+            let arguments = arguments(&start(access), Path::new("/g.md")).into_iter();
             arguments.map(|a| a.into_string().unwrap()).collect::<Vec<_>>()
         };
         let value = |arguments: &[String], name: &str| {
@@ -262,6 +283,7 @@ mod tests {
         assert_eq!(value(&look, "--tools"), "Read,Glob,Grep");
         assert_eq!(value(&look, "--setting-sources"), "user");
         assert_eq!(value(&look, "--resume"), "id");
+        assert_eq!(value(&look, "--append-system-prompt-file"), "/g.md");
         assert!(look.contains(&"--strict-mcp-config".to_owned()));
         let servers: Value = serde_json::from_str(&value(&look, "--mcp-config")).unwrap();
         assert_eq!(servers["mcpServers"]["kicad-ai-mcp"]["command"], "/bin/k");
@@ -275,6 +297,15 @@ mod tests {
             assert!(asked.contains(&tool.into()), "{tool}");
         }
         assert!(asked.contains(&"mcp__kicad-ai-mcp".into()) && asked.contains(&"mcp__pcbparts".into()));
+    }
+
+    #[test]
+    fn the_guide_is_a_file_while_it_is_used() {
+        let guide = written("Be brief.\n").unwrap();
+        let path = guide.to_path_buf();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Be brief.\n");
+        drop(guide);
+        assert!(!path.exists());
     }
 
     #[test]

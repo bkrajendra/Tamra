@@ -15,10 +15,12 @@ import {
   type Tool,
 } from './agent';
 import { Answer } from './Answer';
-import type { Tools } from './api';
+import type { Flow, Tools } from './api';
+import { withAttached, type Attachment } from './attach';
 import { readCookie, writeCookie } from './cookie';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
+import { Stages } from './Stages';
 import { Unsaved } from './Unsaved';
 import { useTalk } from './useTalk';
 
@@ -46,6 +48,9 @@ interface Props {
   /** The conversation whose program runs, if one does. */
   status: AgentStatus | null;
   tools: Tools;
+  flow?: Flow;
+  /** What a message could be about: what is picked and what is on screen. */
+  offers: Attachment[];
   width: number;
   onWidth: (width: number) => void;
   onSettings: () => void;
@@ -55,7 +60,7 @@ interface Props {
   onBegun?: () => void;
 }
 
-export function Chat({ status, tools, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
+export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
   const list = useProviders(true);
   const provider = list.providers?.find((p) => p.state === 'ready') ?? list.providers?.find((p) => p.state === 'unknown');
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
@@ -64,6 +69,7 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose, begin
   const [access, setAccess] = useState<Access>('ask');
   /** What the user types. */
   const [text, setText] = useState('');
+  const [attached, setAttached] = useState<Attachment[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   /** What waits until the user agrees to lose changes. */
   const [losing, setLosing] = useState<((lose: boolean) => void) | null>(null);
@@ -175,6 +181,8 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose, begin
         </button>
       </div>
 
+      {flow && <Stages flow={flow} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
+
       <Items key={current} items={talk.items} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
         {(request, allow, reason) => current !== null && act(answerApproval(current, request, allow, reason))}
       </Items>
@@ -220,6 +228,9 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose, begin
       <Prompt
         text={text}
         onText={setText}
+        attached={attached}
+        onAttached={setAttached}
+        offers={offers}
         disabled={!usable}
         busy={busy}
         onSend={send}
@@ -490,6 +501,9 @@ function Approval({ tool, plan, onAnswer }: ApprovalProps) {
 interface PromptProps {
   text: string;
   onText: (text: string) => void;
+  attached: Attachment[];
+  onAttached: (attached: Attachment[]) => void;
+  offers: Attachment[];
   disabled: boolean;
   busy: boolean;
   /** Tells whether it was taken. */
@@ -498,12 +512,15 @@ interface PromptProps {
   children: React.ReactNode;
 }
 
-function Prompt({ text, onText, disabled, busy, onSend, onStop, children }: PromptProps) {
+function Prompt({ text, onText, attached, onAttached, offers, disabled, busy, onSend, onStop, children }: PromptProps) {
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (disabled || busy || sending || !text.trim()) return;
     setSending(true);
-    if (await onSend(text)) onText('');
+    if (await onSend(withAttached(text, attached))) {
+      onText('');
+      onAttached([]);
+    }
     setSending(false);
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -514,6 +531,7 @@ function Prompt({ text, onText, disabled, busy, onSend, onStop, children }: Prom
   };
   return (
     <div className="ask">
+      {!disabled && <Attached attached={attached} onAttached={onAttached} offers={offers} />}
       <textarea
         rows={3}
         aria-label="Your message"
@@ -542,6 +560,35 @@ function Prompt({ text, onText, disabled, busy, onSend, onStop, children }: Prom
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** What the message is about, and what could be added to that. */
+function Attached({ attached, onAttached, offers }: Pick<PromptProps, 'attached' | 'onAttached' | 'offers'>) {
+  const [open, setOpen] = useState<string | null>(null);
+  const left = offers.filter((offer) => !attached.some((a) => a.key === offer.key));
+  if (attached.length + left.length === 0) return null;
+  const shown = attached.find((a) => a.key === open);
+  return (
+    <div className="attached" role="group" aria-label="What this is about">
+      {attached.map((a) => (
+        <span key={a.key} className="chip">
+          <button type="button" title="Show what is sent" aria-expanded={a.key === open} onClick={() => setOpen(a.key === open ? null : a.key)}>
+            {a.label}
+          </button>
+          <button type="button" aria-label={`Leave out ${a.label}`} onClick={() => onAttached(attached.filter((other) => other !== a))}>
+            <X size={12} aria-hidden="true" />
+          </button>
+        </span>
+      ))}
+      {left.map((offer) => (
+        <button key={offer.key} type="button" className="offer" title={`Add to the message: ${offer.text}`} onClick={() => onAttached([...attached, offer])}>
+          <Plus size={12} aria-hidden="true" />
+          <span>{offer.label}</span>
+        </button>
+      ))}
+      {shown && <p>{shown.text}</p>}
     </div>
   );
 }

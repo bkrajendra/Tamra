@@ -3,11 +3,13 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import type { AgentStatus } from './agent';
 import type { Projects } from './App';
 import { ActivityList } from './ActivityList';
+import { ofFinding, ofSelection, ofSheet } from './attach';
 import {
   assetUrl,
   runCheck,
   type BoardDetails,
   type Finding,
+  type Flow,
   type Part,
   type Point,
   type Project,
@@ -42,6 +44,7 @@ import { TabStrip } from './TabStrip';
 import { savedTheme, saveTheme, type Theme } from './theme';
 import { Toolbar, ZoomBar } from './Toolbar';
 import { useDetails } from './useDetails';
+import { useRecheck } from './useRecheck';
 
 export type View = 'schematic' | 'board' | 'scene';
 
@@ -126,6 +129,7 @@ const isTyping = (target: EventTarget | null) =>
 
 interface Props {
   project: Project;
+  flow?: Flow;
   path: string;
   /** It is the board that comes with Tamra. */
   sample?: boolean;
@@ -143,6 +147,7 @@ interface Props {
 
 export function Workspace({
   project,
+  flow,
   path,
   sample = false,
   tools,
@@ -179,6 +184,7 @@ export function Workspace({
     room.addEventListener('change', fit);
     return () => room.removeEventListener('change', fit);
   }, [chatting]);
+  useRecheck(project, agent !== null && agent.state !== 'ready' && agent.state !== 'ended');
   const [tab, setTab] = useState<Tab>('details');
   const [filter, setFilter] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('select');
@@ -412,6 +418,11 @@ export function Workspace({
   });
 
   const name = kind === 'board' ? 'DRC' : 'ERC';
+  const offers = [
+    selection && ofSelection(selection, net, documents, schematic.items),
+    finding && findings.includes(finding) && ofFinding(finding, name, schematic.items),
+    view === 'schematic' && schematic.items.length > 1 && sheet && ofSheet(sheet),
+  ].filter((offer) => !!offer);
   const { good, text: checked } = verdict(check, name);
   const CheckIcon = good === null ? CircleDashed : good ? CircleCheck : CircleAlert;
   const checkIcon = <CheckIcon size={16} className="verdict" data-good={good} aria-hidden="true" />;
@@ -667,6 +678,8 @@ export function Workspace({
         <Chat
           status={agent}
           tools={tools}
+          flow={flow}
+          offers={offers}
           width={chatWidth}
           onWidth={setChatWidth}
           onSettings={projects.settings}
