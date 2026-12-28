@@ -648,8 +648,8 @@ input[type='checkbox'] {
 
 /* Lies over the drawing, which shows through. */
 .glass {
-  background: color-mix(in srgb, var(--panel) 82%, transparent);
-  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--panel) 40%, transparent);
   box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
   -webkit-backdrop-filter: blur(10px) saturate(1.5);
   backdrop-filter: blur(10px) saturate(1.5);
@@ -670,26 +670,44 @@ input[type='checkbox'] {
  * keyboard, and a touch screen, which has no pointer to come back with, always shows it.
  */
 @media (hover: hover) {
-  .stage-area:not(:hover, :has(:focus-visible, [aria-expanded='true'])) > .floating {
+  .stage-area:not(:hover, :has(:focus-visible, [aria-haspopup][aria-expanded='true'])) > .floating {
     opacity: 0;
     translate: 0 var(--away);
     transition-delay: 0.3s;
   }
 }
 
-.tools {
+.tools-button {
   --away: -8px;
   inset: 12px auto auto 12px;
+  display: flex;
+  align-items: flex-start;
   max-width: calc(100% - 180px);
   padding: 4px;
-  border-radius: var(--radius);
+  border-radius: 22px;
+}
+
+.tools-button > .icon {
+  border-radius: 50%;
+  color: var(--accent);
+}
+
+.reveal {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 0fr;
+  transition: grid-template-columns 0.2s ease;
+}
+
+[data-open='true'] > .reveal {
+  grid-template-columns: 1fr;
 }
 
 .look-menu {
   --away: -8px;
   inset: 12px 14px auto auto;
   padding: 4px;
-  border-radius: var(--radius);
+  border-radius: 22px;
 }
 
 .look-menu .menu-place > button {
@@ -697,11 +715,12 @@ input[type='checkbox'] {
   align-items: center;
   gap: 8px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 12px;
+  border-radius: 17px;
   font-weight: 600;
 }
 
-/* Always one row. In a narrow window it can be scrolled. */
+/* Always one row, which is uncovered as the button opens. In a narrow window it can be scrolled. */
 .toolbar {
   display: flex;
   align-items: center;
@@ -713,6 +732,14 @@ input[type='checkbox'] {
 
 .toolbar > * {
   flex: none;
+}
+
+.toolbar > :first-child {
+  margin-inline-start: 4px;
+}
+
+.toolbar > :last-child {
+  margin-inline-end: 6px;
 }
 
 .toolbar hr {
@@ -2289,6 +2316,7 @@ a.button {
   }
 
   .floating,
+  .reveal,
   .switch::before,
   .views::before {
     transition: none;
