@@ -188,6 +188,8 @@ try {
     assert.equal((await stages()).brief, 'done');
     writeFileSync(join(project, 'docs/brief.md'), '# A third');
     await until('brief', 'outdated');
+    rmSync(join(project, 'docs'), { recursive: true });
+    await until('brief', 'open');
   });
 
   for (const [word, reason] of [['crash', /fell over/], ['broken', /no message/], ['long', /too long/]]) {
