@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -17,8 +17,8 @@ use super::design::Design;
 use super::policy::{decide, Verdict};
 use super::store::{now, Conversation, Hold, Log, Store};
 use super::{
-    providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Provider, Server, Session, Start,
-    Tool, GUIDE,
+    providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Model, Provider, Server, Session,
+    Start, Tool, GUIDE,
 };
 use crate::folders::shown;
 use crate::server::new_token;
@@ -111,6 +111,8 @@ pub struct Manager {
 
 struct Live {
     id: String,
+    /// With which the program was started.
+    access: Access,
     orders: mpsc::Sender<Order>,
     work: JoinHandle<()>,
 }
@@ -120,8 +122,23 @@ type Reply = oneshot::Sender<Result<(), Refusal>>;
 enum Order {
     Prompt(Prompt, Reply),
     Answer(String, Answer, Reply),
+    Change(Change, Reply),
     Interrupt(Reply),
     End,
+}
+
+/// What the user can choose anew. What is not there stays.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Change {
+    access: Option<Access>,
+    pub model: Option<String>,
+}
+
+impl Change {
+    fn apply(self, conversation: &mut Conversation) {
+        conversation.access = self.access.unwrap_or(conversation.access);
+        conversation.model = self.model.or(conversation.model.take());
+    }
 }
 
 #[derive(Clone)]
@@ -193,6 +210,15 @@ impl Manager {
             views.extend(look.await.ok());
         }
         views
+    }
+
+    /// The models that can be chosen for a provider. Starts its program for a moment.
+    pub async fn models(&self, provider: &str) -> Result<Vec<Model>, Refusal> {
+        let provider = self.provider(provider)?;
+        match tokio::time::timeout(DETECT_LIMIT, provider.models()).await {
+            Ok(models) => models.or_else(|e| refuse("start-failed", e)),
+            Err(_) => refuse("start-failed", format!("{} did not answer.", provider.info().name)),
+        }
     }
 
     /// Opens a window in which the provider's own program signs the user in.
@@ -319,6 +345,7 @@ impl Manager {
         let (orders, inbox) = mpsc::channel(16);
         // Not every program takes the long form that Windows gives for a real path.
         let dir: PathBuf = shown(&conversation.dir).into();
+        let access = conversation.access;
         let mut work = Work {
             design: Design::new(dir.clone()),
             start: Start {
@@ -343,10 +370,42 @@ impl Manager {
         work.begin(&prompt, State::Starting);
         *live = Some(Live {
             id: id.to_owned(),
+            access,
             orders,
             work: tokio::spawn(work.run(provider, prompt.text, inbox)),
         });
         Ok(())
+    }
+
+    pub async fn change(&self, project: &Path, id: &str, change: Change) -> Result<ConversationView, Refusal> {
+        let mut live = self.live.lock().await;
+        self.conversation(project, id)?;
+        if let Some(running) = live.take_if(|l| l.id == id) {
+            // A program that may only look was started without the tools to change something. It has
+            // nothing to lose either.
+            let more = running.access == Access::Look && change.access.is_some_and(|a| a != Access::Look);
+            if !more {
+                let (reply, answer) = oneshot::channel();
+                let changed = running.ask(Order::Change(change.clone(), reply), answer).await;
+                *live = Some(running);
+                if !changed.as_ref().is_err_and(|refusal| refusal.code == "ended") {
+                    changed?;
+                    return Ok(self.view(self.conversation(project, id)?));
+                }
+            } else if self.is_busy() {
+                *live = Some(running);
+                return refuse("turn-running", "The agent is still working. Stop it first, or wait.");
+            } else {
+                running.end().await;
+            }
+        }
+        // Read only now, because its program may have changed it.
+        let mut conversation = self.conversation(project, id)?;
+        change.apply(&mut conversation);
+        match self.store.put(&conversation) {
+            Ok(()) => Ok(self.view(conversation)),
+            Err(error) => refuse("start-failed", format!("The change could not be kept: {error}")),
+        }
     }
 
     pub async fn interrupt(&self, project: &Path, id: &str) -> Result<(), Refusal> {
@@ -504,7 +563,7 @@ impl Work {
                         let _ = reply.send(Ok(()));
                         return Err(None);
                     }
-                    Some(Order::Prompt(_, reply) | Order::Answer(_, _, reply)) => {
+                    Some(Order::Prompt(_, reply) | Order::Answer(_, _, reply) | Order::Change(_, reply)) => {
                         let _ = reply.send(refuse("turn-running", "The agent is still starting."));
                     }
                 }
@@ -663,7 +722,7 @@ impl Work {
                     self.show();
                 }
             }
-            Event::Notice { .. } => self.log.add(event),
+            Event::Usage(_) | Event::Notice { .. } => self.log.add(event),
         }
         Next::On
     }
@@ -708,6 +767,16 @@ impl Work {
                 self.begin(&prompt, State::Working);
                 let _ = reply.send(Ok(()));
                 send(commands, Command::Prompt(prompt.text)).await
+            }
+            Some(Order::Change(change, reply)) => {
+                let model = change.model.clone();
+                change.apply(&mut self.conversation);
+                self.keep();
+                let _ = reply.send(Ok(()));
+                match model {
+                    Some(model) => send(commands, Command::Model(model)).await,
+                    None => Next::On,
+                }
             }
             Some(Order::Interrupt(reply)) => {
                 let _ = reply.send(Ok(()));
@@ -836,6 +905,10 @@ mod tests {
                     account: None,
                 }
             })
+        }
+
+        fn models(&self) -> BoxFuture<'_, Result<Vec<Model>, String>> {
+            Box::pin(async { Ok(vec![]) })
         }
 
         fn sign_in(&self) -> Option<(std::path::PathBuf, &'static [&'static str])> {

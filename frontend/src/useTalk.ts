@@ -3,7 +3,7 @@ import { after, eventsUrl, NOTHING_SAID, type AgentEvent, type Talk } from './ag
 
 const RETRY_MS = 2000;
 
-type Told = { type: 'reset' } | (AgentEvent & { sequence: number });
+type Told = { type: 'reset' } | (AgentEvent & { sequence: number; time: number });
 
 /** Everything that happened in a conversation, followed as it goes on. */
 export function useTalk(id: string | null): Talk {
@@ -30,7 +30,7 @@ export function useTalk(id: string | null): Talk {
         if (event.type === 'reset') now = NOTHING_SAID;
         else {
           sequence = event.sequence;
-          now = after(now, sequence, event);
+          now = after(now, sequence, event.time, event);
         }
         show();
       };

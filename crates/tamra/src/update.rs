@@ -474,6 +474,8 @@ async fn replace(unit: &Unit, step: &(dyn Fn(&str, &str) + Sync)) -> Result<Swap
     step("Looking for the newest version", "");
     let release = newest().await?;
     let version = &release.version;
+    // The new version need not look again at once, which would hide that it is new.
+    note_look(version);
     if !is_newer(version) {
         return Err("There is no newer version.".to_owned());
     }

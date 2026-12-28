@@ -23,7 +23,7 @@ import { BoardScene } from './BoardScene';
 import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
 import { Chat, savedChatWidth } from './Chat';
 import { Checks, FindingMarks, placesOf, verdict } from './Checks';
-import { savedToolsShown, saveToolsShown, type Controls, type Tool } from './controls';
+import { savedFollows, savedToolsShown, saveFollows, saveToolsShown, type Controls, type Tool } from './controls';
 import { mm } from './facts';
 import { boxOf, type Box } from './geometry';
 import { Header } from './Header';
@@ -189,6 +189,7 @@ export function Workspace({
   const [filter, setFilter] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('select');
   const [toolsShown, setToolsShown] = useState(savedToolsShown);
+  const [follows, setFollows] = useState(savedFollows);
   const [grid, setGrid] = useState(true);
   const [look, setLook] = useState(FIRST_LOOK);
   const [theme, setTheme] = useState<Theme>(savedTheme);
@@ -250,6 +251,10 @@ export function Workspace({
     const left = tabs.filter((s) => s.id !== id);
     setVisited(left.map((s) => s.id));
     if (id === sheet?.id) setSheetId((left[at] ?? left[at - 1])?.id ?? null);
+  };
+  const follow = (next: boolean) => {
+    saveFollows(next);
+    setFollows(next);
   };
   const goToView = (next: View) => {
     setView(next);
@@ -397,6 +402,7 @@ export function Workspace({
       },
     },
     grid: { shown: grid, set: setGrid },
+    follow: chat ? { shown: follows, set: follow } : null,
     fullScreen,
     theme: {
       now: theme,
@@ -680,6 +686,10 @@ export function Workspace({
           tools={tools}
           flow={flow}
           offers={offers}
+          view={kind}
+          onView={goToView}
+          follows={follows}
+          onFollows={follow}
           width={chatWidth}
           onWidth={setChatWidth}
           onSettings={projects.settings}

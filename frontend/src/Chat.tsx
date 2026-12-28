@@ -1,16 +1,35 @@
-import { ArrowUp, ChevronRight, CircleAlert, CircleCheck, LoaderCircle, Plus, Square, Trash2, X } from 'lucide-react';
+import {
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  CircleUserRound,
+  Copy,
+  LoaderCircle,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   answerApproval,
+  changeConversation,
   deleteConversation,
   interrupt,
   readConversations,
+  readModels,
   sendPrompt,
   startConversation,
   type Access,
   type AgentStatus,
   type Conversation,
   type Item,
+  type Model,
   type Plan,
   type Tool,
 } from './agent';
@@ -18,10 +37,13 @@ import { Answer } from './Answer';
 import type { Flow, Tools } from './api';
 import { withAttached, type Attachment } from './attach';
 import { readCookie, writeCookie } from './cookie';
+import { MenuButton, type MenuItem } from './Menu';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
+import { inputOf, nameOf, placeOf, questionOf } from './questions';
 import { Stages } from './Stages';
 import { Unsaved } from './Unsaved';
+import { UsagePanel } from './Usage';
 import { useTalk } from './useTalk';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -44,6 +66,8 @@ const within = (width: number) => Math.min(WIDEST, Math.max(NARROWEST, width));
 /** How wide the chat is, as the user left it. */
 export const savedChatWidth = () => within(Number(readCookie(WIDTH_COOKIE)) || 380);
 
+type Document = 'schematic' | 'board';
+
 interface Props {
   /** The conversation whose program runs, if one does. */
   status: AgentStatus | null;
@@ -51,6 +75,12 @@ interface Props {
   flow?: Flow;
   /** What a message could be about: what is picked and what is on screen. */
   offers: Attachment[];
+  /** The document on screen. */
+  view: Document;
+  onView: (view: Document) => void;
+  /** Whether the view goes along to where the assistant works, without asking. */
+  follows: boolean;
+  onFollows: (follows: boolean) => void;
   width: number;
   onWidth: (width: number) => void;
   onSettings: () => void;
@@ -60,13 +90,17 @@ interface Props {
   onBegun?: () => void;
 }
 
-export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
+export function Chat({ status, tools, flow, offers, view, onView, follows, onFollows, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
   const list = useProviders(true);
   const provider = list.providers?.find((p) => p.state === 'ready') ?? list.providers?.find((p) => p.state === 'unknown');
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   /** `null` for one that starts with the next prompt. */
   const [current, setCurrent] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('ask');
+  /** For the next conversation. `null` for the provider's usual one. */
+  const [model, setModel] = useState<string | null>(null);
+  const [models, setModels] = useState<Model[] | null>(null);
+  const [tab, setTab] = useState<'chat' | 'usage'>('chat');
   /** What the user types. */
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
@@ -78,6 +112,19 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
   const mine = status !== null && status.conversation === current ? status.state : 'ended';
   const busy = mine === 'starting' || mine === 'working' || mine === 'waiting';
 
+  /** The document that the running turn works on. */
+  const place = busy ? workedOn(talk.items) : null;
+  /** The document that the user did not want to see. */
+  const [stayed, setStayed] = useState<Document | null>(null);
+  useEffect(() => {
+    setStayed(null);
+    // Only when it moves on, so that the user can look elsewhere in the meantime.
+    if (place !== null && follows) onView(place);
+  }, [place]);
+  useEffect(() => {
+    if (mine === 'waiting') setTab('chat');
+  }, [mine]);
+
   const refresh = useCallback(() => readConversations().then(setConversations, (e) => setProblem(messageOf(e))), []);
   useEffect(() => {
     readConversations().then(
@@ -85,6 +132,7 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
         setConversations(all);
         // The one that was used last.
         setCurrent(all[0]?.id ?? null);
+        setModel(all[0]?.model ?? null);
       },
       (e) => setProblem(messageOf(e)),
     );
@@ -111,7 +159,7 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
       let id = current;
       if (id === null) {
         if (!provider) return false;
-        const made = await startConversation(provider.id, access);
+        const made = await startConversation(provider.id, access, model);
         setConversations((all) => [made, ...(all ?? [])]);
         id = made.id;
         setCurrent(id);
@@ -153,12 +201,64 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
   };
   const act = (work: Promise<void>) => void work.then(() => setProblem(null), (e) => setProblem(messageOf(e)));
 
-  const who = [talk.model ?? provider?.name, talk.account ?? provider?.account].filter(Boolean).join(' · ');
+  const work = conversation?.provider ?? provider?.id;
+  useEffect(() => setModels(null), [work]);
+  const loadModels = () => {
+    if (models === null && work) readModels(work).then(setModels, (e) => setProblem(messageOf(e)));
+  };
+  const chosen = { access: conversation?.access ?? access, model: conversation ? conversation.model : model };
+  const change = (next: { access?: Access; model?: string }) => {
+    // The next conversation begins with the model that was chosen last, but asks again.
+    if (next.model) setModel(next.model);
+    if (current === null) {
+      if (next.access) setAccess(next.access);
+      return;
+    }
+    changeConversation(current, next).then(
+      (changed) => {
+        setConversations((all) => all?.map((c) => (c.id === changed.id ? changed : c)) ?? null);
+        setProblem(null);
+      },
+      (e) => setProblem(messageOf(e)),
+    );
+  };
+  const modelItems: MenuItem[] = (models ?? []).map(({ id, name, about }) => ({
+    label: name,
+    title: about,
+    checked: id === (chosen.model ?? 'default'),
+    run: () => change({ model: id }),
+  }));
+  const modelName =
+    models?.find((m) => m.id === chosen.model && m.id !== 'default')?.name ??
+    (chosen.model && chosen.model !== 'default' ? chosen.model : (talk.model ?? 'Default model'));
+  const level = ACCESS.find((a) => a.id === chosen.access);
+
+  const who = [provider?.name, talk.account ?? provider?.account].filter(Boolean).join(' · ');
   const usable = provider !== undefined || current !== null;
   return (
     <section className="card chat" aria-label="Chat">
       <Edge width={width} onWidth={onWidth} />
       <div className="heading">
+        <MenuButton
+          label={`Model: ${modelName}`}
+          className="select model"
+          items={modelItems.length > 0 ? modelItems : [{ heading: 'Asking for the models…' }]}
+          onOpen={loadModels}
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span>{modelName}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </MenuButton>
+        <span className="space" />
+        <button type="button" className="icon" aria-label="New conversation" title="New conversation" onClick={() => setCurrent(null)}>
+          <Plus size={18} aria-hidden="true" />
+        </button>
+        {current !== null && <Remove key={current} disabled={busy} onRemove={() => void remove()} />}
+        <button type="button" className="icon" aria-label="Hide the chat" title="Hide the chat" onClick={onClose}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+      <div className="which">
         <select
           className="select"
           aria-label="Conversation"
@@ -172,21 +272,24 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
             </option>
           ))}
         </select>
-        <button type="button" className="icon" aria-label="New conversation" title="New conversation" onClick={() => setCurrent(null)}>
-          <Plus size={18} aria-hidden="true" />
-        </button>
-        {current !== null && <Remove key={current} disabled={busy} onRemove={() => void remove()} />}
-        <button type="button" className="icon" aria-label="Hide the chat" title="Hide the chat" onClick={onClose}>
-          <X size={18} aria-hidden="true" />
-        </button>
+        <div className="switch" role="tablist" aria-label="What to show">
+          {(['chat', 'usage'] as const).map((id) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+              {id === 'chat' ? 'Chat' : 'Usage'}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {flow && <Stages flow={flow} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
+      {tab === 'usage' && <UsagePanel talk={talk} />}
+      {tab === 'chat' && flow && <Stages flow={flow} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
 
-      <Items key={current} items={talk.items} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
-        {(request, allow, reason) => current !== null && act(answerApproval(current, request, allow, reason))}
-      </Items>
-      {talk.items.length === 0 && (
+      {tab === 'chat' && (
+        <Items key={current} items={talk.items} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
+          {(request, allow, reason) => current !== null && act(answerApproval(current, request, allow, reason))}
+        </Items>
+      )}
+      {tab === 'chat' && talk.items.length === 0 && (
         <div className="hello">
           {usable ? (
             <>
@@ -210,6 +313,28 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
         <p className="quiet bad" role="alert">
           {problem}
         </p>
+      )}
+      {place !== null && place !== view && !follows && stayed !== place && (
+        <div className="follow" role="status">
+          <span>The assistant now works on the {place}.</span>
+          <button type="button" className="button main" onClick={() => onView(place)}>
+            Show the {place}
+          </button>
+          <button
+            type="button"
+            className="button"
+            title="You can change this in the View menu"
+            onClick={() => {
+              onFollows(true);
+              onView(place);
+            }}
+          >
+            Always
+          </button>
+          <button type="button" className="icon" aria-label="Stay here" title="Stay here" onClick={() => setStayed(place)}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
       )}
       {unsaved.length > 0 && status?.conversation === current && (
         <p className="quiet unsaved" role="status">
@@ -236,31 +361,32 @@ export function Chat({ status, tools, flow, offers, width, onWidth, onSettings, 
         onSend={send}
         onStop={() => current !== null && act(interrupt(current))}
       >
-        {current === null ? (
-          <select
-            className="plain"
-            aria-label="What it may do"
-            title={ACCESS.find((a) => a.id === access)?.title}
-            value={access}
-            onChange={(e) => setAccess(e.target.value as Access)}
-          >
-            {ACCESS.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <span title={ACCESS.find((a) => a.id === conversation?.access)?.title}>
-            {ACCESS.find((a) => a.id === conversation?.access)?.label}
-          </span>
-        )}
+        <MenuButton
+          up
+          label={`What it may do: ${level?.label}`}
+          className="plain"
+          items={ACCESS.map(({ id, label, title }) => ({ label, title, checked: id === chosen.access, run: () => change({ access: id }) }))}
+        >
+          <ShieldCheck size={14} aria-hidden="true" />
+          {level?.label}
+          <ChevronDown size={12} aria-hidden="true" />
+        </MenuButton>
         <span className="who" title={who}>
           {who}
         </span>
       </Prompt>
     </section>
   );
+}
+
+/** The document that the last plan, change or save of a turn was about. */
+function workedOn(items: Item[]): Document | null {
+  for (const item of items.toReversed()) {
+    if (item.kind === 'prompt') return null;
+    const place = item.kind === 'tool' ? placeOf(item.tool) : null;
+    if (place) return place;
+  }
+  return null;
 }
 
 /** The left edge, which can be moved. */
@@ -359,9 +485,20 @@ function Items({ items, working, starting, children: onAnswer }: ItemsProps) {
 function One({ item, onAnswer }: { item: Item; onAnswer: ItemsProps['children'] }) {
   switch (item.kind) {
     case 'prompt':
-      return <div className="prompt">{item.text}</div>;
+      return (
+        <div className="prompt">
+          <CircleUserRound size={18} aria-hidden="true" />
+          <p>{item.text}</p>
+          <time dateTime={new Date(item.time).toISOString()}>{whenOf(item.time)}</time>
+        </div>
+      );
     case 'text':
-      return <Answer text={item.text} />;
+      return (
+        <article className="said">
+          <Answer text={item.text} />
+          <CopyAnswer text={item.text} />
+        </article>
+      );
     case 'tool':
       return <ToolLine {...item} />;
     case 'approval':
@@ -388,37 +525,32 @@ function One({ item, onAnswer }: { item: Item; onAnswer: ItemsProps['children'] 
   }
 }
 
+function whenOf(ms: number): string {
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+function CopyAnswer({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <button type="button" className="icon" aria-label="Copy the answer" title="Copy the answer" onClick={() => void copy().catch(() => {})}>
+      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+    </button>
+  );
+}
+
 const SETTLED = {
   allowed: 'You allowed this',
   denied: 'You did not allow this',
   expired: 'Not allowed, because nobody answered',
   withdrawn: 'No longer needed',
 } as const;
-
-const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
-
-function inputOf(tool: Tool, key: string): string | null {
-  const value = typeof tool.input === 'object' && tool.input !== null ? (tool.input as Record<string, unknown>)[key] : null;
-  return typeof value === 'string' ? value : null;
-}
-
-/** A tool call in a few words. */
-function nameOf(tool: Tool): string {
-  if (typeof tool.kind === 'object') return tool.name.replaceAll('_', ' ');
-  const files = tool.files.map(fileName).filter((f) => f !== '.');
-  switch (tool.kind) {
-    case 'read': {
-      const pattern = inputOf(tool, 'pattern');
-      return pattern ? `Search ${pattern}` : `Read ${files.join(', ')}`;
-    }
-    case 'write':
-      return `Write ${files.join(', ')}`;
-    case 'shell':
-      return inputOf(tool, 'description') ?? 'Run a command';
-    case 'other':
-      return tool.name;
-  }
-}
 
 /** What a tool works with, for people. */
 function Input({ tool }: { tool: Tool }) {
@@ -468,16 +600,27 @@ interface ApprovalProps {
 function Approval({ tool, plan, onAnswer }: ApprovalProps) {
   const [reason, setReason] = useState('');
   const isMcp = typeof tool.kind === 'object';
+  const question = questionOf(tool);
+  // What a person has to judge stays in sight. The words for a machine do not.
+  const input = <Input tool={tool} />;
   return (
     <div className="approval" role="group" aria-label="Waiting for you">
-      <strong>{plan ? 'Make this change?' : `${nameOf(tool)}?`}</strong>
-      {typeof tool.kind === 'object' && (
-        <p className="path">{[...tool.files.map(fileName), plan?.tool.replaceAll('_', ' ') ?? tool.kind.mcp].join(' · ')}</p>
-      )}
+      <strong>{question.title}</strong>
+      <p>{question.text}</p>
       {isMcp && tool.name.endsWith('_apply_plan') && !plan && (
         <p className="bad">Tamra did not see what this plan changes. If you are not sure, deny it and ask for a new plan.</p>
       )}
-      {plan ? <PlanView plan={plan} input={tool.input} /> : <Input tool={tool} />}
+      {plan ? (
+        <PlanView plan={plan} input={tool.input} />
+      ) : isMcp ? (
+        <details>
+          <summary>Details</summary>
+          <p className="path">{tool.name}</p>
+          {input}
+        </details>
+      ) : (
+        input
+      )}
       <input
         type="text"
         className="field"
@@ -491,7 +634,7 @@ function Approval({ tool, plan, onAnswer }: ApprovalProps) {
           Deny
         </button>
         <button type="button" className="button main" onClick={() => onAnswer(true)}>
-          Allow once
+          {question.yes}
         </button>
       </div>
     </div>

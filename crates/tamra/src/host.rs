@@ -261,8 +261,8 @@ impl Host {
     }
 
     /// Makes the project `name` in `folder` and opens it. Gives the path of its file.
-    pub async fn create(&self, folder: PathBuf, name: String) -> Result<String, String> {
-        let making = tokio::task::spawn_blocking(move || Starter::create(&folder, name.trim()));
+    pub async fn create(&self, folder: PathBuf, name: String, wishes: Option<String>) -> Result<String, String> {
+        let making = tokio::task::spawn_blocking(move || Starter::create(&folder, name.trim(), wishes.as_deref()));
         let made = making.await.map_err(|e| e.to_string())??;
         match self.open(made.dir()).await {
             Ok(path) => Ok(path),

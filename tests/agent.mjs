@@ -109,6 +109,34 @@ try {
     assert.equal((await app.ask('GET', 'agent/conversations')).body.length, 1);
   });
 
+  await check('tells what it took, and changes the model and the access on the way', async () => {
+    const { body: models } = await app.ask('GET', 'agent/providers/fake/models');
+    assert.deepEqual(models.map((m) => m.id), ['default', 'small']);
+    const changing = await create(app);
+    const change = (body) => app.ask('PATCH', `agent/conversations/${changing}`, body);
+    await prompt(app, changing, 'model');
+    const first = await follow(app, changing, 0, is('turn-finished'));
+    const { calls, context, models: spent } = first.find(is('usage')).data;
+    assert.deepEqual([calls, context, spent.length, spent[0].output], [2, 1200, 1, 50]);
+
+    assert.equal((await change({ model: 'small', access: 'look' })).status, 200);
+    const view = (await app.ask('GET', 'agent/conversations')).body.find((c) => c.id === changing);
+    assert.deepEqual([view.model, view.access], ['small', 'look']);
+    await prompt(app, changing, 'model write');
+    const second = await follow(app, changing, last(first), is('turn-finished'));
+    assert.match(texts(second), /small/);
+    assert.deepEqual(second.filter(is('tool-finished')).map((e) => e.data.ok), [false], 'it may only look now');
+
+    assert.equal((await change({ access: 'ask' })).status, 200);
+    await prompt(app, changing, 'write');
+    const third = await follow(app, changing, last(second), is('approval-wanted'));
+    assert.equal(existsSync(written), false);
+    await app.ask('POST', `agent/conversations/${changing}/interrupt`);
+    await follow(app, changing, last(third), is('turn-finished'));
+    assert.equal((await change({ model: '--help' })).status, 422);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${changing}`)).status, 204);
+  });
+
   await check('shows the plan, and does not lose what is not saved', async () => {
     await prompt(app, id, 'open plan apply');
     const seen = await follow(app, id, at, is('approval-wanted'));
@@ -238,10 +266,11 @@ try {
   });
 
   await check('makes a new project, and begins a conversation in it', async () => {
-    const made = await app.ask('POST', 'projects', { folder: work, name: 'Lüfter 1.2' });
+    const made = await app.ask('POST', 'projects', { folder: work, name: 'Lüfter 1.2', wishes: '- Units: Millimetres' });
     assert.deepEqual([made.status, made.body.path], [201, join(work, 'Lüfter 1.2', 'Lüfter 1.2.kicad_pro')], JSON.stringify(made));
     const files = ['kicad_pcb', 'kicad_pro', 'kicad_sch'].map((e) => `Lüfter 1.2.${e}`);
-    assert.deepEqual(readdirSync(join(work, 'Lüfter 1.2')).sort(), files);
+    assert.deepEqual(readdirSync(join(work, 'Lüfter 1.2')).sort(), [...files, 'docs']);
+    assert.match(readFileSync(join(work, 'Lüfter 1.2/docs/preferences.md'), 'utf8'), /Units: Millimetres/);
     const { name, schematic, board } = (await app.ask('GET', 'project')).body;
     assert.deepEqual([name, schematic.items.length, board.items.length], ['Lüfter 1.2', 1, 20]);
     assert.deepEqual((await app.ask('GET', 'agent/conversations')).body, []);

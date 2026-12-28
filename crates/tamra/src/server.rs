@@ -37,7 +37,9 @@ use crate::settings::Change;
 #[folder = "../../frontend/dist"]
 struct Web;
 
-const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; \
+/// Diagrams are pictures that the page makes itself, which a `blob:` is.
+const PAGE_POLICY: &str =
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; \
      connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /// For drawings: they come from project files, so nothing in them may run or load.
 const DRAWING_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -399,11 +401,16 @@ async fn open(
     Ok(done(opening.await.unwrap_or_else(|e| Err(e.to_string()))))
 }
 
+/// In bytes.
+const LONGEST_WISHES: usize = 16 * 1024;
+
 #[derive(Deserialize)]
 struct Wished {
     name: String,
     /// The folder that gets the project's own folder.
     folder: PathBuf,
+    /// What the user wants for it, in Markdown.
+    wishes: Option<String>,
 }
 
 /// Makes a new project and opens it. Answers with the path that the open project then has.
@@ -413,7 +420,10 @@ async fn create(
     Json(wished): Json<Wished>,
 ) -> Result<Response, Response> {
     ending.check(&host)?;
-    let making = tokio::spawn(async move { host.create(wished.folder, wished.name).await });
+    if wished.wishes.as_ref().is_some_and(|w| w.len() > LONGEST_WISHES) {
+        return Err(refused("The details are too long.".to_owned()));
+    }
+    let making = tokio::spawn(async move { host.create(wished.folder, wished.name, wished.wishes).await });
     let path = making.await.unwrap_or_else(|e| Err(e.to_string())).map_err(refused)?;
     Ok((StatusCode::CREATED, Json(json!({ "path": path }))).into_response())
 }

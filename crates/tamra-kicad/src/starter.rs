@@ -11,6 +11,8 @@ use serde_json::json;
 
 const BOARD: &str = include_str!("starter.kicad_pcb");
 const LONGEST_NAME: usize = 64;
+/// Where the user's wishes are kept. The guide of the agents names it too.
+const WISHES: &str = "docs/preferences.md";
 
 /// Names that Windows keeps for devices, with any extension.
 const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
@@ -25,8 +27,9 @@ pub struct Starter {
 
 impl Starter {
     /// Makes the folder `name` in `parent` with the project of that name. What is there already
-    /// stays as it is, and nothing is left behind when this fails. Blocks.
-    pub fn create(parent: &Path, name: &str) -> Result<Self, String> {
+    /// stays as it is, and nothing is left behind when this fails. `wishes` is what the user wants for
+    /// this project, in Markdown, for whoever works on it. Blocks.
+    pub fn create(parent: &Path, name: &str, wishes: Option<&str>) -> Result<Self, String> {
         check_name(name)?;
         if !parent.is_absolute() || !parent.is_dir() {
             return Err(format!("{} is no folder.", parent.display()));
@@ -38,13 +41,14 @@ impl Starter {
         })?;
         let mut made = Self { dir, files: vec![] };
         let project = json!({ "meta": { "filename": format!("{name}.kicad_pro"), "version": 3 } });
-        let contents = [
-            ("kicad_sch", empty_schematic(MIN_VERSION, "10.0")),
-            ("kicad_pcb", BOARD.to_owned()),
-            ("kicad_pro", format!("{project:#}\n")),
+        let mut contents = vec![
+            (format!("{name}.kicad_sch"), empty_schematic(MIN_VERSION, "10.0")),
+            (format!("{name}.kicad_pcb"), BOARD.to_owned()),
+            (format!("{name}.kicad_pro"), format!("{project:#}\n")),
         ];
-        for (extension, text) in contents {
-            let path = made.dir.join(format!("{name}.{extension}"));
+        contents.extend(wishes.map(|text| (WISHES.to_owned(), text.to_owned())));
+        for (file, text) in contents {
+            let path = made.dir.join(file);
             if let Err(e) = made.write(&path, &text) {
                 made.remove();
                 return Err(format!("{} could not be written: {e}", path.display()));
@@ -58,6 +62,9 @@ impl Starter {
     }
 
     fn write(&mut self, path: &Path, text: &str) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
         let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
         self.files.push(path.to_owned());
         file.write_all(text.as_bytes())
@@ -69,6 +76,7 @@ impl Starter {
             let _ = fs::remove_file(file);
         }
         // Fails when something else is in it.
+        let _ = fs::remove_dir(self.dir.join(WISHES).parent().unwrap_or(&self.dir));
         let _ = fs::remove_dir(&self.dir);
     }
 }
@@ -111,7 +119,7 @@ mod tests {
     #[test]
     fn makes_a_project_that_opens() {
         let dir = tempfile::tempdir().unwrap();
-        let made = Starter::create(dir.path(), "Sensor Größe 1.2").unwrap();
+        let made = Starter::create(dir.path(), "Sensor Größe 1.2", None).unwrap();
         let project = Project::locate(made.dir()).unwrap();
         assert_eq!(project.name, "Sensor Größe 1.2");
         let loaded = project.load(&Default::default()).unwrap();
@@ -120,7 +128,7 @@ mod tests {
         assert!(layers.details.is_some());
         assert_eq!(layers.items.len(), 20);
         let ids = |starter: &Starter| fs::read_to_string(&starter.files[0]).unwrap();
-        let other = Starter::create(dir.path(), "other").unwrap();
+        let other = Starter::create(dir.path(), "other", None).unwrap();
         assert_ne!(ids(&made), ids(&other), "each schematic has an id of its own");
     }
 
@@ -134,21 +142,22 @@ mod tests {
             } else {
                 fs::write(&path, "mine").unwrap();
             }
-            assert!(Starter::create(dir.path(), taken)
+            assert!(Starter::create(dir.path(), taken, None)
                 .unwrap_err()
                 .contains("exists already"));
         }
         assert_eq!(fs::read_dir(dir.path().join("folder")).unwrap().count(), 0);
         assert_eq!(fs::read_to_string(dir.path().join("file")).unwrap(), "mine");
-        assert!(Starter::create(&dir.path().join("gone"), "a").is_err());
-        assert!(Starter::create(Path::new("."), "a").is_err());
+        assert!(Starter::create(&dir.path().join("gone"), "a", None).is_err());
+        assert!(Starter::create(Path::new("."), "a", None).is_err());
 
-        let made = Starter::create(dir.path(), "a").unwrap();
+        let made = Starter::create(dir.path(), "a", None).unwrap();
         fs::write(made.dir().join("notes.txt"), "mine").unwrap();
         made.remove();
         let left: Vec<_> = fs::read_dir(dir.path().join("a")).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "only what Tamra made is taken back");
-        let made = Starter::create(dir.path(), "b").unwrap();
+        let made = Starter::create(dir.path(), "b", Some("# Mine")).unwrap();
+        assert_eq!(fs::read_to_string(made.dir().join(WISHES)).unwrap(), "# Mine");
         made.remove();
         assert!(!dir.path().join("b").exists());
     }

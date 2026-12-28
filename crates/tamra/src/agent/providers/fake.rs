@@ -2,8 +2,8 @@
 //! A provider for tests, and the pattern for new ones. Its program is Tamra itself, and does what
 //! the words in a prompt say, so that everything but the model is tried out.
 //!
-//! Its messages are JSON, one in a line. Tamra sends `prompt`, `answer` and `interrupt`; the
-//! program sends events as Tamra keeps them.
+//! Its messages are JSON, one in a line. Tamra sends `prompt`, `answer`, `model` and `interrupt`;
+//! the program sends events as Tamra keeps them.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -15,8 +15,8 @@ use tokio::sync::mpsc;
 
 use super::super::process::{Line, Program};
 use super::super::{
-    Answer, BoxFuture, Command, Detected, Event, Finish, Info, Kind, Provider, Readiness, Session, Start, Tool, KICAD,
-    WAITING,
+    Answer, BoxFuture, Command, Detected, Event, Finish, Info, Kind, Model, Provider, Readiness, Session, Spent, Start,
+    Tool, Usage, KICAD, WAITING,
 };
 
 pub struct Fake;
@@ -39,6 +39,15 @@ impl Provider for Fake {
                 account: None,
             }
         })
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<Vec<Model>, String>> {
+        let model = |id: &str, name: &str| Model {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            about: format!("{name} of the fake"),
+        };
+        Box::pin(async move { Ok(vec![model("default", "Default"), model("small", "Small")]) })
     }
 
     fn sign_in(&self) -> Option<(PathBuf, &'static [&'static str])> {
@@ -73,6 +82,7 @@ async fn translate(mut program: Program, mut orders: mpsc::Receiver<Command>, to
                 let message = match order {
                     None => break None,
                     Some(Command::Prompt(text)) => json!({ "prompt": text }),
+                    Some(Command::Model(model)) => json!({ "model": model }),
                     Some(Command::Interrupt) => json!({ "interrupt": true }),
                     Some(Command::Answer { request, answer }) => match answer {
                         Answer::Allow => json!({ "answer": request, "allow": true }),
@@ -107,7 +117,7 @@ async fn translate(mut program: Program, mut orders: mpsc::Receiver<Command>, to
 }
 
 /// The program. It ends with its input.
-pub fn program(resume: Option<String>, model: Option<String>, sleep: bool) {
+pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
     if sleep {
         std::thread::sleep(Duration::from_secs(120));
         return;
@@ -121,11 +131,15 @@ pub fn program(resume: Option<String>, model: Option<String>, sleep: bool) {
     let resumed = resume.is_some();
     say(&Event::Started {
         native: resume.unwrap_or("native-1".to_owned()),
-        model,
+        model: model.clone(),
         account: None,
     });
     let mut turn = 0;
     while let Ok(order) = orders.recv() {
+        if let Some(chosen) = order["model"].as_str() {
+            model = Some(chosen.to_owned());
+            continue;
+        }
         let Some(prompt) = order["prompt"].as_str() else {
             continue;
         };
@@ -161,6 +175,10 @@ pub fn program(resume: Option<String>, model: Option<String>, sleep: bool) {
                 }
                 "checkpoint" => use_kicad(&orders, "checkpoint_create", json!({ "session": "s" }), json!({})),
                 "save" => use_kicad(&orders, "sch_save", json!({ "session": "s" }), json!({})),
+                "model" => {
+                    text(model.as_deref().unwrap_or("default"));
+                    false
+                }
                 "slow" => loop {
                     text(".");
                     match orders.recv_timeout(Duration::from_millis(50)) {
@@ -202,6 +220,20 @@ pub fn program(resume: Option<String>, model: Option<String>, sleep: bool) {
                 break;
             }
         }
+        say(&Event::Usage(Usage {
+            calls: 2,
+            ms: 1500,
+            context: Some(1200),
+            models: vec![Spent {
+                model: model.clone().unwrap_or("default".to_owned()),
+                input: 200,
+                cache_read: 900,
+                cache_written: 100,
+                output: 50,
+                cost_usd: Some(0.01),
+                window: Some(200_000),
+            }],
+        }));
         say(&Event::TurnFinished { result, reason: None });
     }
 }

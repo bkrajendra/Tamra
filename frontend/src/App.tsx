@@ -86,8 +86,8 @@ export function App() {
       )
       .finally(() => setOpening(false));
   };
-  const make = async ({ name, folder, prompt }: Wish, stop: boolean) => {
-    const path = await makeProject(name, folder, stop);
+  const make = async ({ name, folder, prompt, wishes }: Wish, stop: boolean) => {
+    const path = await makeProject(name, folder, wishes, stop);
     setBegin(prompt ? { path, prompt } : null);
   };
   const ask = (window: 'open' | 'new') => {
