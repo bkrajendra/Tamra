@@ -91,6 +91,7 @@ pub trait Provider: Send + Sync {
     fn info(&self) -> &'static Info; // id, name, install help, sign-in command
     fn detect(&self) -> BoxFuture<'_, Detected>; // program, version, account
     fn sign_in(&self) -> Option<(PathBuf, &'static [&'static str])>; // program and arguments
+    fn models(&self) -> BoxFuture<'_, Result<Vec<Model>, String>>; // id, name, one line about it
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>>;
 }
 
@@ -114,6 +115,7 @@ pub struct Session {
 pub enum Command {
     Prompt(Prompt),
     Answer { request: RequestId, answer: Answer },
+    Model(String), // From the next turn on
     Interrupt,
 }
 ```
@@ -266,7 +268,7 @@ An ended conversation can be resumed if the provider can.
 | `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
-| `usage` | Only what the provider reports. Not built yet |
+| `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
 | `notice` | A warning for the user, such as an untested version |
 | `ended` | The program stopped, and why |
 
@@ -282,7 +284,9 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | --- | --- | --- |
 | GET | `/providers` | State of each provider |
 | POST | `/providers/{id}/sign-in` | Open the terminal window with the provider's sign-in command |
+| GET | `/providers/{id}/models` | The models that the user's account offers |
 | GET, POST | `/conversations` | List those of the open project, or start one |
+| PATCH | `/conversations/{id}` | Change the model or the access |
 | DELETE | `/conversations/{id}` | Delete Tamra's copy |
 | POST | `/conversations/{id}/prompts` | Send a prompt. Resumes the conversation if it had ended |
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
@@ -291,7 +295,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 
-`POST /api/v1/projects`, next to `/open`, makes a new project and opens it. It needs no agent.
+`POST /api/v1/projects`, next to `/open`, makes a new project and opens it. It needs no agent. Its `wishes` become `docs/preferences.md`, which the guidance tells the agent to read.
 
 - A page holds one conversation stream at a time. A browser allows six connections to a host, and `/updates` already uses one.
 - A prompt carries an id from the page, so a repeated request does not send it twice.
@@ -417,7 +421,11 @@ Chat has its own column that can be resized and hidden. In a narrow window, one 
 - Answers stream as cleaned markdown, with code blocks and a copy action.
 - Tool calls are single lines that open for details. Long output is cut.
 - A stopped or failed turn says why and offers to go on.
-- The panel shows provider, model, access level, kind of account, and usage if reported.
+- The model is chosen at the top of the panel, the access level below the prompt. The provider and the kind of account stand beside it.
+- An approval asks a full question, such as "Do you want to save the schematic?", and names the file. The raw call is under "Details".
+- Connections come as a `connections` block of JSON, which the page draws as a diagram and a table. `mermaid` blocks are drawn too. A diagram is shown as an image, so nothing in it can run or load anything.
+- If the agent works on the other view, the panel offers to switch. The agent does not wait for the answer. "Always" switches without asking.
+- "Usage" shows calls, tokens, list price and tool calls of the conversation.
 
 ### 12.3 Prompt
 
@@ -474,6 +482,7 @@ Each step is one pull request.
 | 5. Approvals | Plan cards, access levels, checkpoint before "Edit", warning about unsaved work | No design change happens without a click in "Ask" |
 | 6. New project | Name, folder, starter files, first prompt | KiCad 11 and 10 accept the new project |
 | 7. Guided flow | Stages, guidance, context chips, manufacturing files | The reference prompt passes with Claude. Release 0.2.0-rc.1 |
+| 7a. Feedback | Diagrams, clear questions, following view, project details, usage, model and access choice | The first user's points are covered |
 | 8. Codex | Adapter, `docs/providers.md` finished | It passes the same kit, and nothing outside its folder and the registry changed |
 | 9. Release | Diagnostics, limits, guide, version table | The reference prompt passes on Windows and macOS. Release 0.2.0 |
 

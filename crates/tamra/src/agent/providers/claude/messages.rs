@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::super::super::{Answer, Command, Event, Finish, Kind, Tool};
+use super::super::super::{Answer, Command, Event, Finish, Kind, Model, Spent, Tool, Usage};
 
 /// The first version that was tried, and the first that may differ. Claude Code updates itself every
 /// few days, so a notice about each new one would only be noise.
@@ -24,11 +24,17 @@ pub enum Out {
 pub struct Reader {
     /// The provider's id of the conversation, once it is known.
     native: Option<String>,
+    model: Option<String>,
+    /// The tokens that the last call of a model read.
+    context: Option<u64>,
+    /// What each model took so far, for versions that do not tell it by the turn.
+    spent: HashMap<String, Value>,
     /// The message that is being streamed. It comes once more as a whole.
     streaming: String,
     /// What each tool that waits for an answer would get.
     inputs: HashMap<String, Value>,
     interrupts: u32,
+    models: u32,
 }
 
 impl Reader {
@@ -42,6 +48,14 @@ impl Reader {
                     "type": "control_request",
                     "request_id": format!("interrupt-{}", self.interrupts),
                     "request": { "subtype": "interrupt" },
+                })
+            }
+            Command::Model(model) => {
+                self.models += 1;
+                json!({
+                    "type": "control_request",
+                    "request_id": format!("model-{}", self.models),
+                    "request": { "subtype": "set_model", "model": model },
                 })
             }
             Command::Answer { request, answer } => {
@@ -73,8 +87,9 @@ impl Reader {
                     .into_iter()
                     .collect()
             }
-            "result" => vec![finished(&message)],
-            "system" | "control_response" | "rate_limit_event" => vec![],
+            "result" => self.usage(&message).into_iter().chain([finished(&message)]).collect(),
+            "control_response" => not_changed(&message["response"]).into_iter().collect(),
+            "system" | "rate_limit_event" => vec![],
             kind => {
                 tracing::info!(kind, "a message of Claude Code was skipped");
                 vec![]
@@ -86,9 +101,11 @@ impl Reader {
     /// Comes at the start of every turn.
     fn started(&mut self, message: &Value) -> Vec<Event> {
         let native = text(message, "session_id");
-        if self.native.as_deref() == Some(native) {
+        let model = message["model"].as_str().map(str::to_owned);
+        if self.native.as_deref() == Some(native) && self.model == model {
             return vec![];
         }
+        self.model.clone_from(&model);
         let first = self.native.replace(native.to_owned()).is_none();
         let account = match text(message, "apiKeySource") {
             // It does not say more about a user who signed in.
@@ -97,7 +114,7 @@ impl Reader {
         };
         let mut events = vec![Event::Started {
             native: native.to_owned(),
-            model: message["model"].as_str().map(str::to_owned),
+            model,
             account,
         }];
         if first {
@@ -119,6 +136,9 @@ impl Reader {
         match text(event, "type") {
             "message_start" => {
                 self.streaming = text(&event["message"], "id").to_owned();
+                let usage = &event["message"]["usage"];
+                let read = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+                self.context = Some(read.iter().map(|key| number(usage, key)).sum()).filter(|n| *n > 0);
                 None
             }
             "content_block_delta" if event["delta"]["type"] == "text_delta" => Some(Event::Text {
@@ -151,6 +171,38 @@ impl Reader {
         events.collect()
     }
 
+    fn usage(&mut self, message: &Value) -> Option<Event> {
+        let total = message["modelUsage"].as_object()?;
+        let turn = message["model_usage_since_last_result"].as_object();
+        let models = turn.unwrap_or(total).iter().map(|(model, usage)| {
+            let before = self.spent.get(model).filter(|_| turn.is_none());
+            let since = |key| number(usage, key).saturating_sub(before.map_or(0, |b| number(b, key)));
+            let cost = |usage: &Value| usage["costUSD"].as_f64();
+            Spent {
+                model: model.clone(),
+                input: since("inputTokens"),
+                cache_read: since("cacheReadInputTokens"),
+                cache_written: since("cacheCreationInputTokens"),
+                output: since("outputTokens"),
+                cost_usd: cost(usage).map(|all| (all - before.and_then(cost).unwrap_or(0.0)).max(0.0)),
+                window: usage["contextWindow"].as_u64(),
+            }
+        });
+        let models: Vec<_> = models
+            .filter(|m| m.input + m.cache_read + m.cache_written + m.output > 0)
+            .collect();
+        self.spent = total.clone().into_iter().collect();
+        let calls = message["begun_message_ids"].as_array().map(|ids| ids.len() as u64);
+        (!models.is_empty()).then(|| {
+            Event::Usage(Usage {
+                calls: calls.unwrap_or_else(|| number(message, "num_turns")),
+                ms: number(message, "duration_api_ms"),
+                context: self.context,
+                models,
+            })
+        })
+    }
+
     fn asked(&mut self, message: &Value) -> Vec<Out> {
         let request = text(message, "request_id").to_owned();
         let asked = &message["request"];
@@ -174,6 +226,33 @@ impl Reader {
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn number(value: &Value, key: &str) -> u64 {
+    value.get(key).and_then(Value::as_u64).unwrap_or_default()
+}
+
+/// The models in the answer to the first request, if this is it.
+pub fn models(message: &Value) -> Option<Vec<Model>> {
+    let response = &message["response"];
+    if text(message, "type") != "control_response" || text(response, "request_id") != "initialize" {
+        return None;
+    }
+    let models = response["response"]["models"].as_array().into_iter().flatten();
+    let models = models.map(|model| Model {
+        id: text(model, "value").to_owned(),
+        name: text(model, "displayName").to_owned(),
+        about: text(model, "description").to_owned(),
+    });
+    Some(models.filter(|m| !m.id.is_empty()).collect())
+}
+
+/// Tells when the user's choice of a model was refused.
+fn not_changed(response: &Value) -> Option<Event> {
+    let failed = text(response, "subtype") == "error" && text(response, "request_id").starts_with("model-");
+    failed.then(|| Event::Notice {
+        text: format!("The model was not changed: {}", text(response, "error")),
+    })
 }
 
 fn is_tested(version: &str) -> bool {
@@ -371,6 +450,74 @@ mod tests {
         assert_eq!(reply["response"]["subtype"], "error");
         assert_eq!(reader.read(json!({ "type": "from_the_future" })), []);
         assert_eq!(reader.read(json!([1])), []);
+    }
+
+    #[test]
+    fn tells_what_each_turn_took() {
+        let of = |tokens: u64, cost: f64| json!({ "inputTokens": tokens, "outputTokens": 1, "costUSD": cost, "contextWindow": 1000 });
+        let mut reader = Reader::default();
+        let start = json!({ "type": "message_start", "message": {
+            "id": "m", "usage": { "input_tokens": 5, "cache_read_input_tokens": 70, "cache_creation_input_tokens": 25 },
+        } });
+        reader.read(json!({ "type": "stream_event", "event": start }));
+        let mut take = |message: Value| match reader.read(message).remove(0) {
+            Out::Event(Event::Usage(usage)) => usage,
+            other => panic!("{other:?}"),
+        };
+        let first = take(json!({
+            "type": "result", "num_turns": 2, "duration_api_ms": 30, "begun_message_ids": ["a", "b", "c"],
+            "modelUsage": { "big": of(100, 0.5) }, "model_usage_since_last_result": { "big": of(100, 0.5) },
+        }));
+        assert_eq!((first.calls, first.ms, first.context), (3, 30, Some(100)));
+        assert_eq!(
+            (first.models[0].input, first.models[0].cost_usd, first.models[0].window),
+            (100, Some(0.5), Some(1000))
+        );
+        // An older version only tells the sums.
+        let mut later =
+            json!({ "type": "result", "num_turns": 1, "modelUsage": { "big": of(130, 0.75), "small": of(7, 0.25) } });
+        later["modelUsage"]["big"]["outputTokens"] = json!(3);
+        let second = take(later);
+        let told: Vec<_> = second
+            .models
+            .iter()
+            .map(|m| (m.model.as_str(), m.input, m.output, m.cost_usd))
+            .collect();
+        assert_eq!(told, [("big", 30, 2, Some(0.25)), ("small", 7, 1, Some(0.25))]);
+        assert_eq!(second.calls, 1);
+    }
+
+    #[test]
+    fn changes_the_model_and_tells_when_it_did_not() {
+        let mut reader = Reader::default();
+        let sent = reader.order(Command::Model("opus".into())).unwrap();
+        assert_eq!(
+            (&sent["request_id"], &sent["request"]["model"]),
+            (&json!("model-1"), &json!("opus"))
+        );
+        let answer = |subtype: &str| {
+            json!({ "type": "control_response", "response": {
+            "subtype": subtype, "request_id": "model-1", "error": "not in your plan",
+        } })
+        };
+        assert_eq!(reader.read(answer("success")), []);
+        assert!(
+            matches!(&reader.read(answer("error"))[..], [Out::Event(Event::Notice { text })] if text.contains("plan"))
+        );
+        let init = |model: &str| json!({ "type": "system", "subtype": "init", "session_id": "s", "model": model, "claude_code_version": "2.1.358" });
+        assert_eq!(reader.read(init("a")).len(), 1);
+        assert_eq!(reader.read(init("a")).len(), 0);
+        assert_eq!(reader.read(init("b")).len(), 1);
+        let hello = json!({ "type": "control_response", "response": { "subtype": "success", "request_id": "initialize", "response": {
+            "models": [{ "value": "opus", "displayName": "Opus", "description": "For complex work" }, {}],
+        } } });
+        let opus = Model {
+            id: "opus".into(),
+            name: "Opus".into(),
+            about: "For complex work".into(),
+        };
+        assert_eq!(models(&hello), Some(vec![opus]));
+        assert_eq!(models(&init("a")), None);
     }
 
     #[test]

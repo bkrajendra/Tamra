@@ -279,8 +279,8 @@ export async function readDetails<T>(id: string): Promise<T> {
 export const openProject = (path: string, stop = false) => send(stopping('open', stop), { path });
 
 /** Makes a project in a folder of its own in `folder`, and opens it. Gives the path of its file. */
-export async function makeProject(name: string, folder: string, stop = false): Promise<string> {
-  const response = await post(stopping('projects', stop), { name, folder });
+export async function makeProject(name: string, folder: string, wishes: string | null, stop = false): Promise<string> {
+  const response = await post(stopping('projects', stop), { name, folder, wishes });
   return ((await response.json()) as { path: string }).path;
 }
 

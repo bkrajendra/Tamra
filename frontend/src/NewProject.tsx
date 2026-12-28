@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Dialog } from './Dialog';
 import { Folders } from './Folders';
+import { WISHES, wishesText, type Wishes } from './wishes';
 
 export interface Wish {
   name: string;
@@ -8,6 +9,8 @@ export interface Wish {
   folder: string;
   /** What the assistant is asked first. Empty for nothing. */
   prompt: string;
+  /** What the user chose about it, for the assistant. */
+  wishes: string | null;
 }
 
 interface Props {
@@ -30,6 +33,7 @@ interface Props {
 export function NewProject({ start, problem, making, chat, canDesign, onSettings, onChange, onMake, onClose }: Props) {
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
+  const [wishes, setWishes] = useState<Wishes>({});
   const [folder, setFolder] = useState<string | null>(null);
   const ready = name.trim() !== '' && folder !== null && !making;
   const separator = folder?.includes('\\') ? '\\' : '/';
@@ -39,7 +43,7 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
         id="new-project"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) onMake({ name: name.trim(), folder, prompt: chat ? prompt.trim() : '' });
+          if (ready) onMake({ name: name.trim(), folder, prompt: chat ? prompt.trim() : '', wishes: chat ? wishesText(name.trim(), wishes) : null });
         }}
       >
         <label>
@@ -77,6 +81,34 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
             </button>
             .
           </p>
+        )}
+        {chat && (
+          <fieldset className="wishes">
+            <legend>Details for the assistant (optional)</legend>
+            {WISHES.map((wish) => (
+              <label key={wish.id}>
+                {wish.label}
+                {'options' in wish ? (
+                  <select className="field" value={wishes[wish.id] ?? ''} onChange={(e) => setWishes({ ...wishes, [wish.id]: e.target.value })}>
+                    <option value="">Not decided</option>
+                    {wish.options.map((option) => (
+                      <option key={option}>{option}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    className="field"
+                    maxLength={80}
+                    placeholder={wish.placeholder}
+                    value={wishes[wish.id] ?? ''}
+                    onChange={(e) => setWishes({ ...wishes, [wish.id]: e.target.value })}
+                  />
+                )}
+              </label>
+            ))}
+            <small>Kept in the project as docs/preferences.md, where you can change them later.</small>
+          </fieldset>
         )}
         {chat && !canDesign && (
           <p>

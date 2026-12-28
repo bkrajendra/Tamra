@@ -32,8 +32,37 @@ export interface Conversation {
   provider: string;
   title: string;
   access: Access;
+  /** `null` for the provider's usual one. */
+  model: string | null;
   /** In milliseconds since 1970. */
   used: number;
+}
+
+/** A model that can be chosen. */
+export interface Model {
+  id: string;
+  name: string;
+  about: string;
+}
+
+/** The tokens of one model in one turn. */
+export interface Spent {
+  model: string;
+  input: number;
+  cacheRead: number;
+  cacheWritten: number;
+  output: number;
+  costUsd: number | null;
+  /** The most tokens that it can read at once. */
+  window: number | null;
+}
+
+export interface Usage {
+  calls: number;
+  ms: number;
+  /** The tokens that the last call read. */
+  context: number | null;
+  models: Spent[];
 }
 
 export interface Tool {
@@ -62,13 +91,14 @@ export type AgentEvent =
   | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan } }
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
+  | { type: 'usage'; data: Usage }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
   | { type: 'ended'; data: { reason: string | null } };
 
 /** One thing in the conversation as it is shown. */
 export type Item =
-  | { kind: 'prompt'; key: string; text: string }
+  | { kind: 'prompt'; key: string; text: string; time: number }
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tool'; key: string; tool: Tool; ok: boolean | null; output: string }
   | {
@@ -82,18 +112,20 @@ export type Item =
 
 export interface Talk {
   items: Item[];
+  /** What each turn took, as far as the provider told. */
+  turns: (Usage & { time: number })[];
   /** From the last program that said so. */
   model: string | null;
   account: string | null;
 }
 
-export const NOTHING_SAID: Talk = { items: [], model: null, account: null };
+export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null };
 
 const change = (items: Item[], key: string, next: (item: Item) => Item) =>
   items.map((item) => (item.key === key ? next(item) : item));
 
 /** The conversation after one more event. */
-export function after(talk: Talk, sequence: number, event: AgentEvent): Talk {
+export function after(talk: Talk, sequence: number, time: number, event: AgentEvent): Talk {
   const { items } = talk;
   const add = (item: Item): Talk => ({ ...talk, items: [...items, item] });
   const note = (text: string, bad = false) => add({ kind: 'note', key: `n${sequence}`, text, bad });
@@ -101,7 +133,7 @@ export function after(talk: Talk, sequence: number, event: AgentEvent): Talk {
     case 'started':
       return { ...talk, model: event.data.model, account: event.data.account };
     case 'prompt':
-      return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text });
+      return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time });
     case 'text': {
       const last = items.at(-1);
       const key = `m${event.data.message}`;
@@ -132,6 +164,8 @@ export function after(talk: Talk, sequence: number, event: AgentEvent): Talk {
               : 'denied';
       return { ...talk, items: change(items, `r${event.data.request}`, (i) => (i.kind === 'approval' ? { ...i, state } : i)) };
     }
+    case 'usage':
+      return { ...talk, turns: [...talk.turns, { ...event.data, time }] };
     case 'turn-finished':
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
@@ -153,7 +187,7 @@ export class Refused extends Error {
   }
 }
 
-async function ask<T>(method: 'GET' | 'POST' | 'DELETE', what: string, body?: unknown): Promise<T> {
+async function ask<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', what: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/v1/agent/${what}`, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
@@ -176,8 +210,13 @@ export const readProviders = () => ask<Provider[]>('GET', 'providers');
 /** Opens a terminal window on the user's machine. */
 export const signIn = (provider: string) => ask<void>('POST', `providers/${encodeURIComponent(provider)}/sign-in`);
 export const readConversations = () => ask<Conversation[]>('GET', 'conversations');
-export const startConversation = (provider: string, access: Access) =>
-  ask<Conversation>('POST', 'conversations', { provider, access });
+/** Starts the provider's program for a moment. */
+export const readModels = (provider: string) => ask<Model[]>('GET', `providers/${encodeURIComponent(provider)}/models`);
+export const startConversation = (provider: string, access: Access, model: string | null) =>
+  ask<Conversation>('POST', 'conversations', { provider, access, model });
+/** Also while it runs. */
+export const changeConversation = (id: string, change: { access?: Access; model?: string }) =>
+  ask<Conversation>('PATCH', at(id), change);
 /** With `discard` also when that loses changes. */
 export const deleteConversation = (id: string, discard = false) => ask<void>('DELETE', `${at(id)}?discard=${discard}`);
 /** `prompt` is the page's own id for it, so that nothing is asked twice. `discard` lets another conversation lose changes. */

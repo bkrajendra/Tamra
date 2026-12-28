@@ -1,7 +1,8 @@
 import { Check, Copy } from 'lucide-react';
-import { memo, useRef, useState, type ReactNode } from 'react';
+import { isValidElement, memo, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { pictureOf } from './Diagram';
 
 function Code({ children }: { children?: ReactNode }) {
   const block = useRef<HTMLPreElement>(null);
@@ -23,8 +24,18 @@ function Code({ children }: { children?: ReactNode }) {
   );
 }
 
+/** A block of code, or the picture that it describes. */
+function Block({ children }: { children?: ReactNode }) {
+  if (isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+    const language = /language-(\w+)/.exec(children.props.className ?? '')?.[1] ?? '';
+    const picture = pictureOf(language, String(children.props.children ?? ''));
+    if (picture) return picture;
+  }
+  return <Code>{children}</Code>;
+}
+
 const PARTS: Components = {
-  pre: ({ children }) => <Code>{children}</Code>,
+  pre: ({ children }) => <Block>{children}</Block>,
   // An address can carry what the agent has read, so nothing is fetched without a click.
   img: ({ alt, src }) => <span className="quiet-text">[picture: {alt || String(src ?? '')}]</span>,
   a: ({ href, children }) =>

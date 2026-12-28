@@ -13,9 +13,9 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::manager::{ConversationView, Prompt, ProviderView, Refusal};
+use super::manager::{Change, ConversationView, Prompt, ProviderView, Refusal};
 use super::store::Log;
-use super::{Access, Answer};
+use super::{Access, Answer, Model};
 use crate::host::Host;
 use crate::server::Current;
 
@@ -27,8 +27,9 @@ pub fn routes() -> Router<Arc<Host>> {
     Router::new()
         .route("/providers", get(providers))
         .route("/providers/{id}/sign-in", post(sign_in))
+        .route("/providers/{id}/models", get(models))
         .route("/conversations", get(list).post(create))
-        .route("/conversations/{id}", delete(remove))
+        .route("/conversations/{id}", delete(remove).patch(change))
         .route("/conversations/{id}/prompts", post(prompt))
         .route("/conversations/{id}/interrupt", post(interrupt))
         .route("/conversations/{id}/approvals/{request}", post(answer))
@@ -55,6 +56,10 @@ async fn sign_in(Shared(host): Shared<Arc<Host>>, Path(id): Path<String>) -> Res
     Ok(StatusCode::ACCEPTED)
 }
 
+async fn models(Shared(host): Shared<Arc<Host>>, Path(id): Path<String>) -> Result<Json<Vec<Model>>, Refusal> {
+    Ok(Json(host.agents().models(&id).await?))
+}
+
 async fn list(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Json<Vec<ConversationView>> {
     Json(host.agents().list(open.state.dir()))
 }
@@ -72,20 +77,38 @@ async fn create(
     Current(open): Current,
     Json(wanted): Json<Wanted>,
 ) -> Result<Response, Refusal> {
-    if let Some(model) = &wanted.model {
-        // It becomes an argument, so it must not look like an option.
-        let fits = |c: char| c.is_ascii_alphanumeric() || "-_.:/[]@".contains(c);
-        if model.starts_with('-') || model.is_empty() || model.len() > LONGEST_NAME || !model.chars().all(fits) {
-            return Err(Refusal {
-                code: "start-failed",
-                error: "This is no name of a model.".to_owned(),
-            });
-        }
-    }
+    check_model(wanted.model.as_deref())?;
     let made = host
         .agents()
         .create(open.state.dir(), &wanted.provider, wanted.access, wanted.model)?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+fn check_model(model: Option<&str>) -> Result<(), Refusal> {
+    // It becomes an argument, so it must not look like an option.
+    let fits = |c: char| c.is_ascii_alphanumeric() || "-_.:/[]@".contains(c);
+    match model {
+        Some(m) if m.starts_with('-') || m.is_empty() || m.len() > LONGEST_NAME || !m.chars().all(fits) => {
+            Err(Refusal {
+                code: "start-failed",
+                error: "This is no name of a model.".to_owned(),
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Gives a conversation another access level or model, also while it runs.
+async fn change(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path(id): Path<String>,
+    Json(change): Json<Change>,
+) -> Result<Json<ConversationView>, Refusal> {
+    check_model(change.model.as_deref())?;
+    whole(async move { host.agents().change(open.state.dir(), &id, change).await })
+        .await
+        .map(Json)
 }
 
 /// Whether the user agreed to lose what is not saved.

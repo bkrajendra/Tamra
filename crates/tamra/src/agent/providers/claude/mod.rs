@@ -14,10 +14,10 @@ use serde_json::{json, Value};
 use tempfile::TempPath;
 use tokio::sync::mpsc;
 
-use self::messages::{Out, Reader};
+use self::messages::{models, Out, Reader};
 use super::super::process::{Line, Program};
 use super::super::{
-    Access, At, BoxFuture, Command, Detected, Event, Info, Provider, Readiness, Server, Session, Start, WAITING,
+    Access, At, BoxFuture, Command, Detected, Event, Info, Model, Provider, Readiness, Server, Session, Start, WAITING,
 };
 use crate::fetch;
 use crate::install::claude_code;
@@ -38,6 +38,21 @@ const CHANGING: &[&str] = &[
     "NotebookEdit",
     "WebFetch",
     "WebSearch",
+];
+
+/// How Tamra talks with it, whatever about.
+const TALK: &[&str] = &[
+    "-p",
+    "--input-format=stream-json",
+    "--output-format=stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool=stdio",
+    "--permission-mode=manual",
+    // Not those of the project: a downloaded one could bring commands that run without asking.
+    "--setting-sources=user",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
 ];
 
 impl Provider for Claude {
@@ -77,6 +92,30 @@ impl Provider for Claude {
         Some((claude_code()?, &["auth", "login"]))
     }
 
+    fn models(&self) -> BoxFuture<'_, Result<Vec<Model>, String>> {
+        Box::pin(async {
+            let program = claude_code().ok_or("Claude Code was not found on this computer.")?;
+            let mut command = fetch::command(program);
+            // Nothing is asked, so nothing is kept and no model works.
+            command
+                .args([TALK, &["--tools="]].concat())
+                .current_dir(std::env::temp_dir())
+                .env_remove("CLAUDECODE");
+            let mut program = Program::start(command).map_err(|e| format!("Claude Code could not be started: {e}"))?;
+            let mut found = Err("Claude Code did not name its models.".to_owned());
+            if program.send(&hello()).await.is_ok() {
+                while let Some(Line::Text(line)) = program.next().await {
+                    if let Some(models) = serde_json::from_str(&line).ok().as_ref().and_then(models) {
+                        found = Ok(models);
+                        break;
+                    }
+                }
+            }
+            program.stop().await;
+            found
+        })
+    }
+
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>> {
         Box::pin(async move {
             let program = claude_code().ok_or("Claude Code was not found on this computer.")?;
@@ -87,12 +126,7 @@ impl Provider for Claude {
             // Set where Tamra itself was started by Claude Code, which refuses to run inside itself.
             command.env_remove("CLAUDECODE");
             let mut program = Program::start(command).map_err(|e| format!("Claude Code could not be started: {e}"))?;
-            let hello = json!({
-                "type": "control_request",
-                "request_id": "initialize",
-                "request": { "subtype": "initialize" },
-            });
-            if let Err(error) = program.send(&hello).await {
+            if let Err(error) = program.send(&hello()).await {
                 let why = program.complaint().await.unwrap_or(error.to_string());
                 program.stop().await;
                 return Err(format!("Claude Code does not listen: {why}"));
@@ -106,6 +140,15 @@ impl Provider for Claude {
             Ok(Session { commands, events })
         })
     }
+}
+
+/// The first message, which Claude Code answers with what it can do.
+fn hello() -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": "initialize",
+        "request": { "subtype": "initialize" },
+    })
 }
 
 /// The file is there until the answer is dropped.
@@ -127,21 +170,7 @@ fn arguments(start: &Start, guide: &Path) -> Vec<OsString> {
     let servers = start.servers.iter().map(|s| format!("mcp__{}", s.name));
     let ask: Vec<_> = tools.iter().map(|t| (*t).to_owned()).chain(servers).collect();
     let settings = json!({ "permissions": { "ask": ask } });
-    let mut arguments: Vec<OsString> = [
-        "-p",
-        "--input-format=stream-json",
-        "--output-format=stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--permission-prompt-tool=stdio",
-        "--permission-mode=manual",
-        // Not those of the project: a downloaded one could bring commands that run without asking.
-        "--setting-sources=user",
-        "--strict-mcp-config",
-        "--disable-slash-commands",
-    ]
-    .map(Into::into)
-    .into();
+    let mut arguments: Vec<OsString> = TALK.iter().map(Into::into).collect();
     arguments.push(format!("--tools={}", tools.join(",")).into());
     arguments.push(format!("--settings={settings}").into());
     arguments.push(format!("--mcp-config={}", servers_of(&start.servers)).into());

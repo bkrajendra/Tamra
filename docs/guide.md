@@ -26,9 +26,17 @@ Tamra redraws what you save, usually within two seconds, and only the sheets and
 
 "Open project" in the File menu, or Ctrl+O (⌘O), opens another project in the same window. It lists the folders of your computer and the KiCad projects in them, and takes a typed path. The projects opened last are in the File menu, behind the project's name, and on the start page. Every page of the same Tamra shows the same project; start a second Tamra to see two at once.
 
-"New project" on the start page and in the File menu creates an empty schematic and board in a new folder. It never overwrites anything. With the chat turned on, it also takes a first message, such as what you want to build. KiCad 10 and 11 open the files.
+"New project" on the start page and in the File menu creates an empty schematic and board in a new folder. It never overwrites anything. With the chat turned on, it also takes a first message, such as what you want to build, and details such as units, the smallest part size, assembly, layers and the largest size. The details are kept in the project as `docs/preferences.md`, which the assistant reads and you can edit. KiCad 10 and 11 open the files.
 
 Above the chat are the stages from a brief to manufacturing files: brief, parts, schematic, board, review and files. Press one to see how far it is and what to do next. You approve the brief and the list of parts after reading them. The others turn green by a check: ERC, DRC, the review by `kicad-ai-mcp`, and the files in the folder `fab`. A stage goes back when the design changes. You can start at any of them, and nothing is ordered or uploaded. An engineer has to review the design before you order it.
+
+The model is chosen above the chat, and what the assistant may do below the message field. Both can be changed in the middle of a conversation: "Ask before changes", "Edit the design", which makes a checkpoint first, and "Only look". An approval says in words what will happen, with the exact call under "Details".
+
+When the assistant starts on the other view, the chat offers to show it. "Always", or "Follow the assistant" in the View menu, switches without asking.
+
+Proposed connections come as a diagram, with a table of all pins below. Click a diagram to enlarge it, or copy it as Mermaid text.
+
+"Usage" in the chat counts the model calls, tokens and tool calls of the conversation. The list price is what the tokens cost with an API key, not what a Claude plan is billed.
 
 To ask about something in the drawing, pick a part, a net or a finding, and press it above the message field. What is sent about it shows when you press it again.
 

@@ -40,6 +40,8 @@ pub trait Provider: Send + Sync {
     fn detect(&self) -> BoxFuture<'_, Detected>;
     /// The program and the arguments with which it signs the user in, if it is installed.
     fn sign_in(&self) -> Option<(PathBuf, &'static [&'static str])>;
+    /// The models that the user's account can choose from, the usual one first.
+    fn models(&self) -> BoxFuture<'_, Result<Vec<Model>, String>>;
     /// Starts the program. Dropping the future stops it again.
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>>;
 }
@@ -53,6 +55,14 @@ pub struct Info {
     pub home: &'static str,
     /// The command that signs in, for people who type it themselves.
     pub sign_in: &'static str,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Model {
+    /// As the provider takes it.
+    pub id: String,
+    pub name: String,
+    pub about: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,7 +138,12 @@ pub struct Session {
 #[derive(Debug)]
 pub enum Command {
     Prompt(String),
-    Answer { request: String, answer: Answer },
+    Answer {
+        request: String,
+        answer: Answer,
+    },
+    /// Goes on with another model.
+    Model(String),
     Interrupt,
 }
 
@@ -191,6 +206,8 @@ pub enum Event {
         allowed: bool,
         by: By,
     },
+    /// What a turn took. It comes before the turn's end, if the provider tells.
+    Usage(Usage),
     TurnFinished {
         result: Finish,
         reason: Option<String>,
@@ -202,6 +219,33 @@ pub enum Event {
     Ended {
         reason: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    /// How often a model was asked.
+    pub calls: u64,
+    /// How long the models took, in milliseconds.
+    pub ms: u64,
+    /// The tokens that the last call had to read: the size of the conversation.
+    pub context: Option<u64>,
+    pub models: Vec<Spent>,
+}
+
+/// The tokens of one model in one turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Spent {
+    pub model: String,
+    /// Read for the full price, without the two below.
+    pub input: u64,
+    pub cache_read: u64,
+    pub cache_written: u64,
+    pub output: u64,
+    /// By the provider's price list. A plan is not billed by it.
+    pub cost_usd: Option<f64>,
+    /// The most tokens that it can read at once.
+    pub window: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

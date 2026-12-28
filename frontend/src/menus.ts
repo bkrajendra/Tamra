@@ -42,6 +42,8 @@ interface Means {
   right: Part;
   tools: Part;
   grid: Part;
+  /** Whether the view goes along with the assistant, where there is a chat. */
+  follow: Part | null;
   fullScreen: () => void;
   theme: { now: Theme; set: (theme: Theme) => void };
   /** For each document, whether its check can be run now. */
@@ -85,6 +87,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
         toggle('Side panel', m.right),
         toggle('Floating tools', m.tools),
         toggle('Grid', m.grid, { disabled: m.view !== 'schematic' }),
+        ...(m.follow ? [toggle('Follow the assistant', m.follow)] : []),
         '-',
         { heading: 'Theme' },
         ...THEMES.map(({ id, label }) => ({ label, checked: m.theme.now === id, run: () => m.theme.set(id) })),
