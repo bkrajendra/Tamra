@@ -17,7 +17,10 @@ export type Side = (typeof SIDES)[number];
 export const ZOOM_IN = 1.25;
 export const ZOOM_OUT = 0.8;
 
-/** Select picks what is clicked, and pan only moves the drawing. Dragging moves it in both. */
+/**
+ * Select picks what is clicked, and pan only moves the drawing. Dragging moves it in both.
+ * In 3D, dragging turns the board with the first, and moves it with the second.
+ */
 export type Tool = 'select' | 'pan';
 
 const TOOLS_COOKIE = 'tamra_tools';

@@ -312,10 +312,12 @@ header > .menu-place {
 
 .views {
   --step: 0;
+  --view: 116px;
   position: relative;
   display: flex;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .views[data-view='board'] {
@@ -331,19 +333,23 @@ header > .menu-place {
   content: '';
   position: absolute;
   inset-block: 0;
-  width: 56px;
+  width: var(--view);
   background: var(--selected);
   border-radius: calc(var(--radius) - 1px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
   translate: calc(var(--step) * 100%);
   transition: translate 0.25s ease;
 }
 
 .views button {
   position: relative;
-  display: grid;
-  place-content: center;
-  width: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: var(--view);
   height: 38px;
+  font-weight: 600;
   border-radius: calc(var(--radius) - 1px);
   transition: color 0.25s;
 }
@@ -354,7 +360,7 @@ header > .menu-place {
 
 .views .dot {
   position: absolute;
-  inset: 6px 10px auto auto;
+  inset: 5px 6px auto auto;
 }
 
 .tip {
@@ -435,6 +441,15 @@ tr[data-picked='true'] {
   flex: none;
   width: 34px;
   height: 34px;
+  border-radius: 8px;
+  transition: background 0.12s;
+}
+
+/* Thinner lines, which stay sharp at this size. */
+.icon svg,
+.views svg,
+.look-menu svg {
+  stroke-width: 1.75;
 }
 
 .icon:enabled:hover,
@@ -443,8 +458,8 @@ tr[data-picked='true'] {
 .project:hover,
 .views button:not([aria-pressed='true']):hover,
 .chips button:not([aria-pressed='true']):hover,
-.segments button:enabled:hover,
-.percent:hover,
+.sides button:enabled:hover,
+.look-menu .menu-place > button:hover,
 .pin button:not([aria-pressed='true']):hover,
 .entry:not([aria-pressed='true']):hover,
 tbody tr:not([data-picked='true']):hover {
@@ -460,6 +475,10 @@ tbody tr:not([data-picked='true']):hover {
 
 .button,
 .select {
+  box-shadow: 0 1px 2px light-dark(rgb(40 30 80 / 7%), rgb(0 0 0 / 30%));
+  transition:
+    background 0.12s,
+    border-color 0.12s;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -475,6 +494,12 @@ tbody tr:not([data-picked='true']):hover {
 .button:enabled:hover,
 .select:hover {
   background: var(--hover);
+  border-color: color-mix(in srgb, var(--text) 22%, var(--line));
+}
+
+.button:enabled:active,
+.select:active {
+  box-shadow: none;
 }
 
 .button.main {
@@ -630,8 +655,8 @@ input[type='checkbox'] {
 
 /* Lies over the drawing, which shows through. */
 .glass {
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
-  border: 1px solid color-mix(in srgb, var(--panel) 40%, transparent);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
   box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
   -webkit-backdrop-filter: blur(10px) saturate(1.5);
   backdrop-filter: blur(10px) saturate(1.5);
@@ -652,40 +677,38 @@ input[type='checkbox'] {
  * keyboard, and a touch screen, which has no pointer to come back with, always shows it.
  */
 @media (hover: hover) {
-  .stage-area:not(:hover, :has(:focus-visible)) > .floating {
+  .stage-area:not(:hover, :has(:focus-visible, [aria-expanded='true'])) > .floating {
     opacity: 0;
     translate: 0 var(--away);
     transition-delay: 0.3s;
   }
 }
 
-.tools-button {
+.tools {
   --away: -8px;
   inset: 12px auto auto 12px;
-  display: flex;
-  align-items: flex-start;
-  max-width: calc(100% - 24px);
+  max-width: calc(100% - 180px);
   padding: 4px;
-  border-radius: 22px;
+  border-radius: var(--radius);
 }
 
-.tools-button > .icon {
-  border-radius: 50%;
-  color: var(--accent);
+.look-menu {
+  --away: -8px;
+  inset: 12px 14px auto auto;
+  padding: 4px;
+  border-radius: var(--radius);
 }
 
-.reveal {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: 0fr;
-  transition: grid-template-columns 0.2s ease;
+.look-menu .menu-place > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  font-weight: 600;
 }
 
-[data-open='true'] > .reveal {
-  grid-template-columns: 1fr;
-}
-
-/* Always one row, which is uncovered as the button opens. In a narrow window it can be scrolled. */
+/* Always one row. In a narrow window it can be scrolled. */
 .toolbar {
   display: flex;
   align-items: center;
@@ -699,14 +722,6 @@ input[type='checkbox'] {
   flex: none;
 }
 
-.toolbar > :first-child {
-  margin-inline-start: 4px;
-}
-
-.toolbar > :last-child {
-  margin-inline-end: 6px;
-}
-
 .toolbar hr {
   height: 22px;
   margin: 0 6px;
@@ -714,16 +729,44 @@ input[type='checkbox'] {
   border-inline-start: 1px solid color-mix(in srgb, var(--text) 25%, transparent);
 }
 
+.toolbar .icon[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--accent);
+}
+
+.sides {
+  display: flex;
+  gap: 2px;
+}
+
+.sides button {
+  height: 34px;
+  padding: 0 10px;
+  font-weight: 550;
+}
+
+/* One of a few, side by side. */
 .segments {
   display: flex;
+  padding: 2px;
+  background: var(--hover);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
 
 .segments button {
-  height: 30px;
-  padding: 0 12px;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 2px;
+  font-size: 12px;
   font-weight: 550;
+}
+
+.segments button[aria-pressed='true'] {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: var(--shadow);
 }
 
 main.card {
@@ -908,8 +951,9 @@ main.card {
 }
 
 .percent {
-  min-width: 56px;
-  height: 34px;
+  min-width: 48px;
+  text-align: center;
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1283,7 +1327,7 @@ main.message {
 
 .setting {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
+  grid-template-columns: 88px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   padding: 6px 14px;
@@ -1297,7 +1341,8 @@ main.message {
 }
 
 .colors button {
-  width: 36px;
+  flex: 1;
+  max-width: 40px;
   height: 24px;
   box-shadow: inset 0 0 0 1px rgb(120 120 140 / 45%);
 }
@@ -1305,6 +1350,100 @@ main.message {
 .colors button[aria-pressed='true'] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.colors .auto {
+  background: var(--hover);
+  color: var(--quiet);
+  font-size: 11px;
+}
+
+/* A checkbox that looks like what it does: something is on or off at once. */
+input.switch {
+  appearance: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  margin-inline-start: auto;
+  background: color-mix(in srgb, var(--text) 28%, var(--panel));
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch::before {
+  content: '';
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  transition: translate 0.15s ease;
+}
+
+.switch:checked {
+  background: var(--main);
+}
+
+.switch:checked::before {
+  translate: 14px;
+}
+
+.switch:focus-visible {
+  outline-offset: 2px;
+}
+
+.setting .field {
+  min-height: 30px;
+  min-width: 0;
+}
+
+/* The question before the first look at the board in 3D */
+
+.render-question {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 4px 14px 8px;
+}
+
+.answers button {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: start;
+  transition: border-color 0.12s;
+}
+
+.answers button:hover {
+  border-color: var(--accent);
+}
+
+.answers img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.answers :is(strong, span) {
+  padding-inline: 4px;
+}
+
+.answers strong {
+  font-size: 15px;
+}
+
+.answers span {
+  color: var(--quiet);
 }
 
 .slider input {
@@ -2157,7 +2296,7 @@ a.button {
   }
 
   .floating,
-  .reveal,
+  .switch::before,
   .views::before {
     transition: none;
   }
@@ -2944,8 +3083,19 @@ a.button {
     grid-template-columns: 220px minmax(0, 1fr);
   }
 
-  header .brand strong {
+  header .brand strong,
+  .views .label {
     display: none;
+  }
+
+  /* The panel is narrower here, so the names go above. */
+  .left .setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .views {
+    --view: 56px;
   }
 }
 
@@ -2963,9 +3113,12 @@ a.button {
     gap: 6px;
   }
 
-  .views::before,
-  .views button {
-    width: 44px;
+  .views {
+    --view: 44px;
+  }
+
+  .answers {
+    grid-template-columns: 1fr;
   }
 }
 
