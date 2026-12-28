@@ -168,7 +168,7 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 - The user's own settings still load, because sign-in and proxies can depend on them. They may allow tools without asking. Tamra therefore passes `--settings` with `ask` rules for the shell, file writes and its MCP servers. In a test with a file write, such a rule won over the user's `allow`.
 - `--restricted`, which removes the shell, suits the access level "Look".
 - Without rules, Claude Code asks for every tool of `kicad-ai-mcp`, also those that only read. Tamra answers by its access table, as for Codex.
-- A program started from the Dock or a desktop icon does not get the user's full search path. Tamra uses `fetch::command`'s search path, which must include `~/.local/bin`, where Claude Code installs itself.
+- A program started from the Dock or a desktop icon does not get the user's full search path. `fetch::command` already adds `~/.local/bin`, where Claude Code was found on the Mac.
 - Approvals come over `--permission-prompt-tool stdio`. The command reference describes that flag with an MCP tool as its value. If `stdio` goes away, Tamra offers such a tool itself.
 
 ### 5.2 Codex
