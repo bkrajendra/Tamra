@@ -134,10 +134,10 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps other Tamras from going on with the conversation, until the file is dropped.
-    pub fn hold(&self, id: &str) -> Option<File> {
+    /// Keeps other Tamras from going on with the conversation, until the answer is dropped.
+    pub fn hold(&self, id: &str) -> Option<Hold> {
         let file = File::create(self.file(id, "lock")?).ok()?;
-        file.try_lock().is_ok().then_some(file)
+        file.try_lock().is_ok().then_some(Hold(file))
     }
 
     /// The events of a conversation. Reads them from the disk unless they are in use.
@@ -160,6 +160,15 @@ impl Store {
         let log = Arc::new(log);
         logs.insert(id.to_owned(), Arc::downgrade(&log));
         log
+    }
+}
+
+pub struct Hold(File);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a program that starts at this moment still has a copy.
+        let _ = self.0.unlock();
     }
 }
 
@@ -397,6 +406,17 @@ mod tests {
             [1, 2, 3],
             "once is enough"
         );
+    }
+
+    #[test]
+    fn a_hold_ends_although_a_program_that_starts_has_a_copy_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(Some(dir.path().into()));
+        let hold = store.hold("ab").unwrap();
+        let copy = hold.0.try_clone().unwrap();
+        drop(hold);
+        assert!(store.hold("ab").is_some());
+        drop(copy);
     }
 
     #[test]
