@@ -183,6 +183,8 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 - The servers in the user's own configuration are switched off for the conversation, each by its name. Tamra's own get the prefix `tamra-`, so that no setting for a server of the same name allows their tools without asking. Hooks, plugins, apps, other agents, web search and the project's `AGENTS.md` are off too. Codex does not load a project's own settings until the user trusts the project.
 - Rules in the user's folder `.codex/rules` let commands run without asking, and `app-server` has no switch for them. A click on "always" in Codex makes such a rule. Tamra says so at the start of each conversation in which there are some.
 - Codex cannot make a folder in its sandbox, and then does not write an allowed file. So Tamra makes the folder when the user allows the file.
+- Codex lets a command go on after its turn, also after a stop. Tamra ends such commands after every turn with `thread/backgroundTerminals/clean`, which needs the experimental part of the protocol.
+- Codex tells the model that its sandbox is read-only, and a model may then not try to write at all. Tamra adds a paragraph to the guide that says how writing works.
 - A refusal has no room for a reason, so Tamra sends it to the running turn with `turn/steer`.
 - `codex` may not be on the search path. The Codex desktop app carries a copy, so Tamra looks there too. On Windows it is a store package whose folder changes with each version, so Tamra asks Windows for it. On macOS it is expected at `/Applications/Codex.app/Contents/Resources/codex`, which was not checked on a Mac yet.
 - Codex tells the tokens of each call, but no price and no time.

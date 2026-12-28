@@ -156,7 +156,13 @@ impl Reader {
                 self.used(&params["tokenUsage"]);
                 vec![]
             }
-            "turn/completed" => self.turn_completed(&params["turn"]),
+            "turn/completed" => {
+                // Codex lets a command go on after its turn, also after a stop.
+                let clean = json!({ "threadId": self.thread });
+                let clean = self.call("thread/backgroundTerminals/clean", clean);
+                let events = self.turn_completed(&params["turn"]).into_iter().map(Out::Event);
+                return [Out::Reply(clean)].into_iter().chain(events).collect();
+            }
             "mcpServer/startupStatus/updated" if params["status"] == "failed" => {
                 let name = text(params, "name");
                 let text = format!("Codex could not start {}.", name.strip_prefix(OWN).unwrap_or(name));
@@ -283,6 +289,10 @@ impl Reader {
                 .into_iter()
                 .collect();
         }
+        // One that was stopped with its turn.
+        if self.turn.is_none() {
+            return vec![];
+        }
         let mut events = vec![];
         if self.items.remove(&id).is_none() {
             match tool(item) {
@@ -320,7 +330,12 @@ impl Reader {
     fn turn_completed(&mut self, turn: &Value) -> Vec<Event> {
         self.turn = None;
         self.prompt = 0;
-        self.items.clear();
+        let stopped = self.items.drain().map(|(call, _)| Event::ToolFinished {
+            call,
+            ok: false,
+            output: String::new(),
+        });
+        let stopped: Vec<_> = stopped.collect();
         self.commands.clear();
         let mut usage = std::mem::replace(&mut self.usage, nothing_used());
         usage.models.iter_mut().for_each(|m| m.model.clone_from(&self.model));
@@ -337,7 +352,9 @@ impl Reader {
             text(error, "message")
         };
         let reason = Some(reason.to_owned()).filter(|r| !r.is_empty() && result == Finish::Failed);
-        used.into_iter()
+        stopped
+            .into_iter()
+            .chain(used)
             .chain([Event::TurnFinished { result, reason }])
             .collect()
     }
@@ -763,6 +780,31 @@ mod tests {
     }
 
     #[test]
+    fn leaves_no_command_running_after_a_turn() {
+        let mut reader = working();
+        let item = |status: &str| json!({ "id": "i", "type": "commandExecution", "command": "x", "cwd": "/p", "status": status });
+        let told = |method: &str, what: &str, value: Value| json!({ "method": method, "params": { "threadId": "t", what: value } });
+        reader.read(told("item/started", "item", item("inProgress")));
+        let turn = json!({ "id": "turn", "status": "interrupted" });
+        let out = reader.read(told("turn/completed", "turn", turn));
+        let [Out::Reply(clean), Out::Event(stopped), Out::Event(finished)] = &out[..] else {
+            panic!("{out:?}")
+        };
+        assert_eq!(clean["method"], "thread/backgroundTerminals/clean");
+        assert!(matches!(stopped, Event::ToolFinished { ok: false, .. }));
+        assert!(matches!(
+            finished,
+            Event::TurnFinished {
+                result: Finish::Interrupted,
+                ..
+            }
+        ));
+        assert!(reader
+            .read(told("item/completed", "item", item("completed")))
+            .is_empty());
+    }
+
+    #[test]
     fn changes_the_model_with_the_next_turn() {
         let mut reader = reader();
         assert!(reader.order(Command::Model("small".into())).is_empty());
@@ -797,7 +839,7 @@ mod tests {
         }
         let turn = json!({ "id": "turn", "status": "completed", "error": null });
         let out = reader.read(json!({ "method": "turn/completed", "params": { "threadId": "t", "turn": turn } }));
-        let [Out::Event(Event::Usage(usage)), Out::Event(Event::TurnFinished {
+        let [Out::Reply(_), Out::Event(Event::Usage(usage)), Out::Event(Event::TurnFinished {
             result: Finish::Done, ..
         })] = &out[..]
         else {

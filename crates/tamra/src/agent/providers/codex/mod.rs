@@ -219,7 +219,14 @@ impl Connection {
     /// Has to come first. The answer names the version.
     async fn greet(&mut self) -> Result<Value, String> {
         let client = json!({ "name": "tamra", "title": "Tamra", "version": env!("CARGO_PKG_VERSION") });
-        let answer = self.ask("initialize", json!({ "clientInfo": client })).await?;
+        // For `thread/backgroundTerminals/clean`.
+        let capabilities = json!({ "experimentalApi": true });
+        let answer = self
+            .ask(
+                "initialize",
+                json!({ "clientInfo": client, "capabilities": capabilities }),
+            )
+            .await?;
         self.send(&json!({ "method": "initialized" })).await?;
         Ok(answer)
     }
@@ -292,6 +299,13 @@ fn has_rules(home: &Path) -> bool {
     rules.any(|path| std::fs::read_to_string(path).is_ok_and(|text| text.contains("_rule(")))
 }
 
+/// Codex tells the model that it can only read, and the model then does not even try to write.
+const WRITING: &str = "
+## Writing files and running commands in Codex
+
+Codex tells you that the sandbox is read-only. That is where a command begins, and not what the user permits. To write a file such as `docs/brief.md`, call `apply_patch`: Tamra then shows the change to the user, and it is made if the user agrees. A command that has to write works the same way: run it, and the user is asked. So never answer that the project is read-only, and do not ask for permission in the chat. Only a refusal tells you that something is not allowed.
+";
+
 /// Asks before every command, also one that only reads.
 const POLICY: &str = "untrusted";
 
@@ -310,7 +324,7 @@ fn thread(start: &Start, theirs: &[String]) -> Value {
         // Not another model, which is the usual one for some accounts.
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "developerInstructions": start.instructions,
+        "developerInstructions": format!("{}\n{WRITING}", start.instructions),
         "config": {
             "mcp_servers": servers,
             "agents": { "enabled": false },
@@ -383,6 +397,7 @@ mod tests {
         assert_eq!(thread["sandbox"], "read-only");
         assert_eq!(thread["approvalPolicy"], "untrusted");
         assert_eq!(thread["approvalsReviewer"], "user");
+        assert!(text(&thread, "developerInstructions").starts_with("Be brief.\n"));
         assert_eq!((&thread["threadId"], &thread["model"]), (&json!("id"), &json!("big")));
         let servers = &thread["config"]["mcp_servers"];
         for theirs in ["kicad-ai-mcp", "a.b"] {

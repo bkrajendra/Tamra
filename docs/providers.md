@@ -9,7 +9,7 @@ Check these before you write code. Without the first two, the program cannot be 
 1. **Ask before each tool runs**, over the same pipe, and wait for the answer. This includes commands, file changes and every MCP tool.
 2. **Start closed.** The project folder can be a download, so nothing in it may start programs or change the rules: no hooks, MCP servers or settings of the project.
 3. Take MCP servers from Tamra for one conversation, without a change to the user's settings.
-4. Stop a turn without ending the program.
+4. Stop a turn, with the commands that it started, without ending the program.
 5. Take up a conversation again by its id, in a new process.
 6. Sign in with a command of its own.
 

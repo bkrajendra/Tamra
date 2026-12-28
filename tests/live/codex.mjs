@@ -4,6 +4,7 @@
 // The model and kicad-ai-mcp are played by this script, so it takes no account and costs nothing.
 // The user's own settings and conversations are not touched.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -233,6 +234,23 @@ requires_openai_auth = true
       assert.equal(seen.at(-1).data.result, 'interrupted');
       at = last(seen);
       assert.equal((await turn('more')).at(-1).data.result, 'done');
+    });
+
+    await check('stops a command with its turn', async () => {
+      // A length that nothing else on the machine sleeps for.
+      const cmd = `sleep ${40 + process.pid / 1e6}`;
+      const runs = () => spawnSync('pgrep', ['-fx', cmd]).status === 0;
+      const until = async (wanted) => {
+        for (let i = 0; i < 50 && runs() !== wanted; i++) await new Promise((done) => setTimeout(done, 100));
+        assert.equal(runs(), wanted, wanted ? 'the command did not start' : 'the command went on');
+      };
+      await answer(id, await turn(use('exec_command', { cmd })), true);
+      await until(true);
+      // Right at its start Codex ends it by itself.
+      await new Promise((done) => setTimeout(done, 2500));
+      await app.ask('POST', `agent/conversations/${id}/interrupt`);
+      at = last(await follow(app, id, at, is('turn-finished')));
+      await until(false);
     });
 
     await check('takes the conversation up again in a new Tamra', async () => {
