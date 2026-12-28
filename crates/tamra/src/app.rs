@@ -71,9 +71,23 @@ fn running(dir: &Path) -> Option<Address> {
     address.answers().then_some(address)
 }
 
+/// Whether the Tamra in the background was started before `program` was built.
+fn is_older_than(dir: &Path, program: &Path) -> bool {
+    let time = |file: &Path| std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let older = time(&address_file(dir))
+        .zip(time(program))
+        .is_some_and(|(started, built)| started < built);
+    older && running(dir).is_some()
+}
+
 /// Shows the Tamra in the background, after starting it if there is none. Blocks.
 pub fn show() -> std::io::Result<()> {
     let dir = folder()?;
+    if cfg!(debug_assertions) && is_older_than(&dir, &std::env::current_exe()?) {
+        // It would serve the new page, which a debug build reads from the disk, without what the page needs.
+        eprintln!("An older build of Tamra still runs. It is stopped first.");
+        quit()?;
+    }
     let address = match running(&dir) {
         Some(address) => address,
         None => {
@@ -255,6 +269,25 @@ mod tests {
         drop(place);
         assert!(!address_file(dir.path()).exists());
         assert!(Place::take_in(dir.path().into()).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_tamra_that_does_not_answer_is_not_an_older_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("tamra");
+        std::fs::write(&program, "").unwrap();
+        assert!(!is_older_than(dir.path(), &program));
+        let place = Place::take_in(dir.path().into()).unwrap().unwrap();
+        let token = "key".to_owned();
+        place.announce(&Address { port: 1, token }).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        File::options()
+            .write(true)
+            .open(&program)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(!is_older_than(dir.path(), &program));
     }
 
     #[tokio::test(start_paused = true)]
