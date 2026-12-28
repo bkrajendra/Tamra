@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which project is open. One Tamra shows one project at a time, or none, in all of its pages.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::Serialize;
 use tamra_core::model::ProjectView;
+use tamra_kicad::starter::Starter;
 use tamra_kicad::Project;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinSet;
@@ -202,7 +203,8 @@ impl Host {
     }
 
     /// Opens the project that `path` belongs to. If it cannot be opened, the one before stays.
-    pub async fn open(&self, path: &Path) -> Result<(), String> {
+    /// Gives the path of its file.
+    pub async fn open(&self, path: &Path) -> Result<String, String> {
         let mut running = self.running.lock().await;
         let given = path.to_owned();
         // Looks at the files before they are read, so that no change falls in between.
@@ -236,7 +238,7 @@ impl Host {
         let id = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
         self.current.send_replace(Some(Arc::new(Open {
             id,
-            path,
+            path: path.clone(),
             state,
             bridge: bridge.clone(),
         })));
@@ -244,7 +246,20 @@ impl Host {
             tasks,
             _registered: self.register(bridge, project).await,
         });
-        Ok(())
+        Ok(path)
+    }
+
+    /// Makes the project `name` in `folder` and opens it. Gives the path of its file.
+    pub async fn create(&self, folder: PathBuf, name: String) -> Result<String, String> {
+        let making = tokio::task::spawn_blocking(move || Starter::create(&folder, name.trim()));
+        let made = making.await.map_err(|e| e.to_string())??;
+        match self.open(made.dir()).await {
+            Ok(path) => Ok(path),
+            Err(why) => {
+                let _ = tokio::task::spawn_blocking(move || made.remove()).await;
+                Err(why)
+            }
+        }
     }
 
     pub async fn close(&self) {

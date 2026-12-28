@@ -1,4 +1,4 @@
-import { CircuitBoard, Cpu, FolderOpen } from 'lucide-react';
+import { CircuitBoard, Cpu, FolderOpen, Plus } from 'lucide-react';
 import type { Projects } from './App';
 import type { Found } from './api';
 import { Logo } from './Logo';
@@ -35,7 +35,11 @@ export function Welcome({ projects, opening, kicad, onSample, onAbout }: Props) 
           </p>
         )}
         <div className="choices">
-          <button type="button" className={missing ? 'button' : 'button main'} disabled={opening} onClick={projects.choose}>
+          <button type="button" className={missing ? 'button' : 'button main'} disabled={opening} onClick={projects.make}>
+            <Plus size={18} aria-hidden="true" />
+            New project
+          </button>
+          <button type="button" className="button" disabled={opening} onClick={projects.choose}>
             <FolderOpen size={18} aria-hidden="true" />
             Open project
           </button>

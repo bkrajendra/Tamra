@@ -1596,6 +1596,44 @@ dialog::backdrop {
   padding: 6px;
 }
 
+.new-project form:not(.path-form) {
+  display: grid;
+  gap: 12px;
+  padding: 0 14px 12px;
+}
+
+.new-project label {
+  display: grid;
+  gap: 4px;
+}
+
+.new-project label small {
+  color: var(--quiet);
+}
+
+.new-project textarea.field {
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.new-project h3 {
+  padding: 0 14px 6px;
+}
+
+.new-project .files {
+  height: 190px;
+}
+
+.new-project .buttons {
+  align-items: center;
+}
+
+.new-project .buttons span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .project-file {
   color: var(--accent);
   font-weight: 600;
@@ -1703,6 +1741,10 @@ table.tools th {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
+}
+
+.welcome .choices > :first-child {
+  grid-column: 1 / -1;
 }
 
 .notice {

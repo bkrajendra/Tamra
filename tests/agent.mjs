@@ -200,6 +200,27 @@ try {
     assert.equal(texts(await follow(app, id, last(seen), is('turn-finished'))), 'Again: back');
   });
 
+  await check('makes a new project, and begins a conversation in it', async () => {
+    const made = await app.ask('POST', 'projects', { folder: work, name: 'Lüfter 1.2' });
+    assert.deepEqual([made.status, made.body.path], [201, join(work, 'Lüfter 1.2', 'Lüfter 1.2.kicad_pro')], JSON.stringify(made));
+    const files = ['kicad_pcb', 'kicad_pro', 'kicad_sch'].map((e) => `Lüfter 1.2.${e}`);
+    assert.deepEqual(readdirSync(join(work, 'Lüfter 1.2')).sort(), files);
+    const { name, schematic, board } = (await app.ask('GET', 'project')).body;
+    assert.deepEqual([name, schematic.items.length, board.items.length], ['Lüfter 1.2', 1, 20]);
+    assert.deepEqual((await app.ask('GET', 'agent/conversations')).body, []);
+    const first = await create(app);
+    await prompt(app, first, 'write');
+    const { request } = (await follow(app, first, 0, is('approval-wanted'))).at(-1).data;
+    const refused = await app.ask('POST', 'projects', { folder: work, name: 'next' });
+    assert.deepEqual([refused.status, refused.body.code], [409, 'turn-running']);
+    assert.equal(existsSync(join(work, 'next')), false);
+    await app.ask('POST', `agent/conversations/${first}/approvals/${request}`, { allow: true });
+    await follow(app, first, 0, is('turn-finished'));
+    assert.ok(existsSync(join(work, 'Lüfter 1.2', 'agent.txt')), 'it works in the new project');
+    assert.equal((await app.ask('POST', 'projects', { folder: work, name: 'Lüfter 1.2' })).status, 422);
+    assert.equal((await app.ask('POST', 'open?stop=true', { path: project })).status, 204);
+  });
+
   await check('ends with Tamra', async () => {
     const before = last(await follow(app, id, 0, (e) => e.type === 'turn-finished' && e.data.result === 'done' && e.sequence > at));
     await prompt(app, id, 'deaf');
