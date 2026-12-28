@@ -11,9 +11,11 @@ import {
   Plus,
   Rotate3d,
   Scan,
+  Wrench,
+  X,
   type LucideIcon,
 } from 'lucide-react';
-import type { RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 import { SIDES, ZOOM_IN, ZOOM_OUT, type Controls, type Tool } from './controls';
 import { MASKS, QUALITIES, type Look } from './look';
 import { MenuButton } from './Menu';
@@ -49,30 +51,50 @@ interface Props {
   onPicture: () => void;
 }
 
-/** Floats over the drawing. Zooming is in the other corner. */
+/**
+ * Floats over the drawing as one button, which opens to the tools and stays open until it is pressed again.
+ * Zooming is in the other corner.
+ */
 export function Toolbar(props: Props) {
   const { view, controls, ready, tool, onTool, grid, onGrid, left, onLeft, onPicture } = props;
+  const [open, setOpen] = useState(false);
+  const Icon = open ? X : Wrench;
   const [First, first] = view === 'scene' ? ([Rotate3d, 'Turn (V)'] as const) : ([MousePointer2, 'Select (V)'] as const);
   return (
-    <div className="floating glass tools toolbar" role="toolbar" aria-label="Tools">
-      <IconButton Icon={First} label={first} pressed={tool === 'select'} onClick={() => onTool('select')} />
-      <IconButton Icon={Hand} label="Pan (H)" pressed={tool === 'pan'} onClick={() => onTool('pan')} />
-      <hr />
-      {view === 'schematic' && <IconButton Icon={Grid3x3} label="Grid" pressed={grid} onClick={() => onGrid(!grid)} />}
-      {view === 'board' && <IconButton Icon={Layers} label="Layers" pressed={left} onClick={() => onLeft(!left)} />}
-      {view === 'scene' && (
-        <>
-          <div className="sides" role="group" aria-label="Look from">
-            {SIDES.map((side) => (
-              <button key={side} type="button" disabled={!ready} onClick={() => controls.current?.look?.(side)}>
-                {side}
-              </button>
-            ))}
-          </div>
+    <div className="floating glass tools-button" data-open={open}>
+      <button
+        type="button"
+        className="icon"
+        aria-label="Tools"
+        title={open ? 'Close the tools' : 'Tools'}
+        aria-expanded={open}
+        aria-controls="tools"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon size={20} aria-hidden="true" />
+      </button>
+      <div id="tools" className="reveal" inert={!open}>
+        <div className="toolbar" role="toolbar" aria-label="Tools">
+          <IconButton Icon={First} label={first} pressed={tool === 'select'} onClick={() => onTool('select')} />
+          <IconButton Icon={Hand} label="Pan (H)" pressed={tool === 'pan'} onClick={() => onTool('pan')} />
           <hr />
-          <IconButton Icon={Camera} label="Save as a picture" disabled={!ready} onClick={onPicture} />
-        </>
-      )}
+          {view === 'schematic' && <IconButton Icon={Grid3x3} label="Grid" pressed={grid} onClick={() => onGrid(!grid)} />}
+          {view === 'board' && <IconButton Icon={Layers} label="Layers" pressed={left} onClick={() => onLeft(!left)} />}
+          {view === 'scene' && (
+            <>
+              <div className="sides" role="group" aria-label="Look from">
+                {SIDES.map((side) => (
+                  <button key={side} type="button" disabled={!ready} onClick={() => controls.current?.look?.(side)}>
+                    {side}
+                  </button>
+                ))}
+              </div>
+              <hr />
+              <IconButton Icon={Camera} label="Save as a picture" disabled={!ready} onClick={onPicture} />
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
