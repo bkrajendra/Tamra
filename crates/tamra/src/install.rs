@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use crate::fetch::{self, command, download, run, search_path, Say};
+use crate::fetch::{self, command, download, run, Say};
 
 const RELEASES: &str = "https://github.com/bkrajendra/thingsvu-tools/releases";
 const SUMS: &str = "SHA256SUMS.txt";
@@ -221,9 +221,7 @@ pub fn claude_code() -> Option<PathBuf> {
     } else {
         &["claude"]
     };
-    let found = std::env::split_paths(&search_path())
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|p| p.is_file())?;
+    let found = fetch::find(names)?;
     // npm puts a script before the program, and stopping that would leave the program running.
     let behind = found.with_file_name("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
     let is_script = found.extension().is_some_and(|e| e == "cmd");

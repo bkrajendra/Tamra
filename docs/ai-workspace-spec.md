@@ -177,14 +177,19 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 ### 5.2 Codex
 
 - The program's own help still calls `app-server` experimental. Tamra checks the version at every start.
-- "Ask" needs a read-only sandbox with approvals on request. In the mode `workspace-write`, Codex writes inside the folder without asking.
+- A conversation starts with the approval policy `untrusted`, the reviewer `user` and a read-only sandbox. Then Codex asks before every command, also before one that only reads, and says which files that reads. With `on-request` it reads anywhere without asking, and with `workspace-write` it also writes inside the folder. Tamra checks the policy, reviewer and sandbox in the answer and does not go on if they differ, because an organisation can demand others.
+- An allowed command first runs in the sandbox. If it fails there, Codex asks once more. Tamra answers that itself if the user had allowed the command, and asks if it had only passed as reading.
 - The sandbox does not cover `kicad-ai-mcp`, which is a process of its own. Codex asks before each of its tools, also those that only read. Tamra answers by its own access table (section 10.2) and shows the user only what needs a decision. It never picks the "session" or "always" answers that Codex offers.
-- `codex` may not be on the search path. The Codex desktop app carries a copy in a folder whose name has the app's version, so Tamra looks there too, at every start.
-- Codex also starts the servers from the user's own configuration. Plugins and apps can be turned off for one thread, but a server named in the configuration still starts. Its tools are unknown to Tamra, so they ask, and "Look" denies them.
+- The servers in the user's own configuration are switched off for the conversation, each by its name. Tamra's own get the prefix `tamra-`, so that no setting for a server of the same name allows their tools without asking. Hooks, plugins, apps, other agents, web search and the project's `AGENTS.md` are off too. Codex does not load a project's own settings until the user trusts the project.
+- Rules in the user's folder `.codex/rules` let commands run without asking, and `app-server` has no switch for them. A click on "always" in Codex makes such a rule. Tamra says so at the start of each conversation in which there are some.
+- Codex cannot make a folder in its sandbox, and then does not write an allowed file. So Tamra makes the folder when the user allows the file.
+- A refusal has no room for a reason, so Tamra sends it to the running turn with `turn/steer`.
+- `codex` may not be on the search path. The Codex desktop app carries a copy, so Tamra looks there too. On Windows it is a store package whose folder changes with each version, so Tamra asks Windows for it. On macOS it is expected at `/Applications/Codex.app/Contents/Resources/codex`, which was not checked on a Mac yet.
+- Codex tells the tokens of each call, but no price and no time.
 
 ### 5.3 Versions
 
-A version that was not tested still runs, with a notice. Claude Code changes every few days, so the notice comes only outside the range that the adapter was made for, now 2.1.337 up to 2.2. Recorded conversations in the tests show what changed when a provider breaks.
+A version that was not tested still runs, with a notice. Claude Code changes every few days, so the notice comes only outside the range that the adapter was made for, now 2.1.337 up to 2.2, and for Codex 0.180 up to 0.190. Recorded conversations in the tests show what changed when a provider breaks.
 
 ## 6. Accounts
 
@@ -195,7 +200,7 @@ Settings, and the chat while no provider is ready, show one card for each provid
 1. **Find.** Not installed, signed out or ready, with the version. A missing program gets a link to its official installation page.
 2. **Sign in.** The button opens a separate terminal window that runs the provider's own sign-in command. The rest happens between the user, that program and the provider's website.
 3. **Check.** Tamra asks the program again when the user returns to the page or presses "Check again".
-4. **Activate.** A ready provider can be chosen for new conversations. The first one becomes the default.
+4. **Activate.** A ready provider can be chosen for a new conversation, in the menu with the models. The one used last comes first. A conversation stays with its provider.
 
 If the state cannot be read, the card says "unknown" and lets the user try. The Claude Desktop app has a sign-in of its own that the command-line program does not share, so the card for Claude says that.
 
@@ -483,7 +488,7 @@ Each step is one pull request.
 | 6. New project | Name, folder, starter files, first prompt | KiCad 11 and 10 accept the new project |
 | 7. Guided flow | Stages, guidance, context chips, manufacturing files | The reference prompt passes with Claude. Release 0.2.0-rc.1 |
 | 7a. Feedback | Diagrams, clear questions, following view, project details, usage, model and access choice | The first user's points are covered |
-| 8. Codex | Adapter, `docs/providers.md` finished | It passes the same kit, and nothing outside its folder and the registry changed |
+| 8. Codex | Adapter, choice of the assistant, [providers.md](providers.md) | It passes the same kit, and nothing outside its folder and the registry changed |
 | 9. Release | Diagnostics, limits, guide, version table | The reference prompt passes on Windows and macOS. Release 0.2.0 |
 
 Steps 3 and 4 can run side by side after step 2. Before step 5, `thingsvu-tools` should add MCP hints to every tool and an option that limits the server to one project.

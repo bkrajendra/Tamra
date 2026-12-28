@@ -109,6 +109,7 @@ function Item({ provider }: { provider: Provider }) {
           <p>
             Opens a terminal window that runs <code>{command}</code>. Tamra sees neither your password nor any code.
             {id === 'claude' && ' The sign-in of the Claude desktop app does not count here.'}
+            {id === 'codex' && ' The sign-in of the Codex app counts here too.'}
           </p>
         )}
         {answer && state !== 'ready' && (
@@ -135,7 +136,7 @@ export function ChatSettings({ settings }: { settings: Settings }) {
         Show the chat beside an open project
       </label>
       <p className="quiet-text">
-        This is a preview. You type in Tamra, and Claude Code on this computer does the work. It asks before each change.
+        This is a preview. You type in Tamra, and Claude Code or Codex on this computer does the work. It asks before each change.
       </p>
       {settings.chat && <ProviderList {...list} />}
     </section>

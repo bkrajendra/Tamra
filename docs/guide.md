@@ -30,13 +30,13 @@ Tamra redraws what you save, usually within two seconds, and only the sheets and
 
 Above the chat are the stages from a brief to manufacturing files: brief, parts, schematic, board, review and files. Press one to see how far it is and what to do next. You approve the brief and the list of parts after reading them. The others turn green by a check: ERC, DRC, the review by `kicad-ai-mcp`, and the files in the folder `fab`. A stage goes back when the design changes. You can start at any of them, and nothing is ordered or uploaded. An engineer has to review the design before you order it.
 
-The model is chosen above the chat, and what the assistant may do below the message field. Both can be changed in the middle of a conversation: "Ask before changes", "Edit the design", which makes a checkpoint first, and "Only look". An approval says in words what will happen, with the exact call under "Details".
+The model is chosen above the chat. With both Claude Code and Codex on your computer, the same menu chooses the assistant for a new conversation. What the assistant may do is chosen below the message field. Model and permission can be changed in the middle of a conversation: "Ask before changes", "Edit the design", which makes a checkpoint first, and "Only look". An approval says in words what will happen, with the exact call under "Details".
 
 When the assistant starts on the other view, the chat offers to show it. "Always", or "Follow the assistant" in the View menu, switches without asking.
 
 Proposed connections come as a diagram, with a table of all pins below. Click a diagram to enlarge it, or copy it as Mermaid text.
 
-"Usage" in the chat counts the model calls, tokens and tool calls of the conversation. The list price is what the tokens cost with an API key, not what a Claude plan is billed.
+"Usage" in the chat counts the model calls, tokens and tool calls of the conversation. The list price is what the tokens cost with an API key, not what a plan is billed. Codex reports no price.
 
 To ask about something in the drawing, pick a part, a net or a finding, and press it above the message field. What is sent about it shows when you press it again.
 

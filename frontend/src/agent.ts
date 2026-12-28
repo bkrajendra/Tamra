@@ -1,6 +1,6 @@
 // The shapes in crates/tamra/src/agent, and what a page can ask of it.
 
-/** A program that can be talked to, such as Claude Code. */
+/** A program that can be talked to, such as Claude Code or Codex. */
 export interface Provider {
   id: string;
   name: string;
@@ -59,7 +59,7 @@ export interface Spent {
 
 export interface Usage {
   calls: number;
-  ms: number;
+  ms: number | null;
   /** The tokens that the last call read. */
   context: number | null;
   models: Spent[];

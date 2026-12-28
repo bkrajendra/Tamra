@@ -222,7 +222,7 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
         }
         say(&Event::Usage(Usage {
             calls: 2,
-            ms: 1500,
+            ms: Some(1500),
             context: Some(1200),
             models: vec![Spent {
                 model: model.clone().unwrap_or("default".to_owned()),

@@ -86,10 +86,12 @@ export function UsagePanel({ talk }: { talk: Talk }) {
               <dt>Tool calls</dt>
               <dd>{exact.format(sum(tools, ([, t]) => t.calls))}</dd>
             </div>
-            <div>
-              <dt>Model time</dt>
-              <dd>{timeOf(sum(turns, (t) => t.ms))}</dd>
-            </div>
+            {turns.some((t) => t.ms !== null) && (
+              <div>
+                <dt>Model time</dt>
+                <dd>{timeOf(sum(turns, (t) => t.ms ?? 0))}</dd>
+              </div>
+            )}
             {cost !== null && (
               <div>
                 <dt>List price</dt>
@@ -98,7 +100,7 @@ export function UsagePanel({ talk }: { talk: Talk }) {
             )}
           </dl>
           {cost !== null && (
-            <p className="quiet-text">The list price is what these tokens cost with an API key. A Claude plan is not billed by it, but has limits of its own.</p>
+            <p className="quiet-text">The list price is what these tokens cost with an API key. A plan is not billed by it, but has limits of its own.</p>
           )}
           {latest?.context && window_ ? (
             <section>
