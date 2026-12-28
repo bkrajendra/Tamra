@@ -312,12 +312,10 @@ header > .menu-place {
 
 .views {
   --step: 0;
-  --view: 116px;
   position: relative;
   display: flex;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 
 .views[data-view='board'] {
@@ -333,23 +331,19 @@ header > .menu-place {
   content: '';
   position: absolute;
   inset-block: 0;
-  width: var(--view);
+  width: 56px;
   background: var(--selected);
   border-radius: calc(var(--radius) - 1px);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
   translate: calc(var(--step) * 100%);
   transition: translate 0.25s ease;
 }
 
 .views button {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: var(--view);
+  display: grid;
+  place-content: center;
+  width: 56px;
   height: 38px;
-  font-weight: 600;
   border-radius: calc(var(--radius) - 1px);
   transition: color 0.25s;
 }
@@ -360,7 +354,7 @@ header > .menu-place {
 
 .views .dot {
   position: absolute;
-  inset: 5px 6px auto auto;
+  inset: 6px 10px auto auto;
 }
 
 .tip {
@@ -447,7 +441,6 @@ tr[data-picked='true'] {
 
 /* Thinner lines, which stay sharp at this size. */
 .icon svg,
-.views svg,
 .look-menu svg {
   stroke-width: 1.75;
 }
@@ -3083,8 +3076,7 @@ a.button {
     grid-template-columns: 220px minmax(0, 1fr);
   }
 
-  header .brand strong,
-  .views .label {
+  header .brand strong {
     display: none;
   }
 
@@ -3092,10 +3084,6 @@ a.button {
   .left .setting {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
-  }
-
-  .views {
-    --view: 56px;
   }
 }
 
@@ -3113,8 +3101,9 @@ a.button {
     gap: 6px;
   }
 
-  .views {
-    --view: 44px;
+  .views::before,
+  .views button {
+    width: 44px;
   }
 
   .answers {

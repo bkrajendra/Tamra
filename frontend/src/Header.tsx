@@ -62,8 +62,7 @@ export function Header(props: Props) {
           const name = fresh ? `${label}: ${fresh.label}` : label;
           return (
             <button key={id} type="button" aria-label={name} aria-pressed={view === id} onClick={() => props.onView(id)}>
-              <Icon size={18} aria-hidden="true" />
-              <span className="label">{label}</span>
+              <Icon size={20} aria-hidden="true" />
               {fresh && <span className="dot" data-state={fresh.state} />}
               <span className="tip" aria-hidden="true">
                 {name} <kbd>{i + 1}</kbd>
