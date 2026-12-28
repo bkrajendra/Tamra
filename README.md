@@ -14,13 +14,13 @@
 
 </div>
 
-Tamra shows a KiCad project in your browser. It runs on your own machine, never writes to the project, and does not need the KiCad windows to be open.
+Tamra shows a KiCad project in your browser. It runs on your own machine, never changes the project you open, and does not need the KiCad windows to be open.
 
 - **Small.** One program written in Rust, with the web interface inside it. Each download is under 10 MB, and there is no runtime or database to install.
 - **Fast.** Tamra itself starts in well under a second; the first drawings take as long as KiCad needs. After a save, only the sheets and layers that changed are drawn again.
 - **Local.** It listens on your own machine only, behind a key that is new on every start.
 
-This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, highlights parts and nets in both, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. What comes next is in [docs/plan.md](docs/plan.md), and the full design is in [docs/spec.md](docs/spec.md).
+This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, highlights parts and nets in both, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. The design is in [docs/spec.md](docs/spec.md). Next comes an AI workspace inside Tamra, described in [docs/ai-workspace-spec.md](docs/ai-workspace-spec.md).
 
 ## Install
 

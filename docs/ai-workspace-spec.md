@@ -1,711 +1,465 @@
 # Tamra AI Workspace
-## Architecture, Integration Plan and Product Specification
 
-**Status:** Proposed design  
-**Target:** Tamra 0.x  
-**Primary goal:** Integrate subscription-authenticated coding agents into Tamra so users can prompt, supervise and resume AI work without leaving the KiCad viewer.
+**Status:** agreed design, not built yet
+**Target:** Tamra 0.2.0
+**Goal:** Tamra becomes a standalone AI editor for KiCad. A user starts with a new project and a prompt, and ends with a checked schematic, a checked board and its manufacturing files, without leaving Tamra.
+
+The viewer itself is described in [spec.md](spec.md) and the live connection to design tools in [bridge.md](bridge.md). Where this document and spec.md differ about writing to a project, section 10.1 here is the rule.
 
 ---
 
-## 1. Executive Summary
+## 1. Summary
 
-Tamra should grow from a local KiCad project viewer into a focused AI-assisted hardware-design workspace. The existing schematic, PCB, 3D and live-update experience remains the centre of the product. An embedded Agent Chat panel provides the control surface for AI coding agents.
+Tamra gets a chat panel beside the schematic, PCB and 3D views. The user types there. Tamra runs a coding agent that is already installed on the user's machine, such as Claude Code or Codex, and shows its answers, its tool calls and its questions.
 
-The AI model must not be called through Tamra's own hosted API or require a Tamra-managed API key. Instead, Tamra launches and communicates with provider-supported local CLI/runtime tools that the user has installed and authenticated. The provider owns model access, billing, subscription enforcement and authentication. Tamra owns the UI, local process lifecycle, event normalization, approval UX and KiCad project context.
+- **The agent program owns** the model, the account, the billing and the conversation history.
+- **Tamra owns** the interface, the process, the approvals, the project context and the stages of the design flow.
+- **`kicad-ai-mcp` owns** every change to the design. The agent never edits KiCad files as text.
 
-Recommended initial providers:
+Claude Code is the first provider and Codex the second. Both ship in 0.2.0. Codex also proves that a provider can be added without changing anything outside its own folder.
 
-1. **Codex:** integrate through the official Codex App Server JSON-RPC protocol. This is the strongest rich-client interface and supports thread lifecycle, streaming events, tool progress and approval interactions.
-2. **Claude Code:** integrate through its supported CLI/agent runtime structured streaming interface, preserving the user's existing local login and native session IDs. Prefer the Agent SDK only if its current authentication and license terms support the intended subscription-authenticated local workflow. Do not assume API billing and subscription billing are interchangeable.
-3. **Other agents:** add later through provider adapters. Do not build a generic terminal parser as the core abstraction.
+It all lives in one Rust module, `agent`, inside `crates/tamra`. There is no Node.js service, no database and no cloud backend.
 
-Tamra is already a single Rust application with Axum, Tokio, an embedded web frontend, a loopback-only server and an existing viewer bridge. Keep that architecture. Add an `agent` module and provider runtime adapters inside `crates/tamra`; do not introduce a separate Node.js service for the MVP.
-
-## 2. Product Goals
+## 2. Goals
 
 ### 2.1 Goals
 
-- Prompt an AI agent from within Tamra.
-- Use the user's own provider CLI installation and authentication.
-- Support provider subscription access where the provider's local CLI explicitly supports it.
-- Stream assistant text, tool activity, file changes, progress and errors to Tamra.
-- Create, list, resume and stop provider-native conversations.
-- Scope each agent to the currently open KiCad project directory.
-- Keep the viewer responsive while an agent edits files.
-- Show the resulting schematic, PCB and 3D changes using Tamra's existing refresh pipeline and bridge.
-- Provide visible, granular permission/approval controls.
-- Preserve a small, local-first application with no mandatory cloud backend or database server.
+- Start a new project in Tamra from a name, a folder and a prompt.
+- Work on an existing project the same way, from any stage.
+- Use the agent program that the user installed and signed in to.
+- Stream text, tool activity, changes, usage and errors.
+- Start, list, resume, stop and delete conversations.
+- Show the plan of every design change and wait for the user before it is applied, by default.
+- Show the results through the existing live updates, with zoom and selection kept.
+- Make a new provider one folder, one line in a registry and a passing test kit.
 
-### 2.2 Non-goals for MVP
+### 2.2 Not in 0.2.0
 
-- Reimplementing Claude Code, Codex or their model APIs.
-- Managing provider subscriptions, credentials or billing.
-- Hosting agent execution in Tamra Cloud.
-- Building a general-purpose coding IDE, terminal replacement or team collaboration product.
-- Automatically merging competing edits from several agents.
-- Running arbitrary agents with unrestricted machine access by default.
-- Claiming that every provider subscription permits third-party UI integrations.
+- Calling a model directly, or storing API keys. Section 6.4 keeps room for both.
+- Enclosures and firmware. "Product" means a checked schematic and board with manufacturing files.
+- Several agents working on one project at once.
+- A mode without approvals for shell commands, or with unrestricted access.
+- Remote use. Tamra stays on the user's own machine.
+- A general code editor or terminal.
 
-## 3. Existing Tamra Architecture and Integration Fit
+## 3. How it fits the existing Tamra
 
-The current repository is a Rust workspace with:
+| Part | Today | Change |
+| --- | --- | --- |
+| `host.rs` | One open project. Opening another ends the work of the first | Ask first while a turn runs, then stop the turn |
+| `app.rs` | The background program ends 10 minutes after its last page closes | A running turn or a waiting approval counts as use |
+| `server.rs`, update and quit | Wait only for tool installations | Refuse an update, and ask before quitting, while a turn runs |
+| Opening a project | Refuses a folder with no schematic and no board | "New project" makes the starter files first |
+| `/api/v1/updates` | One event stream for each page | Also carries the state of the conversation. The conversation itself has its own stream |
+| `tools.rs`, Settings | Finds Claude Code and lists tools | Lists providers with their state |
+| `fetch::command` | The only way to start a program. Clippy refuses `tokio::process::Command::new`, which would open console windows on Windows | Also starts the agents |
+| Right side of the page | Details, Checks and Activity | Stays. Chat gets a column of its own |
 
-- `crates/tamra`: CLI, Axum local server, rendering orchestration, file watching and bridge handling.
-- `crates/tamra-core`: provider-independent project snapshots and browser-facing data structures.
-- `crates/tamra-kicad`: KiCad discovery, project parsing and export operations.
-- `frontend`: embedded web UI.
+Two things stay separate:
 
-The application already uses Tokio process/runtime facilities, Axum, Serde, and a loopback server protected by per-run credentials. It already watches the KiCad project and supports live updates from an external design-tool bridge. These are the right foundations for an embedded agent layer.
+- **Control:** prompts, approvals, stopping. This is new.
+- **Observation:** file watcher, bridge, drawings, checks. This stays as it is.
 
-### Integration principle
+What an agent says is never the state of the design. The project files, the bridge events and KiCad's own checks are.
 
-The agent feature is an additional control plane, not a replacement for the existing viewer/data plane:
-
-- **Agent control plane:** prompt, provider session, tool events, approvals, cancellation.
-- **Design observation plane:** file watcher, KiCad bridge, render/export pipeline, snapshots.
-- **UI:** one workspace combining Agent Chat with the existing Schematic / PCB / 3D views.
-
-Agent output must never be the source of truth for design state. The actual KiCad project files and validated bridge events remain authoritative.
-
-## 4. Key Architecture Decision
-
-### 4.1 Local CLI bridge, not API proxy
-
-Tamra should launch provider processes as child processes on the user's machine. The process inherits or discovers the provider's own supported auth state, and communicates over a structured local protocol.
-
-```text
-+--------------------------------------------------------------+
-|                         Tamra UI                             |
-|                                                              |
-|  +---------------------------+  +---------------------------+ |
-|  | Agent Chat                |  | KiCad Viewer               | |
-|  | - provider/session        |  | - Schematic                | |
-|  | - prompts/responses       |  | - PCB                      | |
-|  | - tool timeline           |  | - 3D                       | |
-|  | - approval cards          |  | - properties / checks      | |
-|  +-------------+-------------+  +-------------^-------------+ |
-|                | WebSocket/SSE                  |              |
-+----------------|--------------------------------|--------------+
-                 |                                |
-+----------------v--------------------------------|--------------+
-|                  Tamra Rust Server              |              |
-|                                                  |              |
-|  +----------------------+   +--------------------+----------+  |
-|  | Agent API            |   | Existing project watcher /     |  |
-|  | session manager      |   | bridge / render pipeline       |  |
-|  | event journal        |   +--------------------------------+  |
-|  | approval manager     |                                        |
-|  +----------+-----------+                                        |
-|             |                                                    |
-|  +----------v-----------------------------------------------+   |
-|  | Provider Adapter Registry                                |   |
-|  | Codex App Server | Claude Code runtime | Future adapters |   |
-|  +----------+-------------------+---------------------------+   |
-+-------------|-------------------|--------------------------------+
-              |                   |
-       codex app-server      claude CLI/runtime
-              |                   |
-       user's ChatGPT        user's Anthropic
-       subscription          account/subscription
+```mermaid
+flowchart LR
+  UI[Chat panel] -->|POST| API["/api/v1/agent"]
+  API --> M[Manager: turns, approvals, stored events]
+  M -->|event stream| UI
+  M <--> A[Provider adapter]
+  A <-->|stdin, stdout| P[Claude Code or Codex]
+  P <-->|MCP| K[kicad-ai-mcp]
+  K --> F[Project files]
+  K -->|bridge, unsaved changes| V[Viewer]
+  F -->|watcher, saved changes| V
 ```
 
-Tamra does not receive raw provider passwords, cookies, OAuth refresh tokens or API keys. It should not read credential files. It only checks whether the supported provider CLI is installed and whether the CLI reports an authenticated state, where that status command exists.
+## 4. Provider design
 
-### 4.2 Provider architecture
+### 4.1 Rules
 
-Create a small provider contract that exposes common capabilities without flattening provider-specific semantics.
+- An adapter starts one program and translates its messages. It holds no interface code, no storage and no approval rules.
+- An adapter uses the program's documented, structured protocol. Tamra never reads terminal output meant for people.
+- A provider that lacks a capability says so. Tamra does not imitate it.
+- Unknown messages are logged by type and skipped. They never end a conversation.
+
+### 4.2 Contract
 
 ```rust
-#[async_trait]
-pub trait AgentProvider: Send + Sync {
-    fn id(&self) -> ProviderId;
-    async fn detect_installation(&self) -> Result<InstallationStatus>;
-    async fn detect_auth(&self) -> Result<AuthStatus>;
-    async fn capabilities(&self) -> Result<ProviderCapabilities>;
-    async fn list_sessions(&self, project: &Path) -> Result<Vec<AgentSession>>;
-    async fn start_session(&self, request: StartSession) -> Result<AgentSession>;
-    async fn resume_session(&self, request: ResumeSession) -> Result<AgentSession>;
-    async fn send_message(&self, request: SendMessage) -> Result<()>;
-    async fn interrupt(&self, session_id: &str) -> Result<()>;
-    async fn resolve_approval(&self, request: ApprovalDecision) -> Result<()>;
+pub trait Provider: Send + Sync {
+    fn info(&self) -> &'static Info; // id, name, install help, sign-in command
+    fn detect(&self) -> BoxFuture<'_, Detected>; // program, version, account
+    fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, StartError>>;
+}
+
+pub struct Start {
+    pub dir: PathBuf,
+    pub resume: Option<NativeId>,
+    pub model: Option<String>,
+    pub access: Access, // Look, Ask or Edit
+    pub instructions: String,
+    pub servers: Vec<McpServer>, // kicad-ai-mcp and pcbparts
+    pub key: Option<Secret>, // always None in 0.2.0
+}
+
+pub struct Session {
+    pub can: Capabilities, // resume, steer, images, usage
+    pub commands: mpsc::Sender<Command>,
+    pub events: mpsc::Receiver<Event>,
+}
+
+pub enum Command {
+    Prompt(Prompt),
+    Answer { request: RequestId, answer: Answer },
+    Interrupt,
+    Close,
 }
 ```
 
-The exact signatures should follow the existing Rust error, async and serialization conventions. A provider can declare a capability unsupported rather than emulating it.
+The channels are bounded. `BoxFuture` is used because a plain `async fn` in a trait cannot be kept in a registry. Names may still change to follow the code around them.
 
-Suggested modules:
+### 4.3 Modules
 
 ```text
 crates/tamra/src/agent/
-  mod.rs
-  api.rs
-  manager.rs
-  events.rs
-  journal.rs
-  approvals.rs
-  process.rs
-  security.rs
+  mod.rs        registry
+  api.rs        routes
+  manager.rs    turns, approvals, limits
+  store.rs      conversations and their events on disk
+  process.rs    start, stop, line reader
+  policy.rs     which tool asks at which access level
+  guide/        markdown given to every provider
   providers/
-    mod.rs
-    codex/
-      mod.rs
-      app_server.rs
-      protocol.rs
-      auth.rs
+    fake/       for tests, and the template for new ones
     claude/
-      mod.rs
-      cli.rs
-      stream.rs
-      auth.rs
+    codex/
 ```
 
-Do not create a new crate until the module boundary is proven and reuse outside `tamra` is required.
+### 4.4 Adding a provider
 
-## 5. Provider Integration Strategy
+`docs/providers.md` will hold these steps:
 
-### 5.1 Codex: official App Server
+1. Copy `providers/fake/` and fill in `Info`.
+2. Translate the program's messages to `Event`, and `Command` to its messages.
+3. Record a real conversation as a fixture, without private content.
+4. Run the shared test kit: start, stream, approve, deny, interrupt, resume, crash, broken line, oversized line.
+5. Add one line to the registry, and the tested versions to the table in that document.
 
-Use `codex app-server --listen stdio://` (or the CLI's default stdio mode, according to the installed version) as a child process. Communicate over newline-delimited JSON-RPC messages on stdin/stdout. Keep stderr separate for diagnostics.
+Before a provider is offered, its terms must allow this use.
 
-Startup sequence:
+The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Several agents start in that mode themselves, so one adapter could serve them all.
 
-1. Resolve the Codex executable without invoking a shell.
-2. Run a harmless version/capability check.
-3. Start the App Server with `cwd` set to the canonical project directory.
-4. Send one `initialize` request with Tamra client metadata.
-5. Send the `initialized` notification.
-6. Start a new thread with a safe sandbox and approval configuration, or resume a saved thread ID.
-7. Subscribe to the server's event stream.
-8. Send user prompts with `turn/start`.
-9. Route streamed events into Tamra's normalized event model.
-10. Route server-originated approval requests into the UI, and reply only after explicit user action.
+## 5. The providers
 
-Relevant protocol methods include `initialize`, `thread/start`, `thread/resume`, `thread/fork`, `turn/start`, `turn/steer`, `turn/interrupt`, thread/history reads and server request resolution. Use the App Server's schema generated by the installed Codex version where possible. The protocol is version-sensitive; do not hard-code assumptions across CLI upgrades.
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Starts | `claude -p` with `stream-json` in both directions | `codex app-server` over stdio |
+| Approvals | `can_use_tool` requests | `requestApproval` requests |
+| Interrupt | `interrupt` request | `turn/interrupt` |
+| Resume | `--resume <id>` | `thread/resume` |
+| Account | `claude auth status`, then the key source that the session reports | `account/read` |
+| Sign in | `claude auth login` | `codex login` |
 
-Codex supports ChatGPT sign-in for subscription access as well as API-key authentication for usage-based access. Tamra must detect/report the configured mode but must not switch the user to API billing silently.
+### 5.1 Claude Code
 
-### 5.2 Claude Code: supported structured runtime
+- Tamra runs the program that the user installed, unmodified. It does not use the Agent SDK, which needs Node.js or Python and starts the same program.
+- It starts closed: `--setting-sources user` and `--strict-mcp-config`, with only the servers that Tamra names. Without these, `claude -p` runs hooks from the project folder's `.claude/settings.json` without a question, so a downloaded KiCad project could run code.
+- `--restricted`, which removes the shell, suits the access level "Look".
+- Approvals come over `--permission-prompt-tool stdio`. The command reference describes that flag with an MCP tool as its value. If `stdio` goes away, Tamra offers such a tool itself.
 
-Use the supported Claude Code CLI/Agent SDK integration point with the user's local authentication. For the first implementation, prefer a process boundary using structured JSON streaming if that is the officially supported and stable interface in the installed CLI version. Avoid parsing human-readable terminal output.
+### 5.2 Codex
 
-Implementation requirements:
+- The program's own help still calls `app-server` experimental. Tamra checks the version at every start.
+- "Ask" needs a read-only sandbox with approvals on request. In the mode `workspace-write`, Codex writes inside the folder without asking.
+- The sandbox does not cover `kicad-ai-mcp`, which is a process of its own. If Codex cannot ask before each MCP tool, Tamra offers only "Look" for Codex until the server can ask by itself.
 
-- Discover `claude` executable using platform-aware PATH resolution.
-- Check version and auth status using documented commands.
-- Start the agent with `current_dir` equal to the canonical Tamra project directory.
-- Request machine-readable streaming events; parse each event incrementally.
-- Persist the provider-native session ID returned by the runtime.
-- Resume the exact provider session rather than synthesizing conversation history.
-- Map tool-use and permission prompts to normalized Tamra event types.
-- Provide cancellation by signaling the process/runtime using its supported mechanism.
-- Preserve stderr for troubleshooting, but never render secrets or environment dumps.
+### 5.3 Versions
 
-Do not assume that an SDK call billed through an API key is equivalent to a Claude subscription. Confirm the currently supported subscription-authenticated local workflow and relevant terms before publishing this provider integration.
+A version that was not tested still runs, with the notice "not tested with this version". Recorded conversations in the tests show what changed when a provider breaks.
 
-### 5.3 Other providers
+## 6. Accounts
 
-Potential future adapters include Cursor CLI and OpenCode where the local installation exposes a documented structured runtime. Use the same provider contract but add each only after checking:
+### 6.1 First-time setup
 
-- subscription sign-in availability;
-- supported automation/headless mode;
-- session resume and history behavior;
-- streaming event format;
-- approval and cancellation support;
-- third-party embedding/redistribution terms.
+Settings, and the first-run screen, show one card for each provider:
 
-A provider is not considered supported merely because its CLI accepts a prompt in a terminal.
+1. **Find.** Not installed, signed out or ready, with the version. A missing program gets a link to its official installation page.
+2. **Sign in.** The button opens a separate terminal window that runs the provider's own sign-in command. The rest happens between the user, that program and the provider's website.
+3. **Check.** Tamra asks the program again when the user returns to the page or presses "Check again".
+4. **Activate.** A ready provider can be chosen for new conversations. The first one becomes the default.
 
-## 6. Authentication and Subscription Model
+If the state cannot be read, the card says "unknown" and lets the user try. The Claude Desktop app has a sign-in of its own that the command-line program does not share, so the card for Claude says that.
 
-### User experience
+### 6.2 Rules
 
-In Settings > AI Providers, show each supported provider with:
+1. Tamra never sees a password, sign-in link, code, cookie or token, and never reads a provider's credential file.
+2. Tamra has no sign-in page of its own and does not embed a provider's.
+3. The panel shows which kind of account a conversation uses. An `ANTHROPIC_API_KEY` in the environment can move the user from their plan to paid API use, and the panel must make that visible.
+4. Nothing about an account is logged, stored or sent anywhere.
 
-- installed / not installed;
-- version;
-- authenticated / not authenticated / unknown;
-- detected auth mode if reported reliably;
-- provider-specific setup and login instructions;
-- a button to launch the provider's official login flow when safe and supported.
+### 6.3 Terms
 
-Tamra should not present a fake OAuth flow or collect provider credentials.
+Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) other developers to offer Claude.ai login in their applications or to route requests through plan credentials for their users. It does let a user sign in to the unmodified Claude Code. Tamra therefore only starts that program. The terms do not mention a button that opens the program's own sign-in, so calling it allowed is our reading. If Anthropic objects, the button becomes a line of text with the command.
 
-### Authentication rules
+Check the terms of each provider again before every release. Tamra names a provider in plain text and does not use its logo without permission.
 
-1. Provider login remains the responsibility of the provider's CLI.
-2. Tamra invokes only documented login/status commands.
-3. Authentication files stay in provider-owned locations and are never copied into Tamra storage.
-4. Do not store API keys, OAuth tokens, cookies or secrets in Tamra config, database, logs or browser storage.
-5. Do not expose provider processes to remote browsers. The server remains loopback-only by default.
-6. A user may be signed in through API-key mode. Tamra must label this accurately and never imply subscription billing.
-7. If a provider changes its supported auth behavior, show a clear unsupported/auth-required state instead of attempting credential scraping.
+### 6.4 API keys later
 
-## 7. Project and Session Model
+- **A key for the same program:** kept in the system's credential store and given to that child process only. `Start.key` is the place for it.
+- **Calling a model directly:** this needs an agent loop, tools and context handling inside Tamra. It is a separate milestone.
 
-### Workspace association
+## 7. Conversations
 
-Every agent session is scoped to a Tamra project:
+### 7.1 What is kept
 
-- canonical project root;
-- stable project fingerprint (path + project identity; avoid including private file contents);
-- provider ID;
-- provider-native session/thread ID;
-- Tamra session UUID;
-- creation and last activity timestamps;
-- last known status;
-- optional display title.
+A conversation belongs to one project and one provider. Tamra keeps its own id, the provider's id, the project's canonical folder, the title, the access level, and the times of creation and last use.
 
-Do not permit a provider session associated with one project to be resumed with another project's directory without an explicit fork/rebind flow and a warning.
+It is resumed only in the same folder. If the folder moved, Tamra says so and offers a new conversation.
 
-### Session lifecycle
+There can be many stored conversations, and one running for each open project. Opening another project during a turn asks first, then stops the turn.
+
+### 7.2 States
 
 ```text
-DISCOVERED -> STARTING -> IDLE -> RUNNING -> COMPLETED
-                                  |   |
-                                  |   +-> WAITING_APPROVAL -> RUNNING
-                                  |
-                                  +-> INTERRUPTING -> INTERRUPTED
-                                  |
-                                  +-> FAILED
+Conversation:  starting -> ready -> working -> ready ... -> ended
+                                     |   ^
+                                     v   |
+                                    waiting   (for an approval or an answer)
+Turn result:   done | interrupted | failed
 ```
 
-A session can be resumed after completion or interruption if the provider supports it. A provider thread is not deleted when a Tamra UI tab is closed.
+An ended conversation can be resumed if the provider can.
 
-### Persistence
+### 7.3 Storage
 
-MVP should avoid adding a mandatory database. Store Tamra metadata under the platform's user state directory, with private file permissions:
+- In Tamra's state folder, never in the project, readable by the user only.
+- One small file for the list and one append-only file of events for each conversation. No database.
+- Always on, because a reloaded page needs it. Limited in size, and the oldest events go first.
+- "Delete" removes Tamra's copy. The provider keeps its own history, and Tamra says so.
+- Files carry a version and are replaced atomically.
+- The provider's history is the real one. A conversation that Tamra started can be continued in the provider's own program by its id.
 
-- `agent/sessions.json` or SQLite if concurrency/query needs justify it;
-- append-only per-session event journal (bounded/rotated);
-- provider-native IDs only, no credential material.
-
-The provider's own conversation history remains canonical. Tamra stores only enough metadata to list and restore sessions and reconstruct recent UI state. Use atomic writes and schema versions. Do not persist hidden chain-of-thought or provider-internal reasoning that the provider does not expose for display.
-
-## 8. Normalized Event Contract
-
-Provider events need a stable Tamra envelope. Retain the raw provider event only in short-lived diagnostics when useful, not as a permanent public API contract.
+## 8. Events
 
 ```json
 {
-  "protocol": "tamra.agent.events/v1",
-  "eventId": "uuid",
-  "sessionId": "uuid",
   "sequence": 42,
-  "timestamp": "2026-12-25T00:00:00Z",
-  "type": "assistant.delta",
-  "provider": "codex",
-  "payload": {
-    "messageId": "msg-123",
-    "text": "I will inspect the board constraints..."
-  }
+  "time": "2026-12-28T00:00:00Z",
+  "type": "text",
+  "data": { "message": "m-7", "text": "I will check the input stage first." }
 }
 ```
 
-Initial normalized types:
+| Type | Meaning |
+| --- | --- |
+| `started` | The program runs. Holds the provider's id, model and kind of account |
+| `text` | A piece of an answer |
+| `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
+| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10 |
+| `question` | The agent asks the user something with choices |
+| `turn-finished` | Done, interrupted or failed, with the reason |
+| `usage` | Only what the provider reports |
+| `notice` | A warning for the user, such as an untested version |
+| `ended` | The program stopped, and why |
 
-- `session.created`, `session.status`, `session.completed`, `session.failed`;
-- `turn.started`, `turn.completed`, `turn.failed`, `turn.interrupted`;
-- `assistant.message.started`, `assistant.delta`, `assistant.message.completed`;
-- `reasoning.summary` only when the provider explicitly supplies a user-visible summary;
-- `tool.started`, `tool.progress`, `tool.completed`, `tool.failed`;
-- `file.changed`;
-- `approval.required`, `approval.resolved`, `approval.expired`;
-- `usage.updated` only when a provider reports it and the value is not misleading;
-- `provider.warning`, `provider.error`.
+Hidden reasoning is not stored or shown. A summary that the provider offers for display may be.
 
-Every event has monotonic per-session sequence numbers. The frontend can reconnect with `lastEventId` / `lastSequence` and replay journaled events. If a gap cannot be replayed, the API sends a `session.resync_required` event and the UI fetches a session snapshot.
+Sequence numbers rise by one within a conversation. A page asks for `?after=<sequence>` and gets the stored events, then the live ones, in one stream. If the wanted events are gone, the stream starts with a `reset` and the oldest ones that remain.
 
-## 9. HTTP and Streaming API
+## 9. API
 
-Reuse Tamra's existing Axum server, loopback binding and per-run browser credential. Add the following routes under `/api/agent/v1`.
+All routes are under `/api/v1/agent`, so the existing cookie and origin checks cover them.
 
 | Method | Path | Purpose |
-|---|---|---|
-| GET | `/providers` | List provider installation/auth/capability status |
-| POST | `/providers/{id}/login` | Start provider login only when documented/supported |
-| GET | `/sessions?project=current` | List Tamra sessions for current project |
-| POST | `/sessions` | Start a new provider session |
-| GET | `/sessions/{id}` | Fetch session metadata and current state |
-| POST | `/sessions/{id}/resume` | Resume a provider-native session |
-| POST | `/sessions/{id}/messages` | Submit a prompt |
-| POST | `/sessions/{id}/interrupt` | Interrupt current turn |
-| POST | `/sessions/{id}/approvals/{approvalId}` | Accept/decline an approval |
-| GET | `/sessions/{id}/events` | Stream events using SSE or WebSocket |
-| GET | `/sessions/{id}/history` | Fetch normalized recent conversation/history |
+| --- | --- | --- |
+| GET | `/providers` | State of each provider |
+| POST | `/providers/{id}/sign-in` | Open the terminal window with the provider's sign-in command |
+| GET, POST | `/conversations` | List those of the open project, or start one |
+| DELETE | `/conversations/{id}` | Delete Tamra's copy |
+| POST | `/conversations/{id}/prompts` | Send a prompt. Resumes the conversation if it had ended |
+| POST | `/conversations/{id}/interrupt` | Stop the turn |
+| POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
+| GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
+| POST | `/projects` | Make a new project and open it |
 
-Use SSE for the initial read-only event stream if reconnect/replay is sufficient. Use WebSocket if bidirectional provider events/approval interactions make the current server implementation simpler. The prompt and approval endpoints can remain ordinary authenticated HTTP POSTs even when events use SSE.
+- A page holds one conversation stream at a time. A browser allows six connections to a host, and `/updates` already uses one.
+- A prompt carries an id from the page, so a repeated request does not send it twice.
+- The browser never names a program, an argument, an environment variable or an MCP server.
+- Bodies are limited in size.
 
-All request bodies must be size-limited. Validate project paths server-side. Use the same origin/referrer protections as the existing local UI API. Never accept arbitrary executable paths or environment variable maps from browser requests.
+## 10. Approvals and safety
 
-### Example: start session
+### 10.1 Who writes to a project
 
-```json
-{
-  "provider": "codex",
-  "projectId": "current",
-  "model": "provider-default",
-  "permissionProfile": "workspace-review",
-  "title": "Power supply redesign"
-}
-```
+- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file.
+- **The agent's tools** make every later change, under the access level that the user chose.
+- **The viewer** stays read-only: opening, drawing and checking a project changes nothing in it.
 
-### Example: submit prompt
+### 10.2 Access levels
 
-```json
-{
-  "clientMessageId": "uuid",
-  "text": "Review the power input section and add reverse-polarity protection. Keep the existing connector pinout. Explain the proposed changes before applying them."
-}
-```
+| Action | Look | Ask (default) | Edit |
+| --- | --- | --- | --- |
+| Read the project, run checks, make a plan | Runs | Runs | Runs |
+| Apply a plan, save, set a field | Denied | Asks | Runs, after a checkpoint |
+| Restore a checkpoint, discard unsaved work, accept a finding | Denied | Asks | Asks |
+| Write other files in the project | Denied | Asks | Asks |
+| Edit `.kicad_*` files as text | Denied | Denied | Denied |
+| Shell commands | Denied | Asks | Asks |
 
-## 10. Permissions and Safety UX
+- "Edit" is chosen for one conversation and never remembered.
+- A tool that Tamra does not know asks, and "Look" denies it.
+- Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
+- The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.
 
-The agent can run commands and modify files. This is a critical security boundary.
+### 10.3 The approval card
 
-### Default profile: Review first
+`kicad-ai-mcp` changes a design in two steps: a plan tool describes the change, then `sch_apply_plan` or `pcb_apply_plan` makes it. Tamra asks at the second step.
 
-- Project directory is the agent's working directory.
-- Read-only project inspection is allowed.
-- File writes require provider-native approval where available.
-- Shell commands and external network access require approval where provider controls allow.
-- No access to parent directories or arbitrary home-directory data unless explicitly approved.
-- Do not automatically use dangerous/bypass permission modes.
+The apply request carries only the plan's id. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. For other tools the card shows the tool, its input and the files concerned.
 
-### Additional profiles
+The choices are "Allow once" and "Deny", with an optional reason that goes back to the agent. There is no "always allow".
 
-- **Workspace edit:** allow project-contained writes under provider-native workspace sandboxing; prompt for risky shell/network actions.
-- **Full access:** explicit user opt-in for unrestricted provider permissions. Always show persistent warning and make this a deliberate, reversible setting.
+An approval waits through a page reload. It is denied when the program ends, when the user stops the turn, or after 30 minutes.
 
-Do not implement a fake security sandbox in Tamra by merely checking path strings. Use provider-native sandboxing and OS controls. Provider permissions are authoritative; Tamra's UI may be stricter but must never silently broaden them.
+### 10.4 Threats
 
-### Approval card
+| Threat | Answer |
+| --- | --- |
+| A downloaded project carries agent settings or hooks | Project settings are not loaded (section 5.1) |
+| Text in a project, datasheet or part description instructs the agent | Every change is approved by default. "Edit" is a deliberate choice |
+| The agent works outside the project | One project for each server process. `kicad-ai-mcp` needs an option for that |
+| Another website sends prompts to Tamra | Loopback only, a new key at every start, cookie and origin checks |
+| An answer sends data out through an image address, or runs script | Markdown is cleaned, and the page policy blocks outside images and inline code |
+| Secrets in logs | No prompts, environment, account details or tool results in logs |
 
-Display:
+A path check in Tamra is not a sandbox and is not described as one.
 
-- operation/tool name;
-- command or operation summary;
-- target paths;
-- risk classification;
-- provider's requested permission scope;
-- Approve once / Deny / Cancel where supported.
+## 11. From prompt to product
 
-No approvals by default for destructive actions. Time out pending approval requests and reject safely if the UI disconnects or the process exits. Never auto-approve based on a generic preference.
+"New project" on the start page asks for a name, a folder and a prompt. Tamra makes the starter files, opens the project and sends the prompt.
 
-## 11. UI/UX Specification
+| Stage | What happens | Turns green when |
+| --- | --- | --- |
+| Brief | The agent asks what is missing: supply, interfaces, size, quantity, budget. It writes `docs/brief.md` | The user approves it |
+| Parts | Blocks and main parts, with price and stock through `pcbparts`, and alternatives | The user approves the list |
+| Schematic | Sheet by sheet, each a plan | ERC has no errors |
+| Board | Outline, stackup, rules, placement, then routing with Freerouting | DRC has no errors and no net is unrouted |
+| Review | `design_readiness` | It reports the design ready |
+| Manufacturing files | Gerbers, drill files, BOM and placement from `pcb_fab_package` | The files exist |
 
-### Workspace arrangement
+- A stage turns green from a check that ran or from the user's approval, never because the agent said so. It goes back when the design changes.
+- An existing project can start at any stage.
+- The guidance is one set of markdown files in Tamra, given to every provider as `Start.instructions`.
+- The last stage says that an engineer must review the design before it is ordered.
+- `kicad-ai-mcp` is required for all of this. Without it Tamra says so and offers to install it. The agent can then only read and answer.
+- The full flow needs KiCad 11. With KiCad 10, Tamra shows saved files only, as today.
 
-Keep the current minimal Tamra layout. Do not add persistent top-level menus that consume the drawing area. Agent Chat should be a dockable/resizable side panel or bottom panel, with a compact collapsed state.
+## 12. Interface
 
-Recommended default desktop layout:
+### 12.1 Layout
 
 ```text
 +------------------------------------------------------------------+
-| Project title        [Schematic] [PCB] [3D]       Agent status   |
-+---------------------------------------------+--------------------+
-|                                             | Agent Chat         |
-|                                             | Provider / Session |
-|              Active design view             |                    |
-|                                             | Prompt / response  |
-|                                             | Tool activity      |
-|                                             | Approval cards     |
-|                                             |                    |
-+---------------------------------------------+--------------------+
-| Design status / file changes / KiCad checks | [Prompt composer]  |
-+---------------------------------------------+--------------------+
+| Project            [Schematic] [PCB] [3D]          Agent status  |
++--------------------------------------+-----------+---------------+
+|                                      | Details   | Chat          |
+|              Active view             | Checks    | Stage strip   |
+|                                      | Activity  | Answers       |
+|                                      |           | Approval card |
+|                                      |           | Prompt        |
++--------------------------------------+-----------+---------------+
 ```
 
-The panel may collapse to a narrow strip. User resizing should persist for the current installation. On small screens, switch to a tab or drawer rather than overlaying critical controls permanently.
-
-### Chat transcript
-
-Support:
-
-- user messages;
-- assistant responses with incremental streaming;
-- collapsible tool activity cards;
-- command output with bounded display and expandable details;
-- file-change summaries;
-- approval prompts;
-- provider/session status;
-- retry/resume affordances;
-- markdown, code blocks and copy actions.
-
-Do not show raw terminal escape sequences. Render untrusted agent output as text/Markdown with sanitization. Tool output should be visually distinct from assistant prose.
-
-### Prompt composer
-
-- multi-line input;
-- Enter to send, Shift+Enter for newline;
-- Stop button while a turn is running;
-- provider and model/session selector in compact controls;
-- attach selected design context action;
-- disabled/clear status when provider isn't installed or authenticated.
-
-Prompt context may include the open project name, selected sheet/PCB object, current view, relevant ERC/DRC findings and selected file references. Context injection must be explicit and inspectable, not an invisible dump of the complete project.
-
-### Design-aware integration
-
-Add quick context actions:
-
-- Ask about selected component/net/footprint;
-- Explain selected ERC/DRC finding;
-- Review current schematic;
-- Review current PCB layout;
-- Inspect 3D clearance/placement visually only where the underlying data supports it;
-- Summarize files changed in the active agent turn.
-
-These actions create prompt templates and attach selected project metadata. The model still performs the analysis using the project files and tools available to its CLI.
-
-### Live design feedback
-
-When the agent modifies a KiCad project:
-
-1. The existing file watcher observes saved changes.
-2. The existing KiCad render pipeline refreshes changed documents/layers.
-3. If `kicad-ai-mcp` publishes unsaved state, the existing bridge remains authoritative for that unsaved state.
-4. Agent Chat can display a file-change event and link to affected design view.
-5. Do not force a full viewer reload; preserve current selection, zoom and panel state.
-
-Tamra's agent runtime must not intercept or rewrite KiCad file writes. It observes activity; existing viewer/watch mechanisms update the visual model.
-
-## 12. Process Management
-
-- Use Tokio `Command` and direct argument arrays; never spawn a shell with concatenated user prompt text.
-- Set child process working directory to the canonical project directory.
-- Explicitly construct a minimal environment. Preserve only the PATH/home/system variables and provider-required variables; do not log them.
-- stdout is protocol-only for structured providers; stderr is diagnostic-only.
-- Bound stdout/stderr line and event sizes.
-- Avoid unbounded buffering; apply backpressure or bounded channels.
-- Keep one managed runtime per live provider session unless the provider protocol supports safe multiplexing.
-- Handle process exit, broken pipes, server restarts, EOF, malformed JSON, unknown event kinds and provider version drift.
-- Implement graceful shutdown and child termination on Tamra exit. Do not leave orphan processes.
-- A frontend disconnect must not automatically kill a running agent session.
-- Keep an explicit Stop action in Tamra.
-
-## 13. Security Requirements
-
-1. Bind the server to loopback only by default.
-2. Continue using the existing unpredictable per-run browser credential.
-3. Require authorization for every agent endpoint and stream.
-4. Reject cross-origin requests and validate Origin/Host as appropriate.
-5. Do not expose provider process stdin/stdout as arbitrary terminal access.
-6. Do not expose arbitrary process spawning in the API.
-7. Treat agent responses, file names, shell output and markdown as untrusted input.
-8. Protect state directory files with user-only permissions where supported.
-9. Never log prompts by default in diagnostic logs; session journal is opt-in/clearly documented.
-10. Never store auth secrets or API keys.
-11. Prevent path traversal when reading/displaying agent file changes.
-12. Require approval for high-risk operations and use provider-native permission gates.
-13. Limit concurrent processes, event rate, message size, history size and transcript retention.
-14. On provider disconnect, fail closed for pending approvals.
-15. Do not allow a remote browser or arbitrary website to submit prompts to the local agent runtime.
-
-## 14. Error Handling and Diagnostics
-
-Normalize errors with a stable code and user-actionable message:
-
-- `provider_not_installed`;
-- `provider_version_unsupported`;
-- `provider_not_authenticated`;
-- `provider_auth_mode_unknown`;
-- `provider_start_failed`;
-- `provider_protocol_error`;
-- `session_not_found`;
-- `session_project_mismatch`;
-- `turn_already_running`;
-- `approval_expired`;
-- `permission_denied`;
-- `process_exited`;
-- `event_stream_lost`.
+Chat has its own column that can be resized and hidden. In a narrow window, one of the two side columns shows at a time. A waiting approval is visible even when the chat is hidden.
 
-Provide a diagnostics view containing provider binary path (not credentials), CLI version, auth status/mode when available, protocol version, process status, last error and relevant log location. Add a copy-diagnostics action that redacts home-directory usernames where practical and excludes environment variables, tokens and prompt contents.
+### 12.2 Conversation
 
-## 15. Testing Strategy
+- Answers stream as cleaned markdown, with code blocks and a copy action.
+- Tool calls are single lines that open for details. Long output is cut.
+- A stopped or failed turn says why and offers to go on.
+- The panel shows provider, model, access level, kind of account, and usage if reported.
 
-### Unit tests
+### 12.3 Prompt
 
-- provider event normalization;
-- JSONL framing and partial-line parsing;
-- JSON-RPC request correlation;
-- provider capability detection;
-- session state transitions;
-- event sequencing, replay and resync;
-- approval timeout and disconnect behavior;
-- path canonicalization and workspace boundary checks;
-- redaction and log filtering.
+- Enter sends, Shift+Enter makes a new line. "Stop" replaces "Send" during a turn.
+- The user can attach the selected part or net, a finding from ERC or DRC, or the sheet on screen. Each is a chip that can be opened and removed before sending.
+- Tamra adds nothing to a prompt that the user cannot see, apart from the guidance in section 11.
 
-### Integration tests with fake providers
+### 12.4 Changes to the design
 
-Build deterministic fake child processes that emit fixture protocol streams. Validate:
+1. Unsaved changes arrive over the bridge and saved ones through the watcher, as today.
+2. Only what changed is drawn again. Zoom, selection and panels stay.
+3. A tool line links to the part, net or sheet that it changed.
+4. If the user saves in KiCad during a turn, Tamra warns that both are editing.
 
-- startup handshake;
-- streaming deltas;
-- tool progress and completion;
-- approval request and response;
-- interruption;
-- process exit/error;
-- malformed/oversized events;
-- disconnect and reconnect replay;
-- resume using a persisted provider-native ID.
+## 13. Processes
 
-No real provider subscription is needed in CI.
+- Programs start through `fetch::command` with separate arguments, in the project's canonical folder. The prompt goes over stdin and never into a command line.
+- The program gets the user's environment, because sign-in and proxies depend on it. It is never logged.
+- stdout is the protocol. stderr is for diagnostics, limited in size.
+- Lines, events, queues and stored history have limits. A line that is too long ends the turn with an error, not the viewer.
+- Stopping covers the whole process tree: a job object on Windows, a process group elsewhere. On Windows, `claude.cmd` and `codex.cmd` are wrappers, and stopping only the wrapper can leave the program running.
+- Changes in a headless KiCad session are lost if its process ends before `sch_save` or `pcb_save`. Tamra knows about them from the bridge and warns before it ends a conversation, quits or opens another project.
+- A page that closes does not stop a turn. When Tamra quits, it ends its programs.
 
-### Manual provider tests
+## 14. Errors
 
-With user-installed provider CLIs and valid user accounts:
+Each error has a stable code and a sentence that tells the user what to do:
 
-- sign-in status detection;
-- new chat and follow-up prompt;
-- session resume after Tamra restart;
-- tool approval flow;
-- stop/cancel behavior;
-- live schematic and PCB edits in a disposable project copy;
-- provider update/version mismatch behavior.
+`not-installed`, `not-signed-in`, `start-failed`, `protocol`, `turn-running`, `other-project`, `approval-expired`, `ended`, `limit-reached`, `design-tools-missing`.
 
-### Hardware design regression
+A diagnostics page shows the program's path, version, kind of account, protocol, state and last error. "Copy" leaves out user names in paths, prompts and the environment.
 
-Use a copy of the existing Tamra live test project. Prompt an agent to perform one small, deterministic edit to a schematic and one to a PCB. Validate file change detection, rendering refresh, selection preservation, and KiCad ERC/DRC status. Never run tests that can edit the developer's real project.
+## 15. Tests
 
-## 16. Phased Implementation Roadmap
+- **Units:** line reader with split and oversized lines, states, sequence and replay, approval timeout, access table, unknown tools.
+- **Fake provider in CI, on all three systems:** a full conversation with an approval, a denial, an interrupt, a crash, a page reload and a resume. No account is needed.
+- **Recorded conversations:** the shared test kit runs each adapter on its fixtures.
+- **By hand, with real accounts:** on Windows and macOS, on a new folder or a copy, never on a real project.
+- **Reference prompt:** "A USB-C powered ESP32-C3 board with a temperature and humidity sensor, a status LED and a reset button, two layers, at most 50 × 30 mm." It passes when ERC and DRC have no errors, no net is unrouted and the manufacturing files exist.
 
-### Phase 0: Technical spikes and compatibility gate
+## 16. Steps
 
-- Verify Codex App Server with stdio on supported OSes.
-- Verify user ChatGPT subscription login is reused by the local Codex process.
-- Verify session start/resume, streamed assistant deltas, tool events and approvals.
-- Verify Claude Code supported structured stream mode and the subscription-authenticated workflow.
-- Check current provider terms for third-party local UI integrations.
-- Record minimum supported CLI versions and provider-specific limitations.
+Each step is one pull request.
 
-**Exit criteria:** one Codex and one Claude test program can start, stream, resume and stop sessions using user-managed auth, without API keys entered into Tamra.
+| Step | Content | Done when |
+| --- | --- | --- |
+| 0. Trials | Real Claude Code and Codex on Windows and macOS: approvals of `kicad-ai-mcp` tools, sign-in window, stop, resume, leftover programs | Each result is written down with the versions |
+| 1. Rules | This document, and the wording about writing in spec.md and the README | The text is agreed |
+| 2. Runtime | Agent module, contract, processes, stored events, API, fake provider, and the guards in section 3 | The fake provider passes on all three systems |
+| 3. Claude | Adapter, first-time setup, account and key source, resume | It passes the kit, and a real conversation works on Windows and macOS |
+| 4. Chat | Panel, streaming, tool lines, prompt, stop, list | A conversation survives a page reload, and drawings keep zoom and selection |
+| 5. Approvals | Plan cards, access levels, checkpoint before "Edit", warning about unsaved work | No design change happens without a click in "Ask" |
+| 6. New project | Name, folder, starter files, first prompt | KiCad 11 and 10 accept the new project |
+| 7. Guided flow | Stages, guidance, context chips, manufacturing files | The reference prompt passes with Claude. Release 0.2.0-rc.1 |
+| 8. Codex | Adapter, `docs/providers.md` finished | It passes the same kit, and nothing outside its folder and the registry changed |
+| 9. Release | Diagnostics, limits, guide, version table | The reference prompt passes on Windows and macOS. Release 0.2.0 |
 
-### Phase 1: Agent runtime foundation
+Steps 3 and 4 can run side by side after step 2. Before step 5, `thingsvu-tools` should add MCP hints to every tool and an option that limits the server to one project.
 
-- Add provider contract and registry.
-- Add process supervisor and line-oriented protocol reader.
-- Add normalized event envelope and bounded journal.
-- Add API routes and authenticated event stream.
-- Add fake provider integration tests.
-- Add provider discovery/version/auth status.
+A version bump on `main` publishes at once. Until step 7 the chat stays behind a "Preview" switch in Settings, so a fix for 0.1.x can still go out.
 
-**Exit criteria:** fake provider can complete a full simulated conversation and approval cycle inside Tamra.
+## 17. Risks
 
-### Phase 2: Codex integration
+| Risk | Answer |
+| --- | --- |
+| Anthropic changes or enforces its terms | Accepted for 0.2.0. The same adapter works with the user's API key |
+| A provider's messages change | Fixtures, a version table and a clear notice |
+| Codex cannot ask before each MCP tool | Only "Look" for Codex at first |
+| A long design uses up the user's plan | Usage where reported, and stages that can be resumed |
+| Poor placement or routing | A small reference board. Larger ones are not promised in 0.2.0 |
+| User and agent edit at the same time | A warning, and the last good drawing stays |
 
-- Implement Codex App Server stdio client.
-- Implement initialize handshake and request correlation.
-- Implement thread start/resume/list and turn start/interrupt.
-- Normalize message deltas, tool events and approval requests.
-- Add Codex auth detection and diagnostics.
+## 18. Licences
 
-**Exit criteria:** complete subscription-backed Codex interaction inside Tamra with no Codex TUI required.
+Tamra is GPL-3.0-or-later. [claudecodeui](https://github.com/siteboon/claudecodeui) is AGPL-3.0-or-later. Tamra follows its idea for the first-time setup and copies no code. Provider programs are not shipped with Tamra. It finds the user's own and links to the official installation pages.
 
-### Phase 3: Agent Chat UI
+## 19. Sources
 
-- Add resizable Agent Chat panel.
-- Add provider/session selector.
-- Add transcript and streaming renderer.
-- Add tool activity timeline and approval cards.
-- Add prompt composer, stop, resume and reconnect.
-- Add compact provider setup state.
+- Claude Code: [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)
+- Codex: [App Server](https://learn.chatgpt.com/docs/app-server), [sign-in](https://learn.chatgpt.com/docs/auth?surface=cli), [source](https://github.com/openai/codex/tree/main/codex-rs/app-server)
+- [Agent Client Protocol](https://github.com/agentclientprotocol)
+- [`kicad-ai-mcp`](https://github.com/bkrajendra/thingsvu-tools)
 
-**Exit criteria:** end-to-end interactive Codex flow within the Tamra interface.
-
-### Phase 4: Claude Code integration
-
-- Implement provider adapter using the verified supported structured runtime.
-- Map Claude session IDs and stream events.
-- Add resume/history and permission decisions.
-- Add CLI version compatibility handling.
-
-**Exit criteria:** Claude session can be used from the same UI without duplicating its auth or session store.
-
-### Phase 5: Design-aware agent workflow
-
-- Add selected object and design finding context actions.
-- Link tool/file changes to schematic and PCB view updates.
-- Add optional prompt context preview.
-- Add agent turn summary with changed KiCad files.
-- Test with `kicad-ai-mcp` and file-watch-only workflows.
-
-**Exit criteria:** an agent can be prompted in Tamra, modify project files, and the corresponding design view updates without switching applications.
-
-### Phase 6: Hardening and expansion
-
-- OS-specific process and auth testing.
-- Session recovery after crash/restart.
-- Provider protocol version matrix.
-- Resource limits and diagnostics redaction.
-- Optional Cursor/OpenCode adapters after compatibility review.
-
-## 17. Acceptance Criteria
-
-The feature is complete for its first public release when:
-
-- Tamra detects supported local provider CLIs and reports their status accurately.
-- Users can continue using provider subscription authentication supported by the CLI, without entering API keys in Tamra.
-- Tamra can start a new session and resume a previous session for the active project.
-- Assistant text streams incrementally with no need to open the provider's own UI.
-- Tool activity, file changes, errors and approval requests are visible.
-- User can approve/deny supported operations and interrupt a running turn.
-- Process and event-stream failures do not crash the viewer.
-- Tamra restarts without losing the ability to resume supported sessions.
-- Agent changes trigger the existing KiCad refresh mechanism.
-- Provider credentials remain outside Tamra's storage and logs.
-- All agent endpoints remain protected by Tamra's local authorization model.
-- Automated fake-provider tests cover lifecycle, event replay, approvals and failures.
-
-## 18. Risks and Mitigations
-
-| Risk | Impact | Mitigation |
-|---|---|---|
-| Provider protocol changes | Integration breaks after CLI update | Version probes, compatibility adapters, protocol fixtures and clear unsupported state |
-| Subscription terms change | Subscription-backed integration may no longer be allowed | Use provider-supported local clients only; review terms before releases; no credential scraping |
-| CLI auth state isn't detectable | UI may show incorrect status | Report `unknown`; let provider process return authoritative auth errors |
-| Dangerous agent commands | Project or host damage | Conservative provider sandbox, explicit approval, no bypass default |
-| Large/rapid event streams | UI and memory pressure | Bounded channels, coalescing deltas, event size limits |
-| Agent and user edit same file | Lost update or invalid KiCad content | Warn on concurrent file activity; rely on existing file validation and retain last good drawing |
-| App exits while agent runs | Orphan process | Child supervision and shutdown handling; explicit behavior documented |
-| Provider history is private/native format | Incomplete session list | Store provider IDs and lightweight metadata; let provider own history |
-
-## 19. Licensing and Dependency Strategy
-
-Tamra is GPL-3.0-or-later. Do not copy source code from the reference UI project into Tamra without a license compatibility review. Its current upstream repository is AGPL-3.0-or-later, which has different obligations, especially for network use. Use it as an architectural reference only, unless legal review explicitly approves code reuse.
-
-Prefer provider protocols and independently written Rust adapters. Check each provider's CLI distribution terms and any SDK package terms before shipping dependencies. Do not bundle provider CLIs; detect user-installed executables and link to official installation instructions.
-
-## 20. Recommended MVP Scope
-
-For a practical first release:
-
-- Rust agent runtime module inside the current binary;
-- Codex App Server integration first;
-- Claude Code second after the supported structured auth/session flow is verified;
-- Agent Chat as a resizable side panel;
-- provider-native session IDs and resume;
-- normalized events and approval UI;
-- no database service;
-- no remote server mode;
-- no automatic unrestricted permissions;
-- no API key storage or billing abstraction.
-
-This delivers the main product value while preserving Tamra's single-binary, local-first design.
-
-## 21. Upstream References for Engineering Validation
-
-The following were consulted for the architecture and must be rechecked against the exact CLI versions supported by each Tamra release:
-
-- Tamra repository and current architecture: https://github.com/bkrajendra/Tamra
-- Reference local agent UI: https://github.com/siteboon/claudecodeui
-- Codex App Server documentation: https://learn.chatgpt.com/docs/app-server
-- Codex authentication documentation: https://learn.chatgpt.com/docs/auth?surface=cli
-- Codex App Server source/protocol: https://github.com/openai/codex/tree/main/codex-rs/app-server
-
----
-
-## Final Recommendation
-
-Proceed with a native Rust agent-runtime module in Tamra. Use Codex App Server as the first provider integration because it provides a first-party rich-client protocol with session lifecycle, streaming events and approval support. Add Claude Code using its supported structured runtime and local subscription authentication after validating the exact current CLI behavior and terms.
-
-Do not build Tamra around a generic PTY/terminal scraper, and do not make Tamra an API proxy. The durable value is the unified EDA workspace: the agent conversation, its activity and the live KiCad design all visible together, while each provider remains responsible for its own authentication and model access.
+Check these again against the versions that each release supports.

@@ -22,7 +22,7 @@ The viewer is a consumer of design state, not an EDA engine and not a second KiC
 1. **Independent operation.** The viewer must open and inspect KiCad projects without an AI agent, MCP client, or KiCad GUI running.
 2. **Optional MCP integration.** When `kicad-ai-mcp` is available, the viewer receives live design updates, including applied changes that have not yet been saved to disk.
 3. **MCP independence.** The MCP server must remain fully usable when the viewer is not installed, configured, running, or reachable.
-4. **Read-only initial scope.** The viewer does not modify KiCad files or change an active KiCad session. Editing through the viewer is explicitly out of scope for the initial product.
+4. **Read-only initial scope.** The viewer does not modify KiCad files or change an active KiCad session. Editing through the viewer is out of scope. The AI workspace, planned for 0.2.0, lets an agent's tools change the design ([ai-workspace-spec.md](ai-workspace-spec.md)).
 5. **KiCad fidelity.** Use KiCad's own export and validation capabilities where they provide more faithful output than an independently implemented renderer.
 6. **Incremental user experience.** Update the affected view as soon as a committed change is available. Avoid reloading the application, losing camera state, or flashing the entire workspace.
 7. **Explicit state provenance.** Clearly distinguish an applied but unsaved design, a saved design, a stale view, and a render that has not completed.
@@ -1552,7 +1552,7 @@ These are architectural constraints, not optional implementation preferences:
 1. The viewer is a separate executable and can run without MCP.
 2. MCP remains a complete standalone MCP server and does not depend on the viewer.
 3. No viewer messages or diagnostics may be written to MCP stdio stdout.
-4. The viewer is read-only in the initial product scope.
+4. The viewer is read-only. In the AI workspace, the agent's tools make the changes, under the access level that the user chose ([ai-workspace-spec.md](ai-workspace-spec.md), section 10).
 5. MCP is the authoritative publisher for MCP-applied in-memory changes.
 6. The filesystem watcher is a complementary source, not a substitute for MCP events.
 7. All parsing and exports use immutable snapshots.
@@ -1561,6 +1561,6 @@ These are architectural constraints, not optional implementation preferences:
 10. Render artifacts, semantic model and source files are separate representations.
 11. A stale render or diagnostic must never be presented as current.
 12. Viewer failures must never fail a committed design operation.
-13. Source project files are never modified by the viewer.
+13. Source project files are never modified by the viewer. Tamra itself writes only the starter files of a new project that the user asks for, and never overwrites a file.
 14. 2D updates must not wait for 3D generation.
 15. The frontend must preserve selection and viewport state across normal design updates.
