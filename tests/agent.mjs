@@ -10,7 +10,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { check, follow, is, last, start, texts } from './tamra.mjs';
 
 const built = resolve(process.argv[2]);
-const work = realpathSync(mkdtempSync(join(tmpdir(), 'tamra-agent-test-')));
+// Windows may name the folder in a short form, which only the native call makes long.
+const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'tamra-agent-test-')));
 const home = join(work, 'home');
 const [project, other] = ['one', 'two'].map((name) => {
   cpSync(resolve(import.meta.dirname, 'fixtures/mixer'), join(work, name), { recursive: true });
