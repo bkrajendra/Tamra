@@ -1607,18 +1607,18 @@ dialog::backdrop {
   gap: 4px;
 }
 
-.wishes {
+.wishes > div {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 8px 12px;
-  margin: 0;
-  padding: 0;
-  border: 0;
+  padding-top: 8px;
 }
 
-.wishes legend {
-  padding: 0 0 6px;
+.wishes summary {
+  padding-inline: 0;
+  width: fit-content;
   font-weight: 550;
+  cursor: pointer;
 }
 
 .wishes small {
