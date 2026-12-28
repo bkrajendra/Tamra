@@ -90,7 +90,7 @@ flowchart LR
 pub trait Provider: Send + Sync {
     fn info(&self) -> &'static Info; // id, name, install help, sign-in command
     fn detect(&self) -> BoxFuture<'_, Detected>; // program, version, account
-    fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, StartError>>;
+    fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>>;
 }
 
 pub struct Start {
@@ -103,6 +103,7 @@ pub struct Start {
     pub key: Option<Secret>, // always None in 0.2.0
 }
 
+// Ends when `commands` is dropped, and closes `events` once the program is gone.
 pub struct Session {
     pub can: Capabilities, // resume, steer, images, usage
     pub commands: mpsc::Sender<Command>,
@@ -113,11 +114,10 @@ pub enum Command {
     Prompt(Prompt),
     Answer { request: RequestId, answer: Answer },
     Interrupt,
-    Close,
 }
 ```
 
-The channels are bounded. `BoxFuture` is used because a plain `async fn` in a trait cannot be kept in a registry. Names may still change to follow the code around them.
+A field is added to the code with the step that first uses it. The channels are bounded. `BoxFuture` is used because a plain `async fn` in a trait cannot be kept in a registry. Names may still change to follow the code around them.
 
 ### 4.3 Modules
 
@@ -239,7 +239,7 @@ An ended conversation can be resumed if the provider can.
 ### 7.3 Storage
 
 - In Tamra's state folder, never in the project, readable by the user only.
-- One small file for the list and one append-only file of events for each conversation. No database.
+- Two files for each conversation: a small one that says what it is, and an append-only one with its events. No database.
 - Always on, because a reloaded page needs it. Limited in size, and the oldest events go first.
 - "Delete" removes Tamra's copy. The provider keeps its own history, and Tamra says so.
 - Files carry a version and are replaced atomically.
@@ -250,7 +250,7 @@ An ended conversation can be resumed if the provider can.
 ```json
 {
   "sequence": 42,
-  "time": "2026-12-28T00:00:00Z",
+  "time": 1798416000000,
   "type": "text",
   "data": { "message": "m-7", "text": "I will check the input stage first." }
 }
@@ -259,16 +259,17 @@ An ended conversation can be resumed if the provider can.
 | Type | Meaning |
 | --- | --- |
 | `started` | The program runs. Holds the provider's id, model and kind of account |
+| `prompt` | What the user asked, with the page's id for it |
 | `text` | A piece of an answer |
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
 | `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10 |
-| `question` | The agent asks the user something with choices |
+| `question` | The agent asks the user something with choices. Comes with the first provider that does |
 | `turn-finished` | Done, interrupted or failed, with the reason |
-| `usage` | Only what the provider reports |
+| `usage` | Only what the provider reports. Comes with the first provider that does |
 | `notice` | A warning for the user, such as an untested version |
 | `ended` | The program stopped, and why |
 
-Hidden reasoning is not stored or shown. A summary that the provider offers for display may be.
+`time` is in milliseconds since 1970. Hidden reasoning is not stored or shown. A summary that the provider offers for display may be.
 
 Sequence numbers rise by one within a conversation. A page asks for `?after=<sequence>` and gets the stored events, then the live ones, in one stream. If the wanted events are gone, the stream starts with a `reset` and the oldest ones that remain.
 
@@ -292,6 +293,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 - A prompt carries an id from the page, so a repeated request does not send it twice.
 - The browser never names a program, an argument, an environment variable or an MCP server.
 - Bodies are limited in size.
+- `/open`, `/close` and `/quit` answer 409 with the code `turn-running` while a turn runs, unless the page adds `?stop=true` after asking the user.
 
 ## 10. Approvals and safety
 
@@ -414,7 +416,7 @@ Chat has its own column that can be resized and hidden. In a narrow window, one 
 
 Each error has a stable code and a sentence that tells the user what to do:
 
-`not-installed`, `not-signed-in`, `start-failed`, `protocol`, `turn-running`, `other-project`, `approval-expired`, `ended`, `limit-reached`, `design-tools-missing`.
+`not-installed`, `not-signed-in`, `not-found`, `start-failed`, `protocol`, `turn-running`, `other-project`, `approval-expired`, `ended`, `limit-reached`, `design-tools-missing`.
 
 A diagnostics page shows the program's path, version, kind of account, protocol, state and last error. "Copy" leaves out user names in paths, prompts and the environment.
 

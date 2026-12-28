@@ -11,6 +11,7 @@ use tamra_kicad::Project;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinSet;
 
+use crate::agent::{self, Manager, Use};
 use crate::bridge::{self, Bridge, Registered};
 use crate::folders::shown;
 use crate::recent::Recent;
@@ -27,8 +28,9 @@ pub struct Host {
     settings: Kept,
     updates: Updates,
     current: watch::Sender<Option<Arc<Open>>>,
-    /// How many pages follow what is open.
-    pages: watch::Sender<usize>,
+    agents: Manager,
+    /// How many pages follow what is open, and one more while an agent works.
+    uses: watch::Sender<usize>,
     quit: Notify,
     /// How many projects were opened.
     opened: AtomicU64,
@@ -54,12 +56,9 @@ impl Open {
 }
 
 /// A page that follows what is open.
-pub struct Page(pub Arc<Host>);
-
-impl Drop for Page {
-    fn drop(&mut self) {
-        self.0.pages.send_modify(|n| *n -= 1);
-    }
+pub struct Page {
+    pub host: Arc<Host>,
+    _use: Use,
 }
 
 /// What works for the open project.
@@ -77,6 +76,8 @@ pub struct HostView {
     tools: ToolsView,
     settings: Settings,
     update: update::View,
+    /// The conversation whose agent runs.
+    agent: Option<agent::Status>,
     open: Option<OpenView>,
 }
 
@@ -95,6 +96,7 @@ impl HostView {
             tools: host.tools.view(),
             settings: host.settings.now(),
             update: host.updates.view(),
+            agent: host.agents.status(),
             open: open.map(|o| OpenView {
                 id: o.id,
                 path: o.path.clone(),
@@ -105,8 +107,16 @@ impl HostView {
 }
 
 impl Host {
-    pub fn new(port: u16, tools: Tools, recent: Recent, settings: Kept, updates: Updates) -> Self {
+    pub fn new(
+        port: u16,
+        tools: Tools,
+        recent: Recent,
+        settings: Kept,
+        updates: Updates,
+        agents: agent::Store,
+    ) -> Self {
         tools.choose_kicad(settings.now().kicad_cli);
+        let uses = watch::Sender::new(0);
         Self {
             port,
             tools,
@@ -114,7 +124,8 @@ impl Host {
             settings,
             updates,
             current: watch::Sender::new(None),
-            pages: watch::Sender::new(0),
+            agents: Manager::new(agents, uses.clone()),
+            uses,
             quit: Notify::new(),
             opened: AtomicU64::new(0),
             running: Mutex::new(None),
@@ -124,7 +135,14 @@ impl Host {
     /// Shows a project that nothing works for.
     #[cfg(test)]
     pub fn showing(state: Arc<State>, bridge: Bridge) -> Arc<Self> {
-        let host = Self::new(0, Tools::nowhere(), Recent::nowhere(), Kept::nowhere(), Updates::off());
+        let host = Self::new(
+            0,
+            Tools::nowhere(),
+            Recent::nowhere(),
+            Kept::nowhere(),
+            Updates::off(),
+            agent::Store::nowhere(),
+        );
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
             path: String::new(),
@@ -143,14 +161,16 @@ impl Host {
         self.current.subscribe()
     }
 
-    pub fn pages(&self) -> watch::Receiver<usize> {
-        self.pages.subscribe()
+    pub fn uses(&self) -> watch::Receiver<usize> {
+        self.uses.subscribe()
     }
 
     /// Counts a page until the answer is dropped.
     pub fn page(self: &Arc<Self>) -> Page {
-        self.pages.send_modify(|n| *n += 1);
-        Page(self.clone())
+        Page {
+            host: self.clone(),
+            _use: Use::new(&self.uses),
+        }
     }
 
     pub fn quit(&self) {
@@ -163,6 +183,10 @@ impl Host {
 
     pub fn tools(&self) -> &Tools {
         &self.tools
+    }
+
+    pub fn agents(&self) -> &Manager {
+        &self.agents
     }
 
     pub fn recent(&self) -> &Recent {
@@ -193,6 +217,8 @@ impl Host {
         .map_err(|e| e.to_string())??;
         let bridge = Bridge::new().map_err(|e| e.to_string())?;
 
+        // Its unsaved changes still come over the bridge while it ends.
+        self.agents.end().await;
         if let Some(mut old) = running.take() {
             old.tasks.shutdown().await;
         }
@@ -223,6 +249,7 @@ impl Host {
 
     pub async fn close(&self) {
         let mut running = self.running.lock().await;
+        self.agents.end().await;
         self.current.send_replace(None);
         if let Some(mut old) = running.take() {
             old.tasks.shutdown().await;

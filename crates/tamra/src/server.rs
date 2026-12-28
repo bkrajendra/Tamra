@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The browser's side: the embedded web interface and the API behind it, which changes nothing in a project.
+//! The browser's side: the embedded web interface and the API behind it. Only an agent changes a project,
+//! see `agent`.
 //!
 //! The server listens on loopback, but any page open in the user's browser can send requests there.
 //! So the API needs a cookie that only the printed address hands out, and every request must name
@@ -24,6 +25,7 @@ use serde_json::json;
 use tamra_core::bridge::Document;
 use tokio::sync::watch;
 
+use crate::agent;
 use crate::bridge;
 use crate::folders::{self, Folder};
 use crate::host::{Host, HostView, Open};
@@ -99,6 +101,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/settings", post(change_settings))
         .route("/update", post(update))
         .route("/update/check", post(look_for_update))
+        .nest("/agent", agent::routes())
         .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));
@@ -188,7 +191,7 @@ fn embedded(path: &str) -> Response {
 }
 
 /// The open project, for a request that is about one.
-struct Current(Arc<Open>);
+pub struct Current(pub Arc<Open>);
 
 impl FromRequestParts<Arc<Host>> for Current {
     type Rejection = StatusCode;
@@ -205,30 +208,41 @@ async fn project(Current(open): Current) -> Response {
 /// What is open and which tools there are, now and after every change, as server-sent events.
 async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
     let mut opened = host.changes();
-    let (tools, settings, news) = (
+    let (tools, settings, news, agent) = (
         host.tools().changes(),
         host.settings().changes(),
         host.updates().changes(),
+        host.agents().changes(),
     );
     opened.mark_changed();
     let events = futures_util::stream::unfold(
-        (host.page(), opened, tools, settings, news, None::<watch::Receiver<u64>>),
-        |(page, mut opened, mut tools, mut settings, mut news, mut changes)| async move {
+        (
+            host.page(),
+            opened,
+            tools,
+            settings,
+            news,
+            agent,
+            None::<watch::Receiver<u64>>,
+        ),
+        |(page, mut opened, mut tools, mut settings, mut news, mut agent, mut changes)| async move {
             tokio::select! {
                 other = opened.changed() => other.ok()?,
                 other = tools.changed() => other.ok()?,
                 other = settings.changed() => other.ok()?,
                 other = news.changed() => other.ok()?,
+                other = agent.changed() => other.ok()?,
                 () = changed(changes.as_mut()) => {}
             }
             tools.mark_unchanged();
             settings.mark_unchanged();
             news.mark_unchanged();
+            agent.mark_unchanged();
             let open = opened.borrow_and_update().clone();
             // Marked as seen before the view is made, so that a change in between is sent next.
             changes = open.as_ref().map(|o| o.state.changes());
-            let event = SseEvent::default().json_data(HostView::of(&page.0, open.as_deref()));
-            Some((event, (page, opened, tools, settings, news, changes)))
+            let event = SseEvent::default().json_data(HostView::of(&page.host, open.as_deref()));
+            Some((event, (page, opened, tools, settings, news, agent, changes)))
         },
     );
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()
@@ -244,14 +258,35 @@ async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
     std::future::pending().await
 }
 
-async fn quit(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+/// How to end or replace what is open.
+#[derive(Deserialize)]
+struct Ending {
+    /// Also stop an agent that is working.
+    #[serde(default)]
+    stop: bool,
+}
+
+impl Ending {
+    /// Refuses to cut an agent's turn short unless the user agreed to it.
+    fn check(&self, host: &Host) -> Result<(), Response> {
+        if self.stop || !host.agents().is_busy() {
+            return Ok(());
+        }
+        let error = "The agent is still working. Stop it first, or wait until it is done.";
+        let body = Json(json!({ "error": error, "code": "turn-running" }));
+        Err((StatusCode::CONFLICT, body).into_response())
+    }
+}
+
+async fn quit(Shared(host): Shared<Arc<Host>>, Query(ending): Query<Ending>) -> Result<StatusCode, Response> {
+    ending.check(&host)?;
     tracing::info!("asked to quit");
     // After the answer is on its way.
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         host.quit();
     });
-    StatusCode::ACCEPTED
+    Ok(StatusCode::ACCEPTED)
 }
 
 /// Looks for the tools again. What is found comes with the updates.
@@ -294,6 +329,9 @@ async fn update(Shared(host): Shared<Arc<Host>>) -> Response {
     if host.tools().is_installing() {
         return refused("Wait until the installation is done.".to_owned());
     }
+    if host.agents().is_busy() {
+        return refused("Wait until the agent is done, or stop it.".to_owned());
+    }
     tokio::spawn(async move { host.updates().update().await });
     StatusCode::ACCEPTED.into_response()
 }
@@ -316,15 +354,21 @@ struct Place {
 }
 
 /// Opens another project in place of the one that is shown.
-async fn open(Shared(host): Shared<Arc<Host>>, Json(place): Json<Place>) -> Response {
+async fn open(
+    Shared(host): Shared<Arc<Host>>,
+    Query(ending): Query<Ending>,
+    Json(place): Json<Place>,
+) -> Result<Response, Response> {
+    ending.check(&host)?;
     // Goes on when the page that asked is gone, so that no project is left half open.
     let opening = tokio::spawn(async move { host.open(&place.path).await });
-    done(opening.await.unwrap_or_else(|e| Err(e.to_string())))
+    Ok(done(opening.await.unwrap_or_else(|e| Err(e.to_string()))))
 }
 
-async fn close(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+async fn close(Shared(host): Shared<Arc<Host>>, Query(ending): Query<Ending>) -> Result<StatusCode, Response> {
+    ending.check(&host)?;
     let _ = tokio::spawn(async move { host.close().await }).await;
-    StatusCode::NO_CONTENT
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn recent(Shared(host): Shared<Arc<Host>>) -> Json<Vec<String>> {
@@ -1036,6 +1080,7 @@ for n in $names"#,
             crate::recent::Recent::nowhere(),
             crate::settings::Kept::nowhere(),
             crate::update::Updates::off(),
+            agent::Store::nowhere(),
         ));
         let request = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {
             let mut request = Request::builder().method(method).uri(path).header("host", HOST);

@@ -347,6 +347,11 @@ impl State {
     }
 
     /// Told of every change to [`State::view`].
+    /// The project's folder.
+    pub fn dir(&self) -> &Path {
+        &self.project.dir
+    }
+
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }

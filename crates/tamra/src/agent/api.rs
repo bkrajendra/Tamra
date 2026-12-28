@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! What pages can ask of the agents, below `/api/v1/agent`. The cookie was checked before.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State as Shared};
+use axum::http::StatusCode;
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::manager::{ConversationView, Prompt, ProviderView, Refusal};
+use super::store::Log;
+use super::{Access, Answer};
+use crate::host::Host;
+use crate::server::Current;
+
+/// The longest prompt, in bytes.
+const LONGEST_PROMPT: usize = 256 * 1024;
+const LONGEST_NAME: usize = 200;
+
+pub fn routes() -> Router<Arc<Host>> {
+    Router::new()
+        .route("/providers", get(providers))
+        .route("/conversations", get(list).post(create))
+        .route("/conversations/{id}", delete(remove))
+        .route("/conversations/{id}/prompts", post(prompt))
+        .route("/conversations/{id}/interrupt", post(interrupt))
+        .route("/conversations/{id}/approvals/{request}", post(answer))
+        .route("/conversations/{id}/events", get(events))
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        let status = match self.code {
+            "not-found" => StatusCode::NOT_FOUND,
+            "start-failed" | "limit-reached" => StatusCode::UNPROCESSABLE_ENTITY,
+            _ => StatusCode::CONFLICT,
+        };
+        (status, Json(self)).into_response()
+    }
+}
+
+async fn providers(Shared(host): Shared<Arc<Host>>) -> Json<Vec<ProviderView>> {
+    Json(host.agents().providers().await)
+}
+
+async fn list(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Json<Vec<ConversationView>> {
+    Json(host.agents().list(open.state.dir()))
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+    provider: String,
+    #[serde(default)]
+    access: Access,
+    model: Option<String>,
+}
+
+async fn create(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Json(wanted): Json<Wanted>,
+) -> Result<Response, Refusal> {
+    if let Some(model) = &wanted.model {
+        // It becomes an argument, so it must not look like an option.
+        let fits = |c: char| c.is_ascii_alphanumeric() || "-_.:/[]@".contains(c);
+        if model.starts_with('-') || model.is_empty() || model.len() > LONGEST_NAME || !model.chars().all(fits) {
+            return Err(Refusal {
+                code: "start-failed",
+                error: "This is no name of a model.".to_owned(),
+            });
+        }
+    }
+    let made = host
+        .agents()
+        .create(open.state.dir(), &wanted.provider, wanted.access, wanted.model)?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+async fn remove(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Refusal> {
+    whole(async move { host.agents().delete(open.state.dir(), &id).await }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Asked {
+    id: String,
+    text: String,
+}
+
+async fn prompt(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path(id): Path<String>,
+    Json(asked): Json<Asked>,
+) -> Result<StatusCode, Refusal> {
+    if asked.text.len() > LONGEST_PROMPT || asked.text.trim().is_empty() || asked.id.len() > LONGEST_NAME {
+        return Err(Refusal {
+            code: "limit-reached",
+            error: "The prompt is empty or too long.".to_owned(),
+        });
+    }
+    if host.updates().is_working() {
+        return Err(Refusal {
+            code: "turn-running",
+            error: "Tamra is being updated. Ask again in a moment.".to_owned(),
+        });
+    }
+    let prompt = Prompt {
+        id: asked.id,
+        text: asked.text,
+    };
+    whole(async move { host.agents().prompt(open.state.dir(), &id, prompt).await }).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn interrupt(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Refusal> {
+    host.agents().interrupt(open.state.dir(), &id).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct Given {
+    allow: bool,
+    /// For the agent, when it is not allowed.
+    reason: Option<String>,
+}
+
+async fn answer(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path((id, request)): Path<(String, String)>,
+    Json(given): Json<Given>,
+) -> Result<StatusCode, Refusal> {
+    let reason = given
+        .reason
+        .filter(|r| !r.trim().is_empty() && r.len() <= LONGEST_PROMPT);
+    let answer = if given.allow {
+        Answer::Allow
+    } else {
+        Answer::Deny(reason.unwrap_or("The user did not allow this.".to_owned()))
+    };
+    host.agents().answer(open.state.dir(), &id, request, answer).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Goes on when the page that asked is gone, so that nothing is left half done.
+async fn whole<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, Refusal>> + Send + 'static,
+) -> Result<T, Refusal> {
+    tokio::spawn(work).await.unwrap_or_else(|e| {
+        Err(Refusal {
+            code: "start-failed",
+            error: e.to_string(),
+        })
+    })
+}
+
+#[derive(Deserialize)]
+struct From {
+    /// The sequence number of the last event that the page has.
+    #[serde(default)]
+    after: u64,
+}
+
+/// What happened in a conversation, then what happens, as server-sent events.
+async fn events(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path(id): Path<String>,
+    Query(from): Query<From>,
+) -> Result<Response, Refusal> {
+    let reading = move || host.agents().log(open.state.dir(), &id);
+    let log = tokio::task::spawn_blocking(reading).await.map_err(|e| Refusal {
+        code: "start-failed",
+        error: e.to_string(),
+    })??;
+    Ok(Sse::new(follow(log, from.after))
+        .keep_alive(KeepAlive::default())
+        .into_response())
+}
+
+fn follow(log: Arc<Log>, after: u64) -> impl futures_util::Stream<Item = Result<SseEvent, axum::Error>> {
+    let mut changes = log.changes();
+    changes.mark_changed();
+    let state = (log, changes, after, VecDeque::new());
+    futures_util::stream::unfold(state, |(log, mut changes, mut after, mut ready)| async move {
+        while ready.is_empty() {
+            changes.changed().await.ok()?;
+            let missed = log.after(after)?;
+            if missed.reset {
+                ready.push_back(SseEvent::default().json_data(json!({ "type": "reset" })));
+            }
+            after = missed.events.last().map_or(after, |e| e.sequence);
+            ready.extend(missed.events.iter().map(|e| SseEvent::default().json_data(&**e)));
+        }
+        let event = ready.pop_front()?;
+        Some((event, (log, changes, after, ready)))
+    })
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `tamra`: opens a KiCad project in the browser. It reads the project and never writes to it.
+//! Only an agent that the user asks changes a project, with tools of its own.
 
+mod agent;
 mod app;
 mod bridge;
 mod checks;
@@ -54,6 +56,17 @@ enum Command {
         #[arg(long)]
         resume: bool,
     },
+    /// The program of the provider for tests
+    #[cfg(debug_assertions)]
+    #[command(hide = true)]
+    FakeAgent {
+        #[arg(long)]
+        resume: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        sleep: bool,
+    },
 }
 
 #[derive(Args, Default)]
@@ -81,6 +94,11 @@ fn main() -> ExitCode {
         Some(Command::Serve(options)) => run(options, Way::Terminal { browser: false }, None),
         Some(Command::Quit) => app::quit().map_err(Into::into),
         Some(Command::Background { resume }) => background(resume),
+        #[cfg(debug_assertions)]
+        Some(Command::FakeAgent { resume, model, sleep }) => {
+            agent::fake_program(resume, model, sleep);
+            Ok(())
+        }
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -181,6 +199,7 @@ async fn serve(options: Options, way: &Way, before: Option<Resume>) -> Outcome<E
         recent::Recent::of_user(),
         settings::Kept::of_user(),
         updates,
+        agent::Store::of_user(),
     ));
     let looking = host.clone();
     tokio::spawn(async move { looking.tools().check().await });
@@ -209,7 +228,7 @@ async fn serve(options: Options, way: &Way, before: Option<Resume>) -> Outcome<E
     let unused = async {
         match way {
             Way::Terminal { .. } => std::future::pending().await,
-            Way::Background(_) => app::unused(host.pages(), app::IDLE_LIMIT).await,
+            Way::Background(_) => app::unused(host.uses(), app::IDLE_LIMIT).await,
         }
     };
 
@@ -221,7 +240,7 @@ async fn serve(options: Options, way: &Way, before: Option<Resume>) -> Outcome<E
         () = stop_signal() => Ok(End::Stopped),
         () = host.asked_to_quit() => Ok(End::Stopped),
         () = unused => {
-            tracing::info!("no page is open any more");
+            tracing::info!("no page is open any more, and no agent works");
             Ok(End::Stopped)
         }
         swapped = host.updates().swapped() => {

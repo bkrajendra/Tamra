@@ -44,3 +44,4 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build -p tamra --locked
       - run: node tests/update.mjs target/debug/tamra${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: node tests/agent.mjs target/debug/tamra${{ runner.os == 'Windows' && '.exe' || '' }}

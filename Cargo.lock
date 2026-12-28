@@ -1156,6 +1156,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.3.4",
  "http-body-util",
+ "libc",
  "mime_guess",
  "minisign-verify",
  "notify",
@@ -1171,6 +1172,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

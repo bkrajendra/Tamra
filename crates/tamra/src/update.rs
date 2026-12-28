@@ -287,6 +287,10 @@ impl Updates {
         self.view.borrow().clone()
     }
 
+    pub fn is_working(&self) -> bool {
+        matches!(self.view(), View::Working { .. })
+    }
+
     pub fn changes(&self) -> watch::Receiver<View> {
         self.view.subscribe()
     }
