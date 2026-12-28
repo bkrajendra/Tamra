@@ -104,7 +104,7 @@ impl Provider for Claude {
 fn arguments(start: &Start) -> Vec<OsString> {
     let tools = match start.access {
         Access::Look => READING.to_vec(),
-        Access::Ask => [READING, CHANGING].concat(),
+        Access::Ask | Access::Edit => [READING, CHANGING].concat(),
     };
     // Asks for all of them, also for those that the user's own settings allow. Tamra answers.
     let servers = start.servers.iter().map(|s| format!("mcp__{}", s.name));
@@ -140,7 +140,10 @@ fn arguments(start: &Start) -> Vec<OsString> {
 fn servers_of(servers: &[Server]) -> Value {
     let servers = servers.iter().map(|server| {
         let at = match &server.at {
-            At::Program(program) => json!({ "command": program.to_string_lossy() }),
+            At::Program { path, env } => {
+                let env: serde_json::Map<_, _> = env.iter().map(|(k, v)| ((*k).to_owned(), json!(v))).collect();
+                json!({ "command": path.to_string_lossy(), "env": env })
+            }
             At::Address(url) => json!({ "type": "http", "url": url }),
         };
         (server.name.to_owned(), at)
@@ -236,7 +239,10 @@ mod tests {
             servers: vec![
                 Server {
                     name: "kicad-ai-mcp",
-                    at: At::Program("/bin/k".into()),
+                    at: At::Program {
+                        path: "/bin/k".into(),
+                        env: &[("SHOWN", "on")],
+                    },
                 },
                 Server {
                     name: "pcbparts",
@@ -259,6 +265,7 @@ mod tests {
         assert!(look.contains(&"--strict-mcp-config".to_owned()));
         let servers: Value = serde_json::from_str(&value(&look, "--mcp-config")).unwrap();
         assert_eq!(servers["mcpServers"]["kicad-ai-mcp"]["command"], "/bin/k");
+        assert_eq!(servers["mcpServers"]["kicad-ai-mcp"]["env"]["SHOWN"], "on");
         assert_eq!(servers["mcpServers"]["pcbparts"]["type"], "http");
 
         let ask = of(Access::Ask);

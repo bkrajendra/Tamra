@@ -164,7 +164,11 @@ impl Reader {
         }
         self.inputs.insert(request.clone(), asked["input"].clone());
         let tool = tool(text(asked, "tool_name"), &asked["input"]);
-        vec![Out::Event(Event::ApprovalWanted { request, tool })]
+        vec![Out::Event(Event::ApprovalWanted {
+            request,
+            tool,
+            plan: None,
+        })]
     }
 }
 

@@ -88,12 +88,20 @@ async fn create(
     Ok((StatusCode::CREATED, Json(made)).into_response())
 }
 
+/// Whether the user agreed to lose what is not saved.
+#[derive(Deserialize)]
+struct Losing {
+    #[serde(default)]
+    discard: bool,
+}
+
 async fn remove(
     Shared(host): Shared<Arc<Host>>,
     Current(open): Current,
     Path(id): Path<String>,
+    Query(losing): Query<Losing>,
 ) -> Result<StatusCode, Refusal> {
-    whole(async move { host.agents().delete(open.state.dir(), &id).await }).await?;
+    whole(async move { host.agents().delete(open.state.dir(), &id, losing.discard).await }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -107,6 +115,7 @@ async fn prompt(
     Shared(host): Shared<Arc<Host>>,
     Current(open): Current,
     Path(id): Path<String>,
+    Query(losing): Query<Losing>,
     Json(asked): Json<Asked>,
 ) -> Result<StatusCode, Refusal> {
     if asked.text.len() > LONGEST_PROMPT || asked.text.trim().is_empty() || asked.id.len() > LONGEST_NAME {
@@ -127,7 +136,10 @@ async fn prompt(
     };
     whole(async move {
         let servers = host.tools().servers();
-        host.agents().prompt(open.state.dir(), &id, prompt, servers).await
+        let project = open.state.dir();
+        host.agents()
+            .prompt(project, &id, prompt, servers, losing.discard)
+            .await
     })
     .await?;
     Ok(StatusCode::ACCEPTED)

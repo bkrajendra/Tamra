@@ -261,19 +261,25 @@ async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
 /// How to end or replace what is open.
 #[derive(Deserialize)]
 struct Ending {
-    /// Also stop an agent that is working.
+    /// Also stop an agent that is working or has changes that are not saved.
     #[serde(default)]
     stop: bool,
 }
 
 impl Ending {
-    /// Refuses to cut an agent's turn short unless the user agreed to it.
+    /// Refuses to cut an agent's turn short or to lose its changes, unless the user agreed to it.
     fn check(&self, host: &Host) -> Result<(), Response> {
-        if self.stop || !host.agents().is_busy() {
-            return Ok(());
-        }
-        let error = "The agent is still working. Stop it first, or wait until it is done.";
-        let body = Json(json!({ "error": error, "code": "turn-running" }));
+        let unsaved = host.agents().unsaved();
+        let (code, error) = match () {
+            () if self.stop => return Ok(()),
+            () if !unsaved.is_empty() => ("unsaved-work", agent::not_saved(&unsaved)),
+            () if host.agents().is_busy() => (
+                "turn-running",
+                "The agent is still working. Stop it first, or wait until it is done.".to_owned(),
+            ),
+            () => return Ok(()),
+        };
+        let body = Json(json!({ "error": error, "code": code }));
         Err((StatusCode::CONFLICT, body).into_response())
     }
 }
@@ -331,6 +337,10 @@ async fn update(Shared(host): Shared<Arc<Host>>) -> Response {
     }
     if host.agents().is_busy() {
         return refused("Wait until the agent is done, or stop it.".to_owned());
+    }
+    let unsaved = host.agents().unsaved();
+    if !unsaved.is_empty() {
+        return refused(agent::not_saved(&unsaved));
     }
     tokio::spawn(async move { host.updates().update().await });
     StatusCode::ACCEPTED.into_response()

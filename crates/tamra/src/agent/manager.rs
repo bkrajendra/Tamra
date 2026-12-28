@@ -5,7 +5,7 @@
 //! task as [`Order`]s, and what happens reaches the pages through the conversation's log.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +14,7 @@ use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use super::design::Design;
 use super::policy::{decide, Verdict};
 use super::store::{now, Conversation, Log, Store};
 use super::{
@@ -70,6 +71,8 @@ fn refuse<T>(code: &'static str, error: impl Into<String>) -> Result<T, Refusal>
 pub struct Status {
     pub conversation: String,
     pub state: State,
+    /// The files with changes that are lost when the program ends.
+    pub unsaved: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -155,6 +158,19 @@ impl Manager {
     /// Whether a turn runs, which ending the program would cut short.
     pub fn is_busy(&self) -> bool {
         self.status().is_some_and(|s| s.state != State::Ready)
+    }
+
+    /// The files with changes that are lost when the program ends.
+    pub fn unsaved(&self) -> Vec<String> {
+        self.status().map(|s| s.unsaved).unwrap_or_default()
+    }
+
+    /// Refuses to lose changes for the sake of another conversation, or of none.
+    fn check_unsaved(&self, discard: bool) -> Result<(), Refusal> {
+        match self.unsaved() {
+            files if discard || files.is_empty() => Ok(()),
+            files => refuse("unsaved-work", not_saved(&files)),
+        }
     }
 
     pub async fn providers(&self) -> Vec<ProviderView> {
@@ -264,8 +280,16 @@ impl Manager {
         Ok(self.store.log(id))
     }
 
-    /// Starts a turn, and the program if it does not run.
-    pub async fn prompt(&self, project: &Path, id: &str, prompt: Prompt, servers: Vec<Server>) -> Result<(), Refusal> {
+    /// Starts a turn, and the program if it does not run. The program of another conversation ends,
+    /// which can lose changes: only with `discard`.
+    pub async fn prompt(
+        &self,
+        project: &Path,
+        id: &str,
+        prompt: Prompt,
+        servers: Vec<Server>,
+        discard: bool,
+    ) -> Result<(), Refusal> {
         let mut live = self.live.lock().await;
         let conversation = self.conversation(project, id)?;
         let provider = self.provider(&conversation.provider)?;
@@ -284,6 +308,9 @@ impl Manager {
                 return asked;
             }
         }
+        if live.as_ref().is_some_and(|l| l.id != id) {
+            self.check_unsaved(discard)?;
+        }
         if let Some(other) = live.take() {
             other.end().await;
         }
@@ -291,10 +318,12 @@ impl Manager {
             return refuse("turn-running", "Another Tamra works on this conversation.");
         };
         let (orders, inbox) = mpsc::channel(16);
+        // Not every program takes the long form that Windows gives for a real path.
+        let dir: PathBuf = shown(&conversation.dir).into();
         let mut work = Work {
+            design: Design::new(dir.clone()),
             start: Start {
-                // Not every program takes the long form that Windows gives for a real path.
-                dir: shown(&conversation.dir).into(),
+                dir,
                 resume: conversation.native.clone(),
                 model: conversation.model.clone(),
                 access: conversation.access,
@@ -307,6 +336,7 @@ impl Manager {
             status: self.status.clone(),
             turn: None,
             pending: vec![],
+            keep: None,
             _hold: hold,
         };
         // Before the answer, so that the next request already finds the turn.
@@ -343,9 +373,12 @@ impl Manager {
         }
     }
 
-    pub async fn delete(&self, project: &Path, id: &str) -> Result<(), Refusal> {
+    pub async fn delete(&self, project: &Path, id: &str, discard: bool) -> Result<(), Refusal> {
         let mut live = self.live.lock().await;
         self.conversation(project, id)?;
+        if live.as_ref().is_some_and(|l| l.id == id) {
+            self.check_unsaved(discard)?;
+        }
         if let Some(running) = live.take_if(|l| l.id == id) {
             running.end().await;
         }
@@ -402,6 +435,9 @@ struct Work {
     turn: Option<Turn>,
     /// What waits for the user.
     pending: Vec<Pending>,
+    design: Design,
+    /// Keeps Tamra from ending while something is not saved.
+    keep: Option<Use>,
     /// Keeps other Tamras away.
     _hold: File,
 }
@@ -432,6 +468,14 @@ impl Work {
                 if stopped { Finish::Interrupted } else { Finish::Failed },
                 reason.clone(),
             );
+        }
+        let lost = self.design.unsaved();
+        if !lost.is_empty() {
+            let text = format!(
+                "The program ended before this was saved, so its changes are lost: {}",
+                lost.join(", ")
+            );
+            self.log.add(Event::Notice { text });
         }
         // First, because who reads that it ended may ask for the next turn at once.
         self.status.send_replace(None);
@@ -495,6 +539,7 @@ impl Work {
 
     /// Notes a prompt, which starts a turn.
     fn begin(&mut self, prompt: &Prompt, state: State) {
+        self.design.begin_turn();
         self.turn = Some(Turn {
             _use: Use::new(&self.uses),
             stop_by: None,
@@ -526,14 +571,17 @@ impl Work {
         }
     }
 
-    fn tell(&self, state: State) {
+    fn tell(&mut self, state: State) {
+        let unsaved = self.design.unsaved();
+        self.keep = (!unsaved.is_empty()).then(|| self.keep.take().unwrap_or_else(|| Use::new(&self.uses)));
         self.status.send_replace(Some(Status {
             conversation: self.conversation.id.clone(),
             state,
+            unsaved,
         }));
     }
 
-    fn show(&self) {
+    fn show(&mut self) {
         self.tell(match (&self.turn, self.pending.is_empty()) {
             (None, _) => State::Ready,
             (Some(_), true) => State::Working,
@@ -587,16 +635,21 @@ impl Work {
                     return Box::pin(self.happened(next, events, commands)).await;
                 }
             }
-            Event::ToolStarted { call, tool } => self.log.add(Event::ToolStarted {
-                call,
-                tool: shortened(tool),
-            }),
-            Event::ToolFinished { call, ok, output } => self.log.add(Event::ToolFinished {
-                call,
-                ok,
-                output: cut(output),
-            }),
-            Event::ApprovalWanted { request, tool } => return self.wanted(request, tool, commands).await,
+            Event::ToolStarted { call, tool } => {
+                self.design.started(&call, &tool);
+                let tool = shortened(tool);
+                self.log.add(Event::ToolStarted { call, tool });
+            }
+            Event::ToolFinished { call, ok, output } => {
+                let before = self.design.unsaved();
+                self.design.finished(&call, ok, &output);
+                let output = cut(output);
+                self.log.add(Event::ToolFinished { call, ok, output });
+                if self.design.unsaved() != before {
+                    self.show();
+                }
+            }
+            Event::ApprovalWanted { request, tool, .. } => return self.wanted(request, tool, commands).await,
             Event::ApprovalWithdrawn { request } => {
                 if self.settle(&request) {
                     self.log.add(Event::ApprovalWithdrawn { request });
@@ -616,7 +669,7 @@ impl Work {
 
     async fn wanted(&mut self, request: String, tool: Tool, commands: &mpsc::Sender<Command>) -> Next {
         let stopping = self.turn.as_ref().is_none_or(|t| t.stop_by.is_some());
-        let answer = match decide(self.conversation.access, &self.start.dir, &tool) {
+        let answer = match decide(self.conversation.access, &self.design, &tool) {
             _ if stopping => Answer::Deny("The user stopped the turn.".to_owned()),
             Verdict::Run => Answer::Allow,
             Verdict::Refuse(why) => Answer::Deny(why.to_owned()),
@@ -625,10 +678,10 @@ impl Work {
                     request: request.clone(),
                     until: Instant::now() + APPROVAL_LIMIT,
                 });
-                self.log.add(Event::ApprovalWanted {
-                    request,
-                    tool: shortened(tool),
-                });
+                let plan = self.design.plan(&tool).cloned();
+                let mut tool = shortened(tool);
+                tool.files.extend(self.design.file(&tool).map(Path::to_owned));
+                self.log.add(Event::ApprovalWanted { request, tool, plan });
                 self.show();
                 return Next::On;
             }
@@ -710,6 +763,13 @@ impl Work {
     }
 }
 
+pub fn not_saved(files: &[String]) -> String {
+    format!(
+        "The agent has not saved its changes to {}. They are lost when it ends.",
+        files.join(", ")
+    )
+}
+
 async fn send(commands: &mpsc::Sender<Command>, command: Command) -> Next {
     // If the program is gone, its events tell why.
     let _ = commands.send(command).await;
@@ -748,6 +808,9 @@ fn shortened(mut tool: Tool) -> Tool {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
+    use super::super::design::tests::call;
     use super::super::{BoxFuture, Kind, Readiness};
     use super::*;
 
@@ -821,7 +884,9 @@ mod tests {
                 id: id.into(),
                 text: format!("do {id}"),
             };
-            self.manager.prompt(self.dir.path(), &self.id, prompt, vec![]).await
+            self.manager
+                .prompt(self.dir.path(), &self.id, prompt, vec![], false)
+                .await
         }
 
         async fn answer(&self, request: &str, answer: Answer) -> Result<(), Refusal> {
@@ -864,7 +929,22 @@ mod tests {
                 files: vec![],
                 input: Default::default(),
             },
+            plan: None,
         }
+    }
+
+    /// A call of `kicad-ai-mcp` that worked.
+    fn did(name: &str, input: Value, result: Value) -> [Event; 2] {
+        let started = Event::ToolStarted {
+            call: "c".into(),
+            tool: call(name, input),
+        };
+        let finished = Event::ToolFinished {
+            call: "c".into(),
+            ok: true,
+            output: json!({ "ok": true, "result": result }).to_string(),
+        };
+        [started, finished]
     }
 
     fn text(text: &str) -> Event {
@@ -997,6 +1077,67 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_approval_shows_the_plan_and_unsaved_work_is_not_lost_unasked() {
+        let mut stage = Stage::new();
+        stage.prompt("p").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        told.recv().await.unwrap();
+        let file = "/p/a.kicad_sch";
+        let status = json!({ "session_id": "s", "document": file, "provider": "headless" });
+        let plan = json!({ "plan_id": "p-1", "can_apply": true });
+        let apply = json!({ "session": "s", "plan_id": "p-1" });
+        let before = [
+            did("session_open", json!({}), status),
+            did("sch_wire_plan", json!({}), plan.clone()),
+        ];
+        let wanted = Event::ApprovalWanted {
+            request: "r".into(),
+            tool: call("sch_apply_plan", apply.clone()),
+            plan: None,
+        };
+        for event in before.into_iter().flatten().chain([wanted]) {
+            tell.send(event).await.unwrap();
+        }
+        stage.until(Some(State::Waiting)).await;
+        let log = stage.manager.log(stage.dir.path(), &stage.id).unwrap();
+        let last = log.after(0).unwrap().events.pop().unwrap();
+        let Event::ApprovalWanted { tool, plan: shown, .. } = &last.event else {
+            panic!("{last:?}")
+        };
+        assert_eq!(tool.files, [PathBuf::from(file)]);
+        assert_eq!(shown.as_ref().unwrap().result, plan);
+
+        stage.answer("r", Answer::Allow).await.unwrap();
+        for event in did("sch_apply_plan", apply, json!({})).into_iter().chain([done()]) {
+            tell.send(event).await.unwrap();
+        }
+        stage.until(Some(State::Ready)).await;
+        assert_eq!(stage.manager.unsaved(), ["a.kicad_sch"]);
+        assert_eq!(*stage.uses.borrow(), 1, "Tamra does not end by itself");
+
+        let project = stage.dir.path().to_owned();
+        let made = stage.manager.create(&project, "puppet", Access::Ask, None);
+        let other = made.ok().unwrap().conversation.id;
+        let prompt = Prompt {
+            id: "q".into(),
+            text: "q".into(),
+        };
+        let refused = stage.manager.prompt(&project, &other, prompt, vec![], false).await;
+        assert_eq!(refused.unwrap_err().code, "unsaved-work");
+        let refused = stage.manager.delete(&project, &stage.id, false).await;
+        assert_eq!(refused.unwrap_err().code, "unsaved-work");
+        stage.manager.delete(&project, &other, false).await.unwrap();
+
+        drop((told, tell));
+        stage.until(None).await;
+        assert_eq!(
+            stage.noted().iter().rev().take(2).collect::<Vec<_>>(),
+            ["ended", "notice"]
+        );
+        assert_eq!(*stage.uses.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn ending_waits_until_the_program_is_gone() {
         let mut stage = Stage::new();
         stage.prompt("p").await.unwrap();
@@ -1011,7 +1152,7 @@ mod tests {
         assert_eq!(started.elapsed().as_secs(), 5);
         program.await.unwrap();
         assert_eq!(stage.manager.status(), None);
-        stage.manager.delete(stage.dir.path(), &stage.id).await.unwrap();
+        stage.manager.delete(stage.dir.path(), &stage.id, false).await.unwrap();
         assert_eq!(stage.prompt("q").await.unwrap_err().code, "not-found");
     }
 

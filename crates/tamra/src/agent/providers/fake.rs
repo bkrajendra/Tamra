@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use super::super::process::{Line, Program};
 use super::super::{
-    policy, Answer, BoxFuture, Command, Detected, Event, Finish, Info, Kind, Provider, Readiness, Session, Start, Tool,
+    Answer, BoxFuture, Command, Detected, Event, Finish, Info, Kind, Provider, Readiness, Session, Start, Tool, KICAD,
     WAITING,
 };
 
@@ -143,7 +143,24 @@ pub fn program(resume: Option<String>, model: Option<String>, sleep: bool) {
             let interrupted = match word {
                 "write" => ask(&orders, Kind::Write, "Write", "agent.txt"),
                 "design" => ask(&orders, Kind::Write, "Write", "a.kicad_sch"),
-                "list" => ask(&orders, Kind::Mcp(policy::KICAD.into()), "sch_list_symbols", ""),
+                "list" => use_kicad(&orders, "sch_list_symbols", json!({}), json!({})),
+                // Its KiCad holds the design in memory, as the real one of kicad-ai-mcp does.
+                "open" => {
+                    let file = std::env::current_dir().unwrap().join("mixer.kicad_sch");
+                    let status = json!({ "session_id": "s", "document": file, "provider": "headless" });
+                    use_kicad(&orders, "session_open", json!({ "schematic_path": file }), status)
+                }
+                "plan" => {
+                    let change = json!({ "reference": "R1", "field": "Value", "from": "10k", "to": "4k7" });
+                    let plan = json!({ "plan_id": "plan-1", "can_apply": true, "property_changes": [change] });
+                    use_kicad(&orders, "sch_set_fields_plan", json!({ "session": "s" }), plan)
+                }
+                "apply" => {
+                    let input = json!({ "session": "s", "plan_id": "plan-1", "confirm": true });
+                    use_kicad(&orders, "sch_apply_plan", input, json!({}))
+                }
+                "checkpoint" => use_kicad(&orders, "checkpoint_create", json!({ "session": "s" }), json!({})),
+                "save" => use_kicad(&orders, "sch_save", json!({ "session": "s" }), json!({})),
                 "slow" => loop {
                     text(".");
                     match orders.recv_timeout(Duration::from_millis(50)) {
@@ -195,15 +212,35 @@ fn say(event: &Event) {
     let _ = out.flush();
 }
 
-/// Uses a tool as agents do. Tells whether it was interrupted instead.
+/// Writes a file, if it may.
 fn ask(orders: &threads::Receiver<Value>, kind: Kind, name: &str, file: &str) -> bool {
-    let call = format!("c-{name}");
     let tool = Tool {
         kind,
         name: name.to_owned(),
-        files: [file].iter().filter(|f| !f.is_empty()).map(Into::into).collect(),
+        files: vec![file.into()],
         input: json!({ "content": "written" }),
     };
+    use_tool(orders, tool, || {
+        std::fs::write(Path::new(file), "written").unwrap();
+        "done".to_owned()
+    })
+}
+
+/// Pretends to use `kicad-ai-mcp`.
+fn use_kicad(orders: &threads::Receiver<Value>, name: &str, input: Value, result: Value) -> bool {
+    let tool = Tool {
+        kind: Kind::Mcp(KICAD.into()),
+        name: name.to_owned(),
+        files: vec![],
+        input,
+    };
+    use_tool(orders, tool, || json!({ "ok": true, "result": result }).to_string())
+}
+
+/// Uses a tool as agents do. Tells whether it was interrupted instead.
+fn use_tool(orders: &threads::Receiver<Value>, tool: Tool, work: impl FnOnce() -> String) -> bool {
+    let name = tool.name.clone();
+    let call = format!("c-{name}");
     say(&Event::ToolStarted {
         call: call.clone(),
         tool: tool.clone(),
@@ -212,6 +249,7 @@ fn ask(orders: &threads::Receiver<Value>, kind: Kind, name: &str, file: &str) ->
     say(&Event::ApprovalWanted {
         request: request.clone(),
         tool,
+        plan: None,
     });
     while let Ok(order) = orders.recv() {
         if order["interrupt"] == true {
@@ -220,10 +258,10 @@ fn ask(orders: &threads::Receiver<Value>, kind: Kind, name: &str, file: &str) ->
         }
         if order["answer"] == request.as_str() {
             let ok = order["allow"] == true;
-            if ok && !file.is_empty() {
-                std::fs::write(Path::new(file), "written").unwrap();
-            }
-            let output = order["why"].as_str().unwrap_or("done").to_owned();
+            let output = match order["why"].as_str() {
+                Some(why) => why.to_owned(),
+                None => work(),
+            };
             say(&Event::ToolFinished { call, ok, output });
             return false;
         }

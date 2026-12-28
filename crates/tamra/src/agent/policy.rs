@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Which tool runs, which one asks and which one is refused.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::Path;
 
+use super::design::{is_inside, Design, KICAD};
 use super::{Access, Kind, Tool};
 
-pub const KICAD: &str = "kicad-ai-mcp";
 pub const PARTS: &str = "pcbparts";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,6 +17,8 @@ pub enum Verdict {
 
 const ONLY_LOOKS: &str = "This conversation may only look at the project.";
 const AS_TEXT: &str = "KiCad files are not edited as text. Use the tools of kicad-ai-mcp.";
+const CHECKPOINT_FIRST: &str =
+    "Make a checkpoint of the project first (checkpoint_create) and wait for it. Then try this again.";
 
 /// The tools of `kicad-ai-mcp` 0.25.0 that change neither the design nor a file of the project.
 /// A plan only describes a change. A tool that is not here asks.
@@ -28,6 +30,7 @@ const READING: &[&str] = &[
     "design_readiness",
     "fp_get",
     "fp_search",
+    "job_cancel",
     "job_status",
     "job_wait",
     "journal_list",
@@ -56,6 +59,7 @@ const READING: &[&str] = &[
     "pcb_move_plan",
     "pcb_outline_plan",
     "pcb_place_plan",
+    "pcb_render",
     "pcb_repair_plan",
     "pcb_review",
     "pcb_route_plan",
@@ -86,6 +90,7 @@ const READING: &[&str] = &[
     "sch_pin_net_plan",
     "sch_plan_changes",
     "sch_reconnect_plan",
+    "sch_render",
     "sch_repair_plan",
     "sch_review",
     "sch_run_erc",
@@ -100,22 +105,64 @@ const READING: &[&str] = &[
     "sym_search",
 ];
 
-/// Decides for an agent that works in `dir`. It is no sandbox: a program that does not ask is not
-/// stopped here.
-pub fn decide(access: Access, dir: &Path, tool: &Tool) -> Verdict {
+/// Decides for an agent that works on `design`. It is no sandbox: a program that does not ask is
+/// not stopped here.
+pub fn decide(access: Access, design: &Design, tool: &Tool) -> Verdict {
     if tool.kind == Kind::Write && tool.files.iter().any(|file| is_design(file)) {
         return Verdict::Refuse(AS_TEXT);
     }
     let harmless = match &tool.kind {
-        Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| is_inside(dir, file)),
-        Kind::Mcp(server) if server == KICAD => READING.contains(&tool.name.as_str()),
+        Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| is_inside(design.dir(), file)),
+        Kind::Mcp(server) if server == KICAD => only_reads(design, tool),
         Kind::Mcp(server) => server == PARTS,
         Kind::Write | Kind::Shell | Kind::Other => false,
     };
     match access {
         _ if harmless => Verdict::Run,
         Access::Look => Verdict::Refuse(ONLY_LOOKS),
-        Access::Ask => Verdict::Ask,
+        Access::Edit if tool.kind == Kind::Mcp(KICAD.to_owned()) => edit(design, tool),
+        Access::Ask | Access::Edit => Verdict::Ask,
+    }
+}
+
+fn only_reads(design: &Design, tool: &Tool) -> bool {
+    let is_set = |key: &str| tool.input.get(key).is_some_and(|v| *v != false && !v.is_null());
+    let is_ours = |key: &str| {
+        let file = tool.input.get(key).and_then(|v| v.as_str());
+        file.is_some_and(|file| is_inside(design.dir(), Path::new(file)))
+    };
+    match tool.name.as_str() {
+        "session_open" => is_ours("schematic_path") && !is_set("create"),
+        "pcb_open" => is_ours("pcb_path") && !is_set("create"),
+        // They refuse when something is not saved, unless told to discard it.
+        "session_close" | "session_reload" | "pcb_close" | "pcb_reload" => !is_set("discard_unsaved"),
+        name => READING.contains(&name),
+    }
+}
+
+/// What the agent may change by itself is what a checkpoint of this project can take back.
+fn edit(design: &Design, tool: &Tool) -> Verdict {
+    let on_ours = design.file(tool).is_some_and(|file| is_inside(design.dir(), file));
+    match tool.name.as_str() {
+        "checkpoint_create" if on_ours => Verdict::Run,
+        "checkpoint_create" => {
+            let file = tool.input["project_path"].as_str();
+            let ours = file.is_some_and(|file| is_inside(design.dir(), Path::new(file)));
+            if ours {
+                Verdict::Run
+            } else {
+                Verdict::Ask
+            }
+        }
+        "sch_apply_plan" | "pcb_apply_plan" if !design.fits_checkpoint(tool) => Verdict::Ask,
+        "sch_apply_plan" | "pcb_apply_plan" | "sch_set_field" | "sch_save" | "pcb_save" if on_ours => {
+            if design.is_kept(tool) {
+                Verdict::Run
+            } else {
+                Verdict::Refuse(CHECKPOINT_FIRST)
+            }
+        }
+        _ => Verdict::Ask,
     }
 }
 
@@ -125,20 +172,13 @@ fn is_design(file: &Path) -> bool {
     name.to_ascii_lowercase().contains(".kicad_")
 }
 
-/// Follows links, so that one inside the project does not lead out of it unnoticed.
-fn is_inside(dir: &Path, file: &Path) -> bool {
-    if file.components().any(|c| c == Component::ParentDir) {
-        return false;
-    }
-    let real = |path: PathBuf| path.canonicalize().ok();
-    match (real(dir.to_owned()), real(dir.join(file))) {
-        (Some(dir), Some(file)) => file.starts_with(dir),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use serde_json::json;
+
+    use super::super::design::tests::call;
     use super::*;
 
     fn tool(kind: Kind, name: &str, file: Option<&Path>) -> Tool {
@@ -153,9 +193,10 @@ mod tests {
     #[test]
     fn reading_runs_changing_asks_and_an_unknown_tool_is_no_reading() {
         let dir = tempfile::tempdir().unwrap();
-        let of = |access, kind, name: &str| decide(access, dir.path(), &tool(kind, name, None));
+        let design = Design::new(dir.path().to_owned());
+        let of = |access, kind, name: &str| decide(access, &design, &tool(kind, name, None));
         let kicad = || Kind::Mcp(KICAD.into());
-        for access in [Access::Look, Access::Ask] {
+        for access in [Access::Look, Access::Ask, Access::Edit] {
             assert_eq!(of(access, kicad(), "sch_list_symbols"), Verdict::Run);
             assert_eq!(of(access, kicad(), "sch_wire_plan"), Verdict::Run);
         }
@@ -173,6 +214,7 @@ mod tests {
         ];
         for (kind, name) in changing {
             assert_eq!(of(Access::Ask, kind.clone(), name), Verdict::Ask, "{name}");
+            assert_eq!(of(Access::Edit, kind.clone(), name), Verdict::Ask, "{name}");
             assert_eq!(of(Access::Look, kind, name), Verdict::Refuse(ONLY_LOOKS), "{name}");
         }
     }
@@ -184,7 +226,8 @@ mod tests {
         std::fs::create_dir(&project).unwrap();
         std::fs::write(project.join("notes.md"), "").unwrap();
         std::fs::write(dir.path().join("secret"), "").unwrap();
-        let of = |kind, file: &Path| decide(Access::Ask, &project, &tool(kind, "t", Some(file)));
+        let design = Design::new(project.clone());
+        let of = |kind, file: &Path| decide(Access::Edit, &design, &tool(kind, "t", Some(file)));
         assert_eq!(of(Kind::Read, Path::new("notes.md")), Verdict::Run);
         assert_eq!(of(Kind::Read, &project.join("notes.md")), Verdict::Run);
         assert_eq!(of(Kind::Read, Path::new("../secret")), Verdict::Ask);
@@ -198,5 +241,85 @@ mod tests {
         for file in ["a.kicad_sch", "b/a.KICAD_PCB", "a.kicad_pro.", "a.kicad_sch::$DATA"] {
             assert_eq!(of(Kind::Write, Path::new(file)), Verdict::Refuse(AS_TEXT), "{file}");
         }
+    }
+
+    /// A project in a folder, and another one beside it.
+    fn projects() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let [ours, theirs] = ["ours", "theirs"].map(|name| {
+            let project = dir.path().join(name);
+            std::fs::create_dir(&project).unwrap();
+            std::fs::write(project.join("a.kicad_sch"), "").unwrap();
+            std::fs::write(project.join("b.kicad_sch"), "").unwrap();
+            project
+        });
+        (dir, ours, theirs)
+    }
+
+    #[test]
+    fn opens_what_is_in_the_project_and_discards_nothing() {
+        let (_dir, ours, theirs) = projects();
+        let design = Design::new(ours.clone());
+        let of = |name: &str, input| decide(Access::Look, &design, &call(name, input));
+        let no = Verdict::Refuse(ONLY_LOOKS);
+        let (own, other) = (ours.join("a.kicad_sch"), theirs.join("a.kicad_sch"));
+        assert_eq!(of("session_open", json!({ "schematic_path": own })), Verdict::Run);
+        assert_eq!(of("session_open", json!({ "schematic_path": own, "create": true })), no);
+        assert_eq!(of("session_open", json!({ "schematic_path": other })), no);
+        assert_eq!(of("session_open", json!({ "provider": "gui" })), no);
+        assert_eq!(of("session_close", json!({ "session": "s" })), Verdict::Run);
+        assert_eq!(of("pcb_close", json!({ "session": "s", "discard_unsaved": true })), no);
+    }
+
+    #[test]
+    fn edits_alone_only_what_a_checkpoint_of_this_turn_holds() {
+        let (_dir, ours, theirs) = projects();
+        let mut design = Design::new(ours.clone());
+        design.open("s", &ours.join("a.kicad_sch"));
+        design.open("second", &ours.join("b.kicad_sch"));
+        design.open("other", &theirs.join("a.kicad_sch"));
+        let plan = |id: &str, sheet: &str| json!({ "plan_id": id, "can_apply": true, "target_sheet": sheet });
+        design.did("sch_wire_plan", json!({}), plan("root", "/"));
+        design.did("sch_wire_plan", json!({}), plan("sub", "/sub/"));
+        let first = Verdict::Refuse(CHECKPOINT_FIRST);
+        let of = |design: &Design, name: &str, input| decide(Access::Edit, design, &call(name, input));
+        let apply = |session: &str, plan: &str| json!({ "session": session, "plan_id": plan });
+
+        assert_eq!(of(&design, "sch_apply_plan", apply("s", "root")), first);
+        assert_eq!(of(&design, "sch_save", json!({ "session": "s" })), first);
+        let with_label = json!({ "session": "s", "plan_id": "root", "checkpoint": "before" });
+        assert_eq!(of(&design, "pcb_apply_plan", with_label.clone()), Verdict::Run);
+        // This tool makes none.
+        assert_eq!(of(&design, "sch_apply_plan", with_label), first);
+
+        assert_eq!(
+            of(&design, "checkpoint_create", json!({ "session": "s" })),
+            Verdict::Run
+        );
+        assert_eq!(
+            of(&design, "checkpoint_create", json!({ "session": "other" })),
+            Verdict::Ask
+        );
+        design.did("checkpoint_create", json!({ "session": "s" }), json!({}));
+        for (name, input, expected) in [
+            ("sch_apply_plan", apply("s", "root"), Verdict::Run),
+            ("sch_set_field", json!({ "session": "s" }), Verdict::Run),
+            ("sch_save", json!({ "session": "s" }), Verdict::Run),
+            ("sch_apply_plan", apply("s", "sub"), Verdict::Ask),
+            ("sch_apply_plan", apply("s", "never seen"), Verdict::Ask),
+            ("sch_apply_plan", apply("other", "root"), Verdict::Ask),
+            ("sch_apply_plan", apply("second", "root"), first),
+            ("checkpoint_restore", json!({ "session": "s" }), Verdict::Ask),
+            (
+                "session_close",
+                json!({ "session": "s", "discard_unsaved": true }),
+                Verdict::Ask,
+            ),
+        ] {
+            let said = format!("{name} {input}");
+            assert_eq!(of(&design, name, input), expected, "{said}");
+        }
+        design.begin_turn();
+        assert_eq!(of(&design, "sch_save", json!({ "session": "s" })), first);
     }
 }

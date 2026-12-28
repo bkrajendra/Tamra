@@ -196,7 +196,11 @@ impl Tools {
         if let Found::Ready { path: Some(path), .. } = &view.kicad_ai {
             servers.push(Server {
                 name: KICAD,
-                at: At::Program(path.into()),
+                at: At::Program {
+                    path: path.into(),
+                    // Its changes are to be seen here, whatever the user chose for other assistants.
+                    env: &[("THINGSVU_VIEWER", "on")],
+                },
             });
         }
         // Only where the user chose it, because it gets to know what the agent looks for.

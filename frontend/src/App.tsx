@@ -8,6 +8,7 @@ import { SettingsDialog } from './SettingsDialog';
 import { Setup, Splash } from './Setup';
 import { TOOLS } from './tools';
 import { UpdateNotice } from './Updates';
+import { Unsaved } from './Unsaved';
 import { useHost } from './useHost';
 import { Welcome } from './Welcome';
 import { Workspace } from './Workspace';
@@ -59,8 +60,9 @@ export function App() {
     return <Splash tools={tools} />;
   }
   const busy = host.agent !== null && host.agent.state !== 'ready' && host.agent.state !== 'ended';
-  /** Does it at once, or after asking when that would cut an agent's work short. */
-  const ending = (work: (stop: boolean) => void) => (busy ? setWaiting(() => () => work(true)) : work(false));
+  const unsaved = host.agent?.unsaved ?? [];
+  /** Does it at once, or after asking when that would cut an agent's work short or lose it. */
+  const ending = (work: (stop: boolean) => void) => (busy || unsaved.length > 0 ? setWaiting(() => () => work(true)) : work(false));
   const openIt = (path: string, stop: boolean) => {
     setOpening(true);
     setProblem(null);
@@ -141,7 +143,16 @@ export function App() {
           onClose={() => setChoosing(false)}
         />
       )}
-      {waiting && (
+      {waiting && unsaved.length > 0 && (
+        <Unsaved
+          files={unsaved}
+          onAnswer={(lose) => {
+            setWaiting(null);
+            if (lose) waiting();
+          }}
+        />
+      )}
+      {waiting && unsaved.length === 0 && (
         <Dialog title="The assistant is still working" className="sure" onClose={() => setWaiting(null)}>
           <p>This stops it. What it has changed so far stays as it is.</p>
           <div className="buttons">

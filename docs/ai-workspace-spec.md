@@ -263,7 +263,7 @@ An ended conversation can be resumed if the provider can.
 | `prompt` | What the user asked, with the page's id for it |
 | `text` | A piece of an answer |
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
-| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10 |
+| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
 | `usage` | Only what the provider reports. Not built yet |
@@ -295,6 +295,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 - The browser never names a program, an argument, an environment variable or an MCP server.
 - Bodies are limited in size.
 - `/open`, `/close` and `/quit` answer 409 with the code `turn-running` while a turn runs, unless the page adds `?stop=true` after asking the user.
+- They answer 409 with `unsaved-work` when changes would be lost, and so do a prompt to another conversation and a deletion. `?stop=true` goes on for the first three, and `?discard=true` for the last two.
 
 ## 10. Approvals and safety
 
@@ -309,13 +310,17 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | Action | Look | Ask (default) | Edit |
 | --- | --- | --- | --- |
 | Read the project, run checks, make a plan | Runs | Runs | Runs |
+| Open or close a document of the project | Runs | Runs | Runs |
+| Make a checkpoint | Denied | Asks | Runs |
 | Apply a plan, save, set a field | Denied | Asks | Runs, after a checkpoint |
 | Restore a checkpoint, discard unsaved work, accept a finding | Denied | Asks | Asks |
 | Write other files in the project | Denied | Asks | Asks |
 | Edit `.kicad_*` files as text | Denied | Denied | Denied |
 | Shell commands | Denied | Asks | Asks |
 
-- "Edit" is chosen for one conversation and never remembered.
+- "Edit" is chosen for one conversation and never remembered: the next one asks again.
+- In "Edit", each turn needs its own checkpoint of the project before its first change. Without one Tamra refuses the change and tells the agent to make one. `pcb_apply_plan` can also make its own.
+- "Edit" still asks about what a checkpoint does not promise to take back: a plan for another sheet than the root, a plan that Tamra did not see, and a document outside the project.
 - A tool that Tamra does not know asks, and "Look" denies it.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
 - The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.
@@ -324,13 +329,24 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 `kicad-ai-mcp` changes a design in two steps: a plan tool describes the change, then `sch_apply_plan` or `pcb_apply_plan` makes it. Tamra asks at the second step.
 
-The apply request carries only the plan's id, not the change. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. For other tools the card shows the tool, its input and the files concerned.
+The apply request carries only the plan's id, not the change. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. It also says so when a long list was shortened. For other tools the card shows the tool, its input and the files concerned.
 
 The choices are "Allow once" and "Deny", with an optional reason that goes back to the agent. There is no "always allow".
 
 An approval waits through a page reload. It is denied when the program ends, when the user stops the turn, or after 30 minutes.
 
-### 10.4 Threats
+### 10.4 Unsaved work
+
+`kicad-ai-mcp` can hold a document in a KiCad of its own. What is not saved there is lost when the agent's program ends. The manager follows the calls that change, save and close such a document, and so knows which files are at risk.
+
+- The chat names them and offers to save, which asks the agent to do it.
+- Tamra asks before it ends the program: to quit, to open or close a project, to delete the conversation, or to go on in another one. It does not update meanwhile.
+- Tamra does not end by itself while something is not saved, also when no page is open.
+- If the program ends all the same, the conversation says what was lost.
+
+A document that is written at once, or that the user's own editor holds, is not at risk.
+
+### 10.5 Threats
 
 | Threat | Answer |
 | --- | --- |

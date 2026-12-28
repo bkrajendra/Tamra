@@ -10,7 +10,8 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { check, follow, is, last, start, texts } from './tamra.mjs';
 
 const built = resolve(process.argv[2]);
-const work = realpathSync(mkdtempSync(join(tmpdir(), 'tamra-agent-test-')));
+// Windows may name the folder in a short form, which only the native call makes long.
+const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'tamra-agent-test-')));
 const home = join(work, 'home');
 const [project, other] = ['one', 'two'].map((name) => {
   cpSync(resolve(import.meta.dirname, 'fixtures/mixer'), join(work, name), { recursive: true });
@@ -106,6 +107,52 @@ try {
     at = last(await follow(app, id, at, is('ended')));
     assert.equal((await app.ask('DELETE', `agent/conversations/${looking}`)).status, 204);
     assert.equal((await app.ask('GET', 'agent/conversations')).body.length, 1);
+  });
+
+  await check('shows the plan, and does not lose what is not saved', async () => {
+    await prompt(app, id, 'open plan apply');
+    const seen = await follow(app, id, at, is('approval-wanted'));
+    const { request, tool, plan } = seen.at(-1).data;
+    assert.deepEqual([tool.name, tool.files], ['sch_apply_plan', [join(project, 'mixer.kicad_sch')]]);
+    assert.deepEqual([plan.tool, plan.result.property_changes[0].to], ['sch_set_fields_plan', '4k7']);
+    await app.ask('POST', `agent/conversations/${id}/approvals/${request}`, { allow: true });
+    at = last(await follow(app, id, last(seen), is('turn-finished')));
+
+    const second = await create(app);
+    for (const [method, what, body] of [
+      ['POST', 'open', { path: other }],
+      ['POST', 'close'],
+      ['POST', 'quit'],
+      ['DELETE', `agent/conversations/${id}`],
+      ['POST', `agent/conversations/${second}/prompts`, { id: 'x', text: 'x' }],
+    ]) {
+      const refused = await app.ask(method, what, body);
+      assert.deepEqual([refused.status, refused.body.code], [409, 'unsaved-work'], what);
+    }
+    const agreed = await app.ask('POST', `agent/conversations/${second}/prompts?discard=true`, { id: 'x', text: 'x' });
+    assert.equal(agreed.status, 202);
+    const rest = await follow(app, id, at, is('ended'));
+    assert.match(rest.at(-2).data.text, /lost: mixer\.kicad_sch/);
+    at = last(rest);
+    await follow(app, second, 0, is('turn-finished'));
+    assert.equal((await app.ask('DELETE', `agent/conversations/${second}`)).status, 204);
+  });
+
+  await check('edits alone, after a checkpoint', async () => {
+    const editing = await create(app, 'edit');
+    await prompt(app, editing, 'open plan apply checkpoint apply save write');
+    const seen = await follow(app, editing, 0, is('approval-wanted'));
+    const finished = seen.filter(is('tool-finished')).map((e) => [e.data.call, e.data.ok]);
+    assert.deepEqual(finished.slice(2), [
+      ['c-sch_apply_plan', false],
+      ['c-checkpoint_create', true],
+      ['c-sch_apply_plan', true],
+      ['c-sch_save', true],
+    ]);
+    assert.equal(seen.at(-1).data.tool.name, 'Write', 'other files still ask');
+    assert.equal((await app.ask('POST', `agent/conversations/${editing}/interrupt`)).status, 202);
+    await follow(app, editing, last(seen), is('turn-finished'));
+    assert.equal((await app.ask('DELETE', `agent/conversations/${editing}`)).status, 204);
   });
 
   for (const [word, reason] of [['crash', /fell over/], ['broken', /no message/], ['long', /too long/]]) {
