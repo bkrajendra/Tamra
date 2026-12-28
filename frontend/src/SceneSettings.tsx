@@ -1,5 +1,5 @@
-import { RotateCcw, Sun } from 'lucide-react';
-import { BACKGROUNDS, FIRST_LOOK, KINDS, type Kind, type Look } from './look';
+import { RotateCcw } from 'lucide-react';
+import { BACKGROUNDS, EFFECTS, FIRST_LOOK, KINDS, LEVELS, MASKS, QUALITIES, TONES, type Kind, type Look } from './look';
 
 interface Props {
   look: Look;
@@ -16,6 +16,8 @@ export function SceneSettings({ look, background, onLook, onReset }: Props) {
     if (!hidden.delete(id)) hidden.add(id);
     onLook({ ...look, hidden });
   };
+  const quality = look.quality ?? 'standard';
+  const mask = MASKS.find((m) => m.id === look.mask)?.color;
   return (
     <>
       <div className="scroll">
@@ -25,7 +27,7 @@ export function SceneSettings({ look, background, onLook, onReset }: Props) {
             <li key={id}>
               <label className="row">
                 <input type="checkbox" checked={!look.hidden.has(id)} onChange={() => toggle(id)} />
-                <span className="swatch" style={{ backgroundColor: color }} />
+                <span className="swatch" style={{ backgroundColor: (id === 'soldermask' && mask) || color }} />
                 <span>{label}</span>
               </label>
             </li>
@@ -43,6 +45,35 @@ export function SceneSettings({ look, background, onLook, onReset }: Props) {
           </li>
         </ul>
         <h3>Appearance</h3>
+        <div className="setting" role="group" aria-labelledby="quality-label">
+          <span id="quality-label">Rendering</span>
+          <span className="segments">
+            {QUALITIES.map(({ id, label }) => (
+              <button key={id} type="button" aria-pressed={quality === id} onClick={() => onLook({ ...look, quality: id })}>
+                {label}
+              </button>
+            ))}
+          </span>
+        </div>
+        <div className="setting" role="group" aria-labelledby="mask-label">
+          <span id="mask-label">Solder mask</span>
+          <span className="colors">
+            {MASKS.map(({ id, label, color }) => (
+              <button
+                key={id}
+                type="button"
+                className={color ? undefined : 'auto'}
+                style={{ backgroundColor: color ?? undefined }}
+                aria-label={label}
+                title={label}
+                aria-pressed={look.mask === id}
+                onClick={() => onLook({ ...look, mask: id })}
+              >
+                {!color && 'Auto'}
+              </button>
+            ))}
+          </span>
+        </div>
         <div className="setting" role="group" aria-labelledby="background-label">
           <span id="background-label">Background</span>
           <span className="colors">
@@ -59,28 +90,54 @@ export function SceneSettings({ look, background, onLook, onReset }: Props) {
             ))}
           </span>
         </div>
-        <label className="setting">
-          <span>Lighting</span>
-          <span className="slider">
-            <Sun size={16} aria-hidden="true" />
-            <input
-              type="range"
-              min={10}
-              max={150}
-              step={5}
-              value={look.light}
-              onChange={(e) => onLook({ ...look, light: Number(e.target.value) })}
-            />
-            <output>{look.light}%</output>
-          </span>
-        </label>
+        {quality === 'standard' ? (
+          <Level label="Lighting" min={10} max={150} value={look.light} onChange={(light) => onLook({ ...look, light })} />
+        ) : (
+          <>
+            <h3>Light</h3>
+            {LEVELS.map(({ id, label, max }) => (
+              <Level key={id} label={label} min={0} max={max} value={look[id]} onChange={(level) => onLook({ ...look, [id]: level })} />
+            ))}
+            <label className="setting">
+              <span>Tone mapping</span>
+              <select
+                className="field"
+                value={look.tone}
+                onChange={(e) => onLook({ ...look, tone: TONES.find((t) => t.id === e.target.value)?.id ?? 'neutral' })}
+              >
+                {TONES.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <h3>Effects</h3>
+            <ul>
+              {EFFECTS.map(({ id, label }) => (
+                <li key={id}>
+                  <label className="row">
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="switch"
+                      checked={look[id]}
+                      onChange={() => onLook({ ...look, [id]: !look[id] })}
+                    />
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
       <div className="foot">
         <button
           type="button"
           className="button"
           onClick={() => {
-            onLook(FIRST_LOOK);
+            onLook({ ...FIRST_LOOK, quality: look.quality });
             onReset();
           }}
         >
@@ -89,5 +146,26 @@ export function SceneSettings({ look, background, onLook, onReset }: Props) {
         </button>
       </div>
     </>
+  );
+}
+
+interface LevelProps {
+  label: string;
+  min: number;
+  max: number;
+  /** In percent. */
+  value: number;
+  onChange: (value: number) => void;
+}
+
+function Level({ label, min, max, value, onChange }: LevelProps) {
+  return (
+    <label className="setting">
+      <span>{label}</span>
+      <span className="slider">
+        <input type="range" min={min} max={max} step={5} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+        <output>{value}%</output>
+      </span>
+    </label>
   );
 }

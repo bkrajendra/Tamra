@@ -54,6 +54,10 @@ Click a part, pin, wire, pad or track to pick it. The panel then shows what it i
 
 "3D" shows the board as KiCad exports it, to turn with the mouse. It is made when you open the view, which can take a minute and shows the layers of your board coming together meanwhile, and again after changes while the view is open. Models that KiCad did not find are listed under "Details". Parts, silkscreen, solder mask, copper and the board itself can be hidden. A change in the file of a 3D model is not noticed: use "Make again" after one.
 
+The first time, Tamra asks how the 3D view should look. "Realistic" shows the solder mask with the copper below it, plated pads, the layers of the board's edge, shadows and reflections, and asks more of the graphics chip. "Standard" has plain colours. The menu at the top right of the view switches between them, and has the colour of the solder mask: as designed, green, black or blue. That changes only the view, never the design. Pads are drawn in gold, or in tin if the stackup names such a finish.
+
+For the realistic view, the left panel has the direct and the ambient light, reflections, exposure, tone mapping, and a switch for each effect. Turning effects off also makes it faster. Tamra remembers these choices.
+
 ## Tools
 
 The first start shows which tools are there. "Settings" in the File menu shows the same later, also when you skipped it.

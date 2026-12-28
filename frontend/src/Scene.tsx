@@ -9,6 +9,7 @@ import {
   type Material,
   Mesh,
   MeshStandardMaterial,
+  MOUSE,
   type Object3D,
   PerspectiveCamera,
   PMREMGenerator,
@@ -22,8 +23,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sceneUrl } from './api';
-import { type Controls, type Side } from './controls';
-import { KINDS, type Kind, type Seen } from './look';
+import type { Controls, Side, Tool } from './controls';
+import { KINDS, MASKS, type Kind, type Seen } from './look';
+import type { Studio } from './studio';
 
 /** From where the board is seen. The file has the board's front up, along y. */
 const FROM: Record<Side, Vector3> = {
@@ -46,6 +48,8 @@ interface Stage {
   dress: (look: Seen) => void;
   show: (model: Object3D) => void;
   look: (side: Side) => void;
+  /** What dragging does. */
+  hold: (tool: Tool) => void;
   zoom: (factor: number) => void;
   picture: () => Promise<Blob | null>;
   remove: () => void;
@@ -118,11 +122,25 @@ function stage(frame: HTMLElement): Stage {
   world.add(camera);
   const controls = new OrbitControls(camera, renderer.domElement);
 
+  /** Draws the realistic look. It is only read when it is wanted. */
+  let studio: Studio | null = null;
+  let opening = false;
+  let gone = false;
+
   let asked = 0;
+  const around = new Sphere();
+  const render = () => {
+    // As far away as can be, because the layers of a board are a few hundredths of a millimetre apart.
+    const nearest = camera.position.distanceTo(around.center) - around.radius * 1.5;
+    camera.near = Math.max(around.radius / 200, nearest, 0.00001);
+    camera.updateProjectionMatrix();
+    if (studio) studio.render(camera);
+    else renderer.render(world, camera);
+  };
   const draw = () => {
     asked ||= requestAnimationFrame(() => {
       asked = 0;
-      renderer.render(world, camera);
+      render();
     });
   };
   controls.addEventListener('change', draw);
@@ -132,6 +150,7 @@ function stage(frame: HTMLElement): Stage {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     renderer.setSize(width, height);
+    studio?.size(width, height, renderer.getPixelRatio());
     draw();
   });
   sizes.observe(frame);
@@ -139,10 +158,48 @@ function stage(frame: HTMLElement): Stage {
   let model: Object3D | null = null;
   let axes: AxesHelper | null = null;
   let dressed: Seen | null = null;
+  const leave = () => {
+    if (!studio) return;
+    studio.remove();
+    studio = null;
+    lamp.visible = true;
+  };
+  const enter = async () => {
+    if (studio || opening) return;
+    opening = true;
+    try {
+      const { openStudio } = await import('./studio');
+      // Meanwhile the person may have left, or chosen again.
+      if (gone || dressed?.quality !== 'realistic') return;
+      lamp.visible = false;
+      studio = openStudio(renderer, world);
+      studio.size(frame.clientWidth, frame.clientHeight, renderer.getPixelRatio());
+      if (model) studio.show(model);
+      studio.dress(dressed);
+      draw();
+    } finally {
+      opening = false;
+    }
+  };
   const dress = (look: Seen) => {
     dressed = look;
-    for (const mesh of model?.children ?? []) mesh.visible = !look.hidden.has(mesh.name as Kind);
     if (axes) axes.visible = look.axes;
+    if (look.quality === 'realistic') void enter();
+    else leave();
+    if (studio) {
+      studio.dress(look);
+      draw();
+      return;
+    }
+    const mask = MASKS.find((m) => m.id === look.mask)?.color;
+    for (const mesh of model?.children ?? []) {
+      mesh.visible = !look.hidden.has(mesh.name as Kind);
+      if (mesh.name !== 'soldermask' || !(mesh instanceof Mesh)) continue;
+      const { color } = mesh.material as MeshStandardMaterial;
+      // The colour in the file is kept for when it is wanted again.
+      mesh.userData.color ??= color.clone();
+      color.copy(mask ? new Color(mask) : (mesh.userData.color as Color));
+    }
     world.background = new Color(look.background);
     world.environmentIntensity = (look.light / 100) * 0.65;
     lamp.intensity = (look.light / 100) * 2.1;
@@ -154,7 +211,6 @@ function stage(frame: HTMLElement): Stage {
     axes.dispose();
     axes = null;
   };
-  const around = new Sphere();
   const look = (side: Side) => {
     const { radius, center } = around;
     if (radius <= 0) return;
@@ -170,6 +226,11 @@ function stage(frame: HTMLElement): Stage {
   return {
     look,
     dress,
+    hold: (tool) => {
+      // The other one stays on the right button.
+      const [LEFT, RIGHT] = tool === 'pan' ? [MOUSE.PAN, MOUSE.ROTATE] : [MOUSE.ROTATE, MOUSE.PAN];
+      controls.mouseButtons = { LEFT, MIDDLE: MOUSE.DOLLY, RIGHT };
+    },
     zoom: (factor) => {
       const from = camera.position.clone().sub(controls.target);
       const length = Math.min(controls.maxDistance, Math.max(controls.minDistance, from.length() / factor));
@@ -179,7 +240,7 @@ function stage(frame: HTMLElement): Stage {
     },
     picture: () => {
       // What was drawn last is gone by now, so it is drawn again and read at once.
-      renderer.render(world, camera);
+      render();
       return new Promise((done) => renderer.domElement.toBlob(done));
     },
     show: (next) => {
@@ -192,9 +253,8 @@ function stage(frame: HTMLElement): Stage {
       world.add(next);
       const bounds = new Box3().setFromObject(next);
       bounds.getBoundingSphere(around);
-      camera.near = around.radius / 200;
       camera.far = around.radius * 20;
-      camera.updateProjectionMatrix();
+      studio?.show(next);
       // An update leaves the camera where the person put it.
       if (first) look('Tilted');
       dropAxes();
@@ -206,7 +266,9 @@ function stage(frame: HTMLElement): Stage {
       if (dressed) dress(dressed);
     },
     remove: () => {
+      gone = true;
       cancelAnimationFrame(asked);
+      leave();
       sizes.disconnect();
       controls.dispose();
       if (model) free(model);
@@ -221,13 +283,14 @@ function stage(frame: HTMLElement): Stage {
 interface Props {
   asset: string;
   look: Seen;
+  tool: Tool;
   controls: Ref<Controls>;
   /** The board is there, or a problem is told in its place. */
   onSettled: () => void;
 }
 
 /** The board in 3D, to turn with the pointer. */
-export default function Scene({ asset, look, controls, onSettled }: Props) {
+export default function Scene({ asset, look, tool, controls, onSettled }: Props) {
   const frame = useRef<HTMLDivElement>(null);
   const [on, setOn] = useState<Stage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -258,6 +321,7 @@ export default function Scene({ asset, look, controls, onSettled }: Props) {
     };
   }, []);
   useEffect(() => on?.dress(look), [on, look]);
+  useEffect(() => on?.hold(tool), [on, tool]);
   useEffect(() => {
     if (!on) return;
     let done = false;

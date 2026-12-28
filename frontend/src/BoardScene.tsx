@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type Ref } from 'react';
 import { makeScene, type Project } from './api';
-import type { Controls } from './controls';
+import type { Controls, Tool } from './controls';
 import type { Seen } from './look';
 import { SceneLoading } from './SceneLoading';
 
@@ -17,8 +17,15 @@ const isDue = ({ scene, board }: Project) =>
   !scene.failed?.current &&
   (!scene.shown || (!scene.shown.current && board.update.state === 'current'));
 
+interface Props {
+  project: Project;
+  look: Seen;
+  tool: Tool;
+  controls: Ref<Controls>;
+}
+
 /** The board in 3D. While it is on screen, it follows the design. */
-export function BoardScene({ project, look, controls }: { project: Project; look: Seen; controls: Ref<Controls> }) {
+export function BoardScene({ project, look, tool, controls }: Props) {
   const { scene, board, exporter } = project;
   const [refused, setRefused] = useState(false);
   /** The 3D view is on screen, or says why it cannot be. */
@@ -53,7 +60,7 @@ export function BoardScene({ project, look, controls }: { project: Project; look
     <>
       {scene.shown && (
         <Suspense>
-          <Scene asset={scene.shown.asset} look={look} controls={controls} onSettled={() => setSettled(true)} />
+          <Scene asset={scene.shown.asset} look={look} tool={tool} controls={controls} onSettled={() => setSettled(true)} />
         </Suspense>
       )}
       {covered && (

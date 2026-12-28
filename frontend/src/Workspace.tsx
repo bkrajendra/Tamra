@@ -30,11 +30,12 @@ import { Header } from './Header';
 import { Shortcuts } from './Help';
 import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
-import { backgroundFor, FIRST_LOOK } from './look';
+import { backgroundFor, savedLook, saveLook, type Look } from './look';
 import { MenuBar } from './Menu';
 import { menusOf } from './menus';
 import { BoardOverlay, SheetOverlay } from './Overlay';
 import { BoardProperties, FIND_PART, SceneProperties, SheetProperties } from './Properties';
+import { RenderQuestion } from './RenderQuestion';
 import { SceneSettings } from './SceneSettings';
 import { Selected } from './Selected';
 import { netOf, partBox, pickOnBoard, pickOnSheet, selectPart, type Selection } from './selection';
@@ -42,7 +43,7 @@ import { ancestors, Sheets } from './SheetList';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
 import { useAppearance, useDark } from './theme';
-import { Toolbar, ZoomBar } from './Toolbar';
+import { LookMenu, Toolbar, ZoomBar } from './Toolbar';
 import { useDetails } from './useDetails';
 import { useRecheck } from './useRecheck';
 
@@ -191,11 +192,15 @@ export function Workspace({
   const [toolsShown, setToolsShown] = useState(savedToolsShown);
   const [follows, setFollows] = useState(savedFollows);
   const [grid, setGrid] = useState(true);
-  const [look, setLook] = useState(FIRST_LOOK);
+  const [look, setLook] = useState(savedLook);
+  const changeLook = (next: Look) => {
+    saveLook(next);
+    setLook(next);
+  };
+  const [askLater, setAskLater] = useState(false);
   const { theme, sheets } = useAppearance();
   const dark = useDark();
   const background = look.background ?? backgroundFor(dark);
-  const seen = useMemo(() => ({ ...look, background }), [look, background]);
   const [help, setHelp] = useState(false);
   const [cameras, setCameras] = useState<Record<string, Camera>>({});
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -207,6 +212,8 @@ export function Workspace({
   const readSchematic = useDetails<SchematicDetails>(schematic.details);
   const readBoard = useDetails<BoardDetails>(board.details);
   const documents = { schematic: readSchematic.details, board: readBoard.details };
+  const finish = readBoard.details?.finish ?? null;
+  const seen = useMemo(() => ({ ...look, background, finish }), [look, background, finish]);
   const section = sectionOf(view, project);
   const { check, status } = section;
   const { details: found, current: foundCurrent } = useDetails<{ findings: Finding[] }>(
@@ -496,7 +503,7 @@ export function Workspace({
             />
           )}
           {view === 'scene' ? (
-            <SceneSettings look={look} background={background} onLook={setLook} onReset={() => controls.current?.fit()} />
+            <SceneSettings look={look} background={background} onLook={changeLook} onReset={() => controls.current?.fit()} />
           ) : view === 'schematic' ? (
             <div className="scroll">
               <Sheets project={project.name} sheets={schematic.items} current={sheet} filter={filter ?? ''} onSheet={goToSheet} />
@@ -577,7 +584,7 @@ export function Workspace({
           </div>
           <div className="stage-area">
             {view === 'scene' && board.status.state !== 'absent' ? (
-              <BoardScene project={project} look={seen} controls={controls} />
+              <BoardScene project={project} look={seen} tool={tool} controls={controls} />
             ) : empty !== null ? (
               <p className="message" role={status.state === 'failed' ? 'alert' : 'status'}>
                 {empty}
@@ -615,6 +622,7 @@ export function Workspace({
                 onPicture={() => void savePicture()}
               />
             )}
+            {view === 'scene' && onScreen && <LookMenu look={look} onLook={changeLook} />}
             {onScreen && (
               <ZoomBar
                 controls={controls}
@@ -716,6 +724,9 @@ export function Workspace({
         facts={facts.filter((f): f is string => Boolean(f))}
         showsPointer={view !== 'scene'}
       />
+      {view === 'scene' && board.status.state !== 'absent' && look.quality === null && !askLater && (
+        <RenderQuestion onChoose={(quality) => changeLook({ ...look, quality })} onClose={() => setAskLater(true)} />
+      )}
       {help && <Shortcuts onClose={() => setHelp(false)} />}
     </div>
   );
