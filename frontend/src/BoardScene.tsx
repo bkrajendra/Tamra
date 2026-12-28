@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type Ref } from 'react';
 import { makeScene, type Project } from './api';
 import type { Controls } from './controls';
-import type { Look } from './look';
+import type { Seen } from './look';
 import { SceneLoading } from './SceneLoading';
 
 // The 3D library is large, so it is only read when it is needed.
@@ -18,7 +18,7 @@ const isDue = ({ scene, board }: Project) =>
   (!scene.shown || (!scene.shown.current && board.update.state === 'current'));
 
 /** The board in 3D. While it is on screen, it follows the design. */
-export function BoardScene({ project, look, controls }: { project: Project; look: Look; controls: Ref<Controls> }) {
+export function BoardScene({ project, look, controls }: { project: Project; look: Seen; controls: Ref<Controls> }) {
   const { scene, board, exporter } = project;
   const [refused, setRefused] = useState(false);
   /** The 3D view is on screen, or says why it cannot be. */

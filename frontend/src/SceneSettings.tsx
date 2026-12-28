@@ -3,12 +3,14 @@ import { BACKGROUNDS, FIRST_LOOK, KINDS, type Kind, type Look } from './look';
 
 interface Props {
   look: Look;
+  /** The one that is seen, chosen or not. */
+  background: string;
   onLook: (look: Look) => void;
   onReset: () => void;
 }
 
 /** What is shown of the board in 3D, and how. */
-export function SceneSettings({ look, onLook, onReset }: Props) {
+export function SceneSettings({ look, background, onLook, onReset }: Props) {
   const toggle = (id: Kind) => {
     const hidden = new Set(look.hidden);
     if (!hidden.delete(id)) hidden.add(id);
@@ -51,7 +53,7 @@ export function SceneSettings({ look, onLook, onReset }: Props) {
                 style={{ backgroundColor: color }}
                 aria-label={label}
                 title={label}
-                aria-pressed={look.background === color}
+                aria-pressed={background === color}
                 onClick={() => onLook({ ...look, background: color })}
               />
             ))}

@@ -1,25 +1,10 @@
 import { Copy } from 'lucide-react';
-import { memo, useEffect, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { readConnections, toMermaid, type Connections } from './connections';
 import { Dialog } from './Dialog';
+import { useDark } from './theme';
 
 const FONT = 'Arial, "Liberation Sans", Helvetica, sans-serif';
-
-const isDark = () => {
-  const { theme } = document.documentElement.dataset;
-  return theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-};
-
-function onTheme(changed: () => void) {
-  const system = window.matchMedia('(prefers-color-scheme: dark)');
-  const chosen = new MutationObserver(changed);
-  chosen.observe(document.documentElement, { attributeFilter: ['data-theme'] });
-  system.addEventListener('change', changed);
-  return () => {
-    chosen.disconnect();
-    system.removeEventListener('change', changed);
-  };
-}
 
 interface Drawn {
   text: string;
@@ -42,7 +27,7 @@ async function draw(text: string, dark: boolean): Promise<Drawn> {
 export const Diagram = memo(function Diagram({ text, title = 'Diagram' }: { text: string; title?: string }) {
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   const [large, setLarge] = useState(false);
-  const dark = useSyncExternalStore(onTheme, isDark);
+  const dark = useDark();
   useEffect(() => {
     let wanted = true;
     // Not while the text still grows.

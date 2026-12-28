@@ -13,6 +13,9 @@
   --good: light-dark(#1b7f45, #6fcf97);
   --warn: light-dark(#8a5300, #eab75f);
   --bad: light-dark(#b3261e, #f1948a);
+  --main: light-dark(#a92403, #c4431f);
+  --main-hover: light-dark(#8d1d02, #b03a18);
+  --second: light-dark(#5b3fa0, #c5b3f5);
   --shadow: 0 1px 3px light-dark(rgb(40 30 80 / 8%), rgb(0 0 0 / 40%));
   --radius: 10px;
   font:
@@ -30,6 +33,40 @@
 
 :root[data-theme='system'] {
   color-scheme: light dark;
+}
+
+/* The other colours, each from a hue and how strong it is. Copper is the one above. */
+:is(:root, .sample):is([data-colors='blue'], [data-colors='teal'], [data-colors='violet'], [data-colors='graphite']) {
+  --bg: light-dark(oklch(97.2% calc(var(--c) * 0.05) var(--h)), oklch(19% calc(var(--c) * 0.08) var(--h)));
+  --panel: light-dark(oklch(99.5% calc(var(--c) * 0.01) var(--h)), oklch(23% calc(var(--c) * 0.1) var(--h)));
+  --line: light-dark(oklch(91% calc(var(--c) * 0.1) var(--h)), oklch(33% calc(var(--c) * 0.14) var(--h)));
+  --hover: light-dark(oklch(96% calc(var(--c) * 0.08) var(--h)), oklch(28% calc(var(--c) * 0.12) var(--h)));
+  --accent: light-dark(oklch(45% var(--c) var(--h)), oklch(80% calc(var(--c) * 0.65) var(--h)));
+  --selected: light-dark(oklch(93% calc(var(--c) * 0.25) var(--h)), oklch(34% calc(var(--c) * 0.4) var(--h)));
+  --tool: light-dark(oklch(91.5% calc(var(--c) * 0.3) var(--h)), oklch(36% calc(var(--c) * 0.45) var(--h)));
+  --main: light-dark(oklch(45% var(--c) var(--h)), oklch(50% var(--c) var(--h)));
+  --main-hover: light-dark(oklch(39% var(--c) var(--h)), oklch(45% var(--c) var(--h)));
+  --second: var(--accent);
+}
+
+[data-colors='blue'] {
+  --h: 258;
+  --c: 0.17;
+}
+
+[data-colors='teal'] {
+  --h: 195;
+  --c: 0.09;
+}
+
+[data-colors='violet'] {
+  --h: 300;
+  --c: 0.18;
+}
+
+[data-colors='graphite'] {
+  --h: 265;
+  --c: 0.02;
 }
 
 * {
@@ -441,13 +478,13 @@ tbody tr:not([data-picked='true']):hover {
 }
 
 .button.main {
-  background: light-dark(#a92403, #c4431f);
+  background: var(--main);
   border-color: transparent;
   color: #fff;
 }
 
 .button.main:enabled:hover {
-  background: light-dark(#8d1d02, #b03a18);
+  background: var(--main-hover);
 }
 
 .field,
@@ -913,7 +950,10 @@ main.message {
   cursor: grabbing;
 }
 
-/* KiCad draws in its own colours, which need these backgrounds in either theme. */
+/*
+ * KiCad draws in its own colours, which need these backgrounds: a sheet is white, and a board dark in
+ * either theme. At night a sheet is turned over in brightness, which keeps its hues.
+ */
 .canvas.schematic {
   background-color: #fff;
 }
@@ -922,8 +962,27 @@ main.message {
   background-image: radial-gradient(circle, #c9c7d6 1px, transparent 1.5px);
 }
 
+.canvas.schematic.night {
+  background-color: #17161d;
+}
+
+.canvas.schematic.night.dots {
+  background-image: radial-gradient(circle, #45434f 1px, transparent 1.5px);
+}
+
 .canvas.board {
   background: #001023;
+}
+
+/* The filter is on what is seen, not on the pictures, which are huge when zoomed in. */
+.pictures {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.schematic.night .pictures {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .canvas img {
@@ -954,6 +1013,10 @@ main.message {
 
 .schematic .overlay {
   --mark: #c2185b;
+}
+
+.schematic.night .overlay {
+  --mark: #ff6fa5;
 }
 
 .picked-net {
@@ -1129,7 +1192,7 @@ main.message {
 
 .go svg {
   flex: none;
-  color: light-dark(#5b3fa0, #c5b3f5);
+  color: var(--second);
 }
 
 .heading {
@@ -1904,8 +1967,49 @@ a.button {
   text-decoration: none;
 }
 
+.appearance {
+  display: grid;
+  gap: 12px;
+  padding: 4px 14px 10px;
+}
+
+.appearance label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.appearance input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+}
+
+.choice > :first-child {
+  min-width: 52px;
+  color: var(--quiet);
+}
+
+.sample {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.sample[data-colors='copper'] {
+  background: light-dark(#a92403, #f59c77);
+}
+
 .dialog-body a.button.main {
-  color: var(--panel);
+  color: #fff;
 }
 
 .more {
@@ -2467,7 +2571,7 @@ a.button {
   margin: 0 0 8px;
   padding: 8px 12px;
   background: color-mix(in srgb, var(--tool) 45%, transparent);
-  border-inline-start: 3px solid light-dark(#5b3fa0, #c5b3f5);
+  border-inline-start: 3px solid var(--second);
   border-radius: 6px;
 }
 

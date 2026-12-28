@@ -25,7 +25,7 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
         ))}
       </dl>
       <p className="quiet">
-        Drag to move a drawing and scroll to zoom. In 3D, drag to turn, scroll to zoom, and drag with the right
+        Drag to move a drawing and scroll to zoom. Double-click a part to open its details. In 3D, drag to turn, scroll to zoom, and drag with the right
         button to move.
       </p>
     </Dialog>

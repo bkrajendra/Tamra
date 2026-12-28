@@ -15,13 +15,19 @@ export const BACKGROUNDS = [
   { id: 'slate', label: 'Slate', color: '#9a9fbd' },
 ] as const;
 
+export const backgroundFor = (dark: boolean) => BACKGROUNDS[dark ? 0 : 1].color;
+
 /** How the board in 3D is shown. */
 export interface Look {
   hidden: ReadonlySet<Kind>;
   axes: boolean;
-  background: string;
+  /** `null` goes with the theme. */
+  background: string | null;
   /** In percent. */
   light: number;
 }
 
-export const FIRST_LOOK: Look = { hidden: new Set(), axes: false, background: BACKGROUNDS[0].color, light: 70 };
+export const FIRST_LOOK: Look = { hidden: new Set(), axes: false, background: null, light: 70 };
+
+/** With the background that is seen. */
+export type Seen = Look & { background: string };
