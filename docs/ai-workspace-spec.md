@@ -1,6 +1,6 @@
 # Tamra AI Workspace
 
-**Status:** agreed design. Steps 0 to 2 are done, and steps 3 and 4 are a preview that is switched on in the settings
+**Status:** agreed design. Steps 0 to 2 and 6 are done, and steps 3 to 5 are a preview that is switched on in the settings
 **Target:** Tamra 0.2.0
 **Goal:** Tamra becomes a standalone AI editor for KiCad. A user starts with a new project and a prompt, and ends with a checked schematic, a checked board and its manufacturing files, without leaving Tamra.
 
@@ -288,14 +288,15 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
-| POST | `/projects` | Make a new project and open it |
+
+`POST /api/v1/projects`, next to `/open`, makes a new project and opens it. It needs no agent.
 
 - A page holds one conversation stream at a time. A browser allows six connections to a host, and `/updates` already uses one.
 - A prompt carries an id from the page, so a repeated request does not send it twice.
 - The browser never names a program, an argument, an environment variable or an MCP server.
 - Bodies are limited in size.
-- `/open`, `/close` and `/quit` answer 409 with the code `turn-running` while a turn runs, unless the page adds `?stop=true` after asking the user.
-- They answer 409 with `unsaved-work` when changes would be lost, and so do a prompt to another conversation and a deletion. `?stop=true` goes on for the first three, and `?discard=true` for the last two.
+- `/open`, `/projects`, `/close` and `/quit` answer 409 with the code `turn-running` while a turn runs, unless the page adds `?stop=true` after asking the user.
+- They answer 409 with `unsaved-work` when changes would be lost, and so do a prompt to another conversation and a deletion. `?stop=true` goes on for the first four, and `?discard=true` for the last two.
 
 ## 10. Approvals and safety
 
@@ -362,6 +363,12 @@ A path check in Tamra is not a sandbox and is not described as one.
 ## 11. From prompt to product
 
 "New project" on the start page asks for a name, a folder and a prompt. Tamra makes the starter files, opens the project and sends the prompt.
+
+- The project gets a new folder of its own. If something of that name is there, Tamra asks for another name.
+- The starter files are a project file, an empty schematic and an empty board with two copper layers. They are in the format of KiCad 10, which KiCad 11 also reads and turns into its own on the first save.
+- An empty board has one DRC error until it gets an outline.
+- The prompt is sent by the page, in "Ask". If no provider is ready, it waits in the chat's text field. Without the chat, there is no field for it.
+- KiCad must have been started once before `kicad-ai-mcp` can place parts: KiCad sets up its list of libraries then. The guided flow must check this.
 
 | Stage | What happens | Turns green when |
 | --- | --- | --- |

@@ -254,6 +254,12 @@ export async function readDetails<T>(id: string): Promise<T> {
 /** Opens another project in place of this one. Fails with the reason, in words. */
 export const openProject = (path: string, stop = false) => send(stopping('open', stop), { path });
 
+/** Makes a project in a folder of its own in `folder`, and opens it. Gives the path of its file. */
+export async function makeProject(name: string, folder: string, stop = false): Promise<string> {
+  const response = await post(stopping('projects', stop), { name, folder });
+  return ((await response.json()) as { path: string }).path;
+}
+
 /** `stop` also ends the turn of an agent, without which Tamra refuses. */
 const stopping = (what: string, stop: boolean) => (stop ? `${what}?stop=true` : what);
 
@@ -277,14 +283,19 @@ export const lookForUpdate = () => start('update/check');
 /** Looks for the tools again. */
 export const checkTools = () => start('tools/check');
 
-/** Fails with the reason, in words. */
 async function send(what: string, body: unknown): Promise<void> {
+  await post(what, body);
+}
+
+/** Fails with the reason, in words. */
+async function post(what: string, body: unknown): Promise<Response> {
   const response = await fetch(`/api/v1/${what}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error(await reason(response));
+  return response;
 }
 
 /** A board to look at without KiCad. */

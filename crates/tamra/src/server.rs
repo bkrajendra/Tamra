@@ -91,6 +91,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/scene", post(make_scene))
         .route("/scene/{id}", get(scene))
         .route("/open", post(open))
+        .route("/projects", post(create))
         .route("/close", post(close))
         .route("/recent", get(recent))
         .route("/folders", get(folder))
@@ -371,8 +372,27 @@ async fn open(
 ) -> Result<Response, Response> {
     ending.check(&host)?;
     // Goes on when the page that asked is gone, so that no project is left half open.
-    let opening = tokio::spawn(async move { host.open(&place.path).await });
+    let opening = tokio::spawn(async move { host.open(&place.path).await.map(drop) });
     Ok(done(opening.await.unwrap_or_else(|e| Err(e.to_string()))))
+}
+
+#[derive(Deserialize)]
+struct Wished {
+    name: String,
+    /// The folder that gets the project's own folder.
+    folder: PathBuf,
+}
+
+/// Makes a new project and opens it. Answers with the path that the open project then has.
+async fn create(
+    Shared(host): Shared<Arc<Host>>,
+    Query(ending): Query<Ending>,
+    Json(wished): Json<Wished>,
+) -> Result<Response, Response> {
+    ending.check(&host)?;
+    let making = tokio::spawn(async move { host.create(wished.folder, wished.name).await });
+    let path = making.await.unwrap_or_else(|e| Err(e.to_string())).map_err(refused)?;
+    Ok((StatusCode::CREATED, Json(json!({ "path": path }))).into_response())
 }
 
 async fn close(Shared(host): Shared<Arc<Host>>, Query(ending): Query<Ending>) -> Result<StatusCode, Response> {
@@ -1161,6 +1181,43 @@ for n in $names"#,
             StatusCode::NO_CONTENT
         );
         assert!(host.current().is_none());
+    }
+
+    #[tokio::test]
+    async fn makes_a_new_project_and_opens_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let host = Host::showing(state(), bridge());
+        let request = async |cookie: &str, name: &str| {
+            let body = json!({ "folder": folder.path(), "name": name }).to_string();
+            let request = Request::post("/api/v1/projects")
+                .header("host", HOST)
+                .header("cookie", cookie)
+                .header("content-type", "application/json");
+            let answer = router(host.clone(), PORT, "secret".into())
+                .oneshot(request.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            let status = answer.status();
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&body).unwrap_or_default())
+        };
+        let page = "tamra_4100=secret";
+        assert_eq!(request("tamra_4100=guess", "lamp").await.0, StatusCode::UNAUTHORIZED);
+        assert!(!folder.path().join("lamp").exists());
+
+        let (status, made) = request(page, " lamp ").await;
+        assert_eq!(status, StatusCode::CREATED);
+        let open = host.current().unwrap();
+        assert_eq!(made["path"], open.path());
+        assert!(open.path().ends_with("lamp.kicad_pro"));
+
+        for (name, reason) in [("lamp", "exists already"), ("../lamp", "/")] {
+            let (status, answer) = request(page, name).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert!(answer["error"].as_str().unwrap().contains(reason));
+        }
+        assert!(Arc::ptr_eq(&open, &host.current().unwrap()));
+        host.close().await;
     }
 
     #[tokio::test]

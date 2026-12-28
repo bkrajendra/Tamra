@@ -50,15 +50,20 @@ interface Props {
   onWidth: (width: number) => void;
   onSettings: () => void;
   onClose: () => void;
+  /** Asked at once in a new conversation, or left in the field when nobody is there to ask. */
+  begin?: string | null;
+  onBegun?: () => void;
 }
 
-export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Props) {
+export function Chat({ status, tools, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
   const list = useProviders(true);
   const provider = list.providers?.find((p) => p.state === 'ready') ?? list.providers?.find((p) => p.state === 'unknown');
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   /** `null` for one that starts with the next prompt. */
   const [current, setCurrent] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('ask');
+  /** What the user types. */
+  const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   /** What waits until the user agrees to lose changes. */
   const [losing, setLosing] = useState<((lose: boolean) => void) | null>(null);
@@ -115,6 +120,19 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
       return false;
     }
   };
+  const providers = list.providers ?? (list.problem === null ? null : []);
+  useEffect(() => {
+    if (begin === null || conversations === null || providers === null) return;
+    if (current !== null) {
+      // Of an older project in the same place.
+      setCurrent(null);
+      return;
+    }
+    onBegun?.();
+    if (provider?.state !== 'ready') setText(begin);
+    else void send(begin).then((taken) => !taken && setText(begin));
+    // Only once for what it begins with.
+  }, [begin, conversations === null, providers === null, current]);
   const remove = async () => {
     if (current === null) return;
     const discard = status?.conversation === current;
@@ -200,6 +218,8 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
       )}
       {losing && <Unsaved files={unsaved} onAnswer={losing} />}
       <Prompt
+        text={text}
+        onText={setText}
         disabled={!usable}
         busy={busy}
         onSend={send}
@@ -468,6 +488,8 @@ function Approval({ tool, plan, onAnswer }: ApprovalProps) {
 }
 
 interface PromptProps {
+  text: string;
+  onText: (text: string) => void;
   disabled: boolean;
   busy: boolean;
   /** Tells whether it was taken. */
@@ -476,13 +498,12 @@ interface PromptProps {
   children: React.ReactNode;
 }
 
-function Prompt({ disabled, busy, onSend, onStop, children }: PromptProps) {
-  const [text, setText] = useState('');
+function Prompt({ text, onText, disabled, busy, onSend, onStop, children }: PromptProps) {
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (disabled || busy || sending || !text.trim()) return;
     setSending(true);
-    if (await onSend(text)) setText('');
+    if (await onSend(text)) onText('');
     setSending(false);
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -499,7 +520,7 @@ function Prompt({ disabled, busy, onSend, onStop, children }: PromptProps) {
         placeholder={disabled ? 'Set up an assistant first' : 'Message (Shift+Enter for a new line)'}
         disabled={disabled}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => onText(e.target.value)}
         onKeyDown={onKeyDown}
       />
       <div className="under">

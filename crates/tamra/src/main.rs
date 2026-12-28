@@ -207,7 +207,7 @@ async fn serve(options: Options, way: &Way, before: Option<Resume>) -> Outcome<E
         match host.open(path).await {
             // An update must not fail because a project is gone.
             Err(error) if resumed => tracing::warn!(error, "could not open the project again"),
-            other => other?,
+            other => drop(other?),
         }
     }
     let looking = host.clone();

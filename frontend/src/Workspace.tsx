@@ -136,9 +136,24 @@ interface Props {
   /** Whether the user wants the chat. */
   chat?: boolean;
   agent?: AgentStatus | null;
+  /** What the chat asks at once, for a project that was just made. */
+  begin?: string | null;
+  onBegun?: () => void;
 }
 
-export function Workspace({ project, path, sample = false, tools, onAbout, error, projects, chat = false, agent = null }: Props) {
+export function Workspace({
+  project,
+  path,
+  sample = false,
+  tools,
+  onAbout,
+  error,
+  projects,
+  chat = false,
+  agent = null,
+  begin = null,
+  onBegun,
+}: Props) {
   const { schematic, board } = project;
   const [view, setView] = useState<View>(schematic.status.state === 'absent' ? 'board' : 'schematic');
   const [sheetId, setSheetId] = useState<string | null>(null);
@@ -150,6 +165,9 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
   const [showChat, setShowChat] = useState(() => wide(701));
   const [chatWidth, setChatWidth] = useState(savedChatWidth);
   const chatting = chat && showChat;
+  useEffect(() => {
+    if (begin !== null) setShowChat(true);
+  }, [begin]);
   const [showRight, setShowRight] = useState(() => wide(chat ? ROOM_FOR_BOTH : 1001));
   useEffect(() => {
     if (!chatting) return;
@@ -653,6 +671,8 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
           onWidth={setChatWidth}
           onSettings={projects.settings}
           onClose={() => openChat(false)}
+          begin={begin}
+          onBegun={onBegun}
         />
       )}
 

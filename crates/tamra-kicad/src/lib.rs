@@ -8,6 +8,7 @@ pub mod export;
 pub mod nets;
 pub mod project;
 pub mod scene;
+pub mod starter;
 pub mod watch;
 
 pub use cli::{find, Search};

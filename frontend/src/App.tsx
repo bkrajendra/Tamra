@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { About } from './About';
-import { changeSettings, closeProject, openProject, quit, readRecent, readSample, type Project } from './api';
+import { changeSettings, closeProject, makeProject, openProject, quit, readRecent, readSample, type Project } from './api';
+import { NewProject, type Wish } from './NewProject';
 import { OpenProject } from './OpenProject';
 import { Dialog } from './Dialog';
 import { besides } from './paths';
@@ -18,6 +19,8 @@ export interface Projects {
   recent: string[];
   /** Asks for the list again, which other pages can have changed. */
   refresh: () => void;
+  /** Asks for a new one. */
+  make: () => void;
   choose: () => void;
   open: (path: string) => void;
   close: () => void;
@@ -41,7 +44,10 @@ export function App() {
     const timer = window.setTimeout(() => setIntroduced(true), SPLASH_MS);
     return () => window.clearTimeout(timer);
   }, []);
-  const [choosing, setChoosing] = useState(false);
+  /** The window that is open. */
+  const [choosing, setChoosing] = useState<'open' | 'new' | null>(null);
+  /** What the chat of a project that was just made begins with. */
+  const [begin, setBegin] = useState<{ path: string; prompt: string } | null>(null);
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
@@ -63,30 +69,37 @@ export function App() {
   const unsaved = host.agent?.unsaved ?? [];
   /** Does it at once, or after asking when that would cut an agent's work short or lose it. */
   const ending = (work: (stop: boolean) => void) => (busy || unsaved.length > 0 ? setWaiting(() => () => work(true)) : work(false));
-  const openIt = (path: string, stop: boolean) => {
+  /** Goes on in another project, or shows why not in the window for that. */
+  const goOn = (window: 'open' | 'new', work: Promise<void>) => {
     setOpening(true);
     setProblem(null);
-    openProject(path, stop)
+    work
       .then(
         () => {
-          setChoosing(false);
+          setChoosing(null);
           setSample(null);
         },
         (failure: Error) => {
           setProblem(failure.message);
-          setChoosing(true);
+          setChoosing(window);
         },
       )
       .finally(() => setOpening(false));
   };
+  const make = async ({ name, folder, prompt }: Wish, stop: boolean) => {
+    const path = await makeProject(name, folder, stop);
+    setBegin(prompt ? { path, prompt } : null);
+  };
+  const ask = (window: 'open' | 'new') => {
+    setProblem(null);
+    setChoosing(window);
+  };
   const projects: Projects = {
     recent,
     refresh,
-    choose: () => {
-      setProblem(null);
-      setChoosing(true);
-    },
-    open: (path) => ending((stop) => openIt(path, stop)),
+    make: () => ask('new'),
+    choose: () => ask('open'),
+    open: (path) => ending((stop) => goOn('open', openProject(path, stop))),
     close: () => (sample ? setSample(null) : ending((stop) => void closeProject(stop).catch(() => {}))),
     settings: () => setSettings(true),
     quit: () => ending((stop) => void quit(stop).then(() => setStopped(true), () => {})),
@@ -105,6 +118,8 @@ export function App() {
           projects={projects}
           chat={host.settings.chat}
           agent={host.agent}
+          begin={begin?.path === open.path ? begin.prompt : null}
+          onBegun={() => setBegin(null)}
         />
       ) : sample ? (
         <Workspace
@@ -133,14 +148,27 @@ export function App() {
       {about && (
         <About version={host.version} build={host.build} tools={tools} onClose={() => setAbout(false)} />
       )}
-      {choosing && (
+      {choosing === 'new' && (
+        <NewProject
+          start={near ? besides(near) : null}
+          problem={problem}
+          making={opening}
+          chat={host.settings.chat}
+          canDesign={tools.kicadAi.state !== 'missing'}
+          onSettings={projects.settings}
+          onChange={() => setProblem(null)}
+          onMake={(wish) => ending((stop) => goOn('new', make(wish, stop)))}
+          onClose={() => setChoosing(null)}
+        />
+      )}
+      {choosing === 'open' && (
         <OpenProject
           start={near ? besides(near) : null}
           problem={problem}
           opening={opening}
           onBrowse={() => setProblem(null)}
           onOpen={projects.open}
-          onClose={() => setChoosing(false)}
+          onClose={() => setChoosing(null)}
         />
       )}
       {waiting && unsaved.length > 0 && (

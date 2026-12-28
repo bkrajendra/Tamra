@@ -16,6 +16,7 @@ const visit = (address: string) => () => void window.open(address, '_blank', 'no
 export function projectItems(projects: Projects, path: string): MenuItem[] {
   const others = projects.recent.filter((p) => p !== path).slice(0, 6);
   return [
+    { label: 'New project…', run: projects.make },
     { label: 'Open project…', shortcut: shortcut('O'), run: projects.choose },
     ...(others.length > 0 ? ['-' as const, { heading: 'Recent' }] : []),
     ...others.map((p) => ({ label: placeOf(p).name, title: p, run: () => projects.open(p) })),
