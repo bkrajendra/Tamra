@@ -14,8 +14,8 @@ export interface Provider {
   account: string | null;
 }
 
-/** Read only, or ask before each change. */
-export type Access = 'look' | 'ask';
+/** Read only, ask before each change, or change the design alone after a checkpoint. */
+export type Access = 'look' | 'ask' | 'edit';
 
 export type AgentState = 'starting' | 'ready' | 'working' | 'waiting' | 'ended';
 
@@ -23,6 +23,8 @@ export type AgentState = 'starting' | 'ready' | 'working' | 'waiting' | 'ended';
 export interface AgentStatus {
   conversation: string;
   state: AgentState;
+  /** The files with changes that are lost when the program ends. */
+  unsaved: string[];
 }
 
 export interface Conversation {
@@ -41,13 +43,23 @@ export interface Tool {
   input: unknown;
 }
 
+/** A change to the design that was described and not made yet. */
+export interface Plan {
+  /** The tool that made it. */
+  tool: string;
+  /** As that tool describes it. */
+  result: unknown;
+  /** Long lists or texts were shortened. */
+  cut: boolean;
+}
+
 export type AgentEvent =
   | { type: 'started'; data: { native: string; model: string | null; account: string | null } }
   | { type: 'prompt'; data: { id: string; text: string } }
   | { type: 'text'; data: { message: string; text: string } }
   | { type: 'tool-started'; data: { call: string; tool: Tool } }
   | { type: 'tool-finished'; data: { call: string; ok: boolean; output: string } }
-  | { type: 'approval-wanted'; data: { request: string; tool: Tool } }
+  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan } }
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
@@ -59,7 +71,13 @@ export type Item =
   | { kind: 'prompt'; key: string; text: string }
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tool'; key: string; tool: Tool; ok: boolean | null; output: string }
-  | { kind: 'approval'; key: string; tool: Tool; state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn' }
+  | {
+      kind: 'approval';
+      key: string;
+      tool: Tool;
+      plan?: Plan;
+      state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn';
+    }
   | { kind: 'note'; key: string; text: string; bad: boolean };
 
 export interface Talk {
@@ -98,8 +116,10 @@ export function after(talk: Talk, sequence: number, event: AgentEvent): Talk {
       const { call, ok, output } = event.data;
       return { ...talk, items: change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i)) };
     }
-    case 'approval-wanted':
-      return add({ kind: 'approval', key: `r${event.data.request}`, tool: event.data.tool, state: 'waiting' });
+    case 'approval-wanted': {
+      const { request, tool, plan } = event.data;
+      return add({ kind: 'approval', key: `r${request}`, tool, plan, state: 'waiting' });
+    }
     case 'approval-withdrawn':
     case 'approval-settled': {
       const state =
@@ -158,10 +178,11 @@ export const signIn = (provider: string) => ask<void>('POST', `providers/${encod
 export const readConversations = () => ask<Conversation[]>('GET', 'conversations');
 export const startConversation = (provider: string, access: Access) =>
   ask<Conversation>('POST', 'conversations', { provider, access });
-export const deleteConversation = (id: string) => ask<void>('DELETE', at(id));
-/** `prompt` is the page's own id for it, so that nothing is asked twice. */
-export const sendPrompt = (id: string, prompt: string, text: string) =>
-  ask<void>('POST', `${at(id)}/prompts`, { id: prompt, text });
+/** With `discard` also when that loses changes. */
+export const deleteConversation = (id: string, discard = false) => ask<void>('DELETE', `${at(id)}?discard=${discard}`);
+/** `prompt` is the page's own id for it, so that nothing is asked twice. `discard` lets another conversation lose changes. */
+export const sendPrompt = (id: string, prompt: string, text: string, discard = false) =>
+  ask<void>('POST', `${at(id)}/prompts?discard=${discard}`, { id: prompt, text });
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });

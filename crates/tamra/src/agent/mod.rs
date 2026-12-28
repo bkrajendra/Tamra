@@ -6,6 +6,7 @@
 //! program may do, keeps the conversations and tells the pages.
 
 mod api;
+mod design;
 mod manager;
 mod policy;
 mod process;
@@ -21,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 pub use api::routes;
-pub use manager::{Manager, Status, Use};
-pub use policy::{KICAD, PARTS};
+pub use design::KICAD;
+pub use manager::{not_saved, Manager, Status, Use};
+pub use policy::PARTS;
 #[cfg(debug_assertions)]
 pub use providers::fake::program as fake_program;
 pub use store::Store;
@@ -91,11 +93,15 @@ pub struct Server {
 
 #[derive(Debug, Clone)]
 pub enum At {
-    Program(PathBuf),
+    Program {
+        path: PathBuf,
+        /// What it gets besides the user's own environment.
+        env: &'static [(&'static str, &'static str)],
+    },
     Address(String),
 }
 
-/// What the agent may do. The spec's third level, "Edit", needs checkpoints and comes with them.
+/// What the agent may do.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Access {
@@ -104,6 +110,8 @@ pub enum Access {
     /// Ask the user before each change.
     #[default]
     Ask,
+    /// Change the design after a checkpoint, and ask before everything else.
+    Edit,
 }
 
 /// A running program. It ends when `commands` is dropped, and `events` closes once it is gone.
@@ -164,6 +172,9 @@ pub enum Event {
     ApprovalWanted {
         request: String,
         tool: Tool,
+        /// What the tool would carry out. The manager adds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<Plan>,
     },
     /// The program does not wait for the answer any more.
     ApprovalWithdrawn {
@@ -214,6 +225,17 @@ pub struct Tool {
     pub files: Vec<PathBuf>,
     #[serde(default)]
     pub input: serde_json::Value,
+}
+
+/// A change to the design that was described and not made yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The tool that made it.
+    pub tool: String,
+    /// As that tool describes it.
+    pub result: serde_json::Value,
+    /// Long lists or texts in `result` were shortened.
+    pub cut: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -110,7 +110,7 @@ pub fn quit() -> std::io::Result<()> {
     };
     if address.ask("POST", "quit")? == 409 {
         return Err(std::io::Error::other(
-            "an agent is still working; stop it first, or wait until it is done",
+            "an agent is still working or has changes that are not saved; see to it in Tamra first",
         ));
     }
     let started = Instant::now();

@@ -11,18 +11,26 @@ import {
   type AgentStatus,
   type Conversation,
   type Item,
+  type Plan,
   type Tool,
 } from './agent';
 import { Answer } from './Answer';
 import type { Tools } from './api';
 import { readCookie, writeCookie } from './cookie';
+import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
+import { Unsaved } from './Unsaved';
 import { useTalk } from './useTalk';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const ACCESS: { id: Access; label: string; title: string }[] = [
   { id: 'ask', label: 'Ask before changes', title: 'Reads and plans freely, and waits for you before each change' },
+  {
+    id: 'edit',
+    label: 'Edit the design',
+    title: 'Makes a checkpoint, then changes and saves the design without asking. Waits for you before anything else',
+  },
   { id: 'look', label: 'Only look', title: 'Can read and check the project, and change nothing' },
 ];
 
@@ -52,6 +60,8 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
   const [current, setCurrent] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('ask');
   const [problem, setProblem] = useState<string | null>(null);
+  /** What waits until the user agrees to lose changes. */
+  const [losing, setLosing] = useState<((lose: boolean) => void) | null>(null);
   const talk = useTalk(current);
   const conversation = conversations?.find((c) => c.id === current);
   const mine = status !== null && status.conversation === current ? status.state : 'ended';
@@ -73,8 +83,19 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
     if (conversation && !conversation.title && mine !== 'ended') void refresh();
   }, [conversation, mine, refresh]);
 
+  const unsaved = status?.unsaved ?? [];
+  /** Tells whether the work of the program may be lost, after asking if there is some. */
+  const mayLose = async () => {
+    if (unsaved.length === 0) return true;
+    const agreed = await new Promise<boolean>((answer) => setLosing(() => answer));
+    setLosing(null);
+    return agreed;
+  };
   const send = async (text: string) => {
     setProblem(null);
+    // The program of another conversation ends.
+    const discard = status !== null && status.conversation !== current;
+    if (discard && !(await mayLose())) return false;
     try {
       let id = current;
       if (id === null) {
@@ -83,8 +104,10 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
         setConversations((all) => [made, ...(all ?? [])]);
         id = made.id;
         setCurrent(id);
+        // Chosen for one conversation, not for the next.
+        setAccess('ask');
       }
-      await sendPrompt(id, crypto.randomUUID(), text);
+      await sendPrompt(id, crypto.randomUUID(), text, discard);
       void refresh();
       return true;
     } catch (e) {
@@ -94,8 +117,10 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
   };
   const remove = async () => {
     if (current === null) return;
+    const discard = status?.conversation === current;
+    if (discard && !(await mayLose())) return;
     try {
-      await deleteConversation(current);
+      await deleteConversation(current, discard);
       setCurrent(null);
       await refresh();
     } catch (e) {
@@ -160,6 +185,20 @@ export function Chat({ status, tools, width, onWidth, onSettings, onClose }: Pro
           {problem}
         </p>
       )}
+      {unsaved.length > 0 && status?.conversation === current && (
+        <p className="quiet unsaved" role="status">
+          <span>Not saved yet: {unsaved.join(', ')}</span>
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => void send(`Save your changes to ${unsaved.join(', ')}.`)}
+          >
+            Save
+          </button>
+        </p>
+      )}
+      {losing && <Unsaved files={unsaved} onAnswer={losing} />}
       <Prompt
         disabled={!usable}
         busy={busy}
@@ -296,9 +335,16 @@ function One({ item, onAnswer }: { item: Item; onAnswer: ItemsProps['children'] 
       return <ToolLine {...item} />;
     case 'approval':
       return item.state === 'waiting' ? (
-        <Approval tool={item.tool} onAnswer={(allow, reason) => onAnswer(item.key.slice(1), allow, reason)} />
+        <Approval tool={item.tool} plan={item.plan} onAnswer={(allow, reason) => onAnswer(item.key.slice(1), allow, reason)} />
+      ) : item.plan ? (
+        <details className="settled">
+          <summary>
+            {SETTLED[item.state]}: {nameOf(item.tool)}
+          </summary>
+          <PlanView plan={item.plan} input={item.tool.input} />
+        </details>
       ) : (
-        <p className="settled" data-state={item.state}>
+        <p className="settled">
           {SETTLED[item.state]}: {nameOf(item.tool)}
         </p>
       );
@@ -382,13 +428,25 @@ function ToolLine({ tool, ok, output }: Extract<Item, { kind: 'tool' }>) {
   );
 }
 
-function Approval({ tool, onAnswer }: { tool: Tool; onAnswer: (allow: boolean, reason?: string) => void }) {
+interface ApprovalProps {
+  tool: Tool;
+  plan: Plan | undefined;
+  onAnswer: (allow: boolean, reason?: string) => void;
+}
+
+function Approval({ tool, plan, onAnswer }: ApprovalProps) {
   const [reason, setReason] = useState('');
+  const isMcp = typeof tool.kind === 'object';
   return (
     <div className="approval" role="group" aria-label="Waiting for you">
-      <strong>{nameOf(tool)}?</strong>
-      {typeof tool.kind === 'object' && <p className="path">{tool.kind.mcp}</p>}
-      <Input tool={tool} />
+      <strong>{plan ? 'Make this change?' : `${nameOf(tool)}?`}</strong>
+      {typeof tool.kind === 'object' && (
+        <p className="path">{[...tool.files.map(fileName), plan?.tool.replaceAll('_', ' ') ?? tool.kind.mcp].join(' · ')}</p>
+      )}
+      {isMcp && tool.name.endsWith('_apply_plan') && !plan && (
+        <p className="bad">Tamra did not see what this plan changes. If you are not sure, deny it and ask for a new plan.</p>
+      )}
+      {plan ? <PlanView plan={plan} input={tool.input} /> : <Input tool={tool} />}
       <input
         type="text"
         className="field"

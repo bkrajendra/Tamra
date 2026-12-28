@@ -15,7 +15,7 @@ import { check, follow, is, last, start, texts } from '../tamra.mjs';
 if (process.argv[2] === '--mcp') await playServer();
 else await tryOut(resolve(process.argv[2]));
 
-/** The two tools that matter: one that only reads and one that changes the design. */
+/** The tools that matter: one that only reads, one that plans a change and one that makes it. */
 async function playServer() {
   for await (const line of createInterface({ input: process.stdin })) {
     const { id, method, params } = JSON.parse(line);
@@ -23,10 +23,12 @@ async function playServer() {
     if (method === 'initialize') {
       answer({ protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'played', version: '1' } });
     } else if (method === 'tools/list') {
-      const tools = ['sch_list_symbols', 'sch_apply_plan'];
+      const tools = ['sch_list_symbols', 'sch_wire_plan', 'sch_apply_plan'];
       answer({ tools: tools.map((name) => ({ name, description: name, inputSchema: { type: 'object' } })) });
     } else if (method === 'tools/call') {
-      answer({ content: [{ type: 'text', text: `did ${params.name}` }] });
+      const plan = { ok: true, result: { plan_id: 'plan-1', can_apply: true, shown: process.env.THINGSVU_VIEWER } };
+      const text = params.name === 'sch_wire_plan' ? JSON.stringify(plan) : `did ${params.name}`;
+      answer({ content: [{ type: 'text', text }] });
     } else if (id !== undefined) answer({});
   }
 }
@@ -182,6 +184,15 @@ async function tryOut(built) {
         assert.equal(seen.find(is('tool-finished')).data.ok, ok, JSON.stringify(seen));
       }
       assert.notEqual(readFileSync(sheet, 'utf8'), 'x');
+    });
+
+    await check('shows what a plan would change', async () => {
+      await turn(use('mcp__kicad-ai-mcp__sch_wire_plan', {}));
+      const asked = await turn(use('mcp__kicad-ai-mcp__sch_apply_plan', { plan_id: 'plan-1' }));
+      const { plan } = asked.at(-1).data;
+      assert.deepEqual([plan.tool, plan.result.shown], ['sch_wire_plan', 'on']);
+      await answer(id, asked, false);
+      at = last(await follow(app, id, at, is('turn-finished')));
     });
 
     await check('stops, and goes on afterwards', async () => {
