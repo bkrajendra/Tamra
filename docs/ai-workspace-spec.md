@@ -155,7 +155,7 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 | | Claude Code | Codex |
 | --- | --- | --- |
 | Starts | `claude -p` with `stream-json` in both directions | `codex app-server` over stdio |
-| Approvals | `can_use_tool` requests | `requestApproval` requests |
+| Approvals | `can_use_tool` requests | `requestApproval` requests for files and commands, `mcpServer/elicitation/request` for MCP tools |
 | Interrupt | `interrupt` request | `turn/interrupt` |
 | Resume | `--resume <id>` | `thread/resume` |
 | Account | `claude auth status`, then the key source that the session reports | `account/read` |
@@ -172,7 +172,9 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 
 - The program's own help still calls `app-server` experimental. Tamra checks the version at every start.
 - "Ask" needs a read-only sandbox with approvals on request. In the mode `workspace-write`, Codex writes inside the folder without asking.
-- The sandbox does not cover `kicad-ai-mcp`, which is a process of its own. If Codex cannot ask before each MCP tool, Tamra offers only "Look" for Codex until the server can ask by itself.
+- The sandbox does not cover `kicad-ai-mcp`, which is a process of its own. Codex asks before each of its tools, also those that only read. Tamra answers by its own access table (section 10.2) and shows the user only what needs a decision. It never picks the "session" or "always" answers that Codex offers.
+- `codex` may not be on the search path. The Codex desktop app carries a copy in a folder whose name has the app's version, so Tamra looks there too, at every start.
+- Codex also starts the servers from the user's own configuration. Plugins and apps can be turned off for one thread, but a server named in the configuration still starts. Its tools are unknown to Tamra, so they ask, and "Look" denies them.
 
 ### 5.3 Versions
 
@@ -316,7 +318,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 `kicad-ai-mcp` changes a design in two steps: a plan tool describes the change, then `sch_apply_plan` or `pcb_apply_plan` makes it. Tamra asks at the second step.
 
-The apply request carries only the plan's id. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. For other tools the card shows the tool, its input and the files concerned.
+The apply request carries only the plan's id, not the change. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. For other tools the card shows the tool, its input and the files concerned.
 
 The choices are "Allow once" and "Deny", with an optional reason that goes back to the agent. There is no "always allow".
 
@@ -399,7 +401,7 @@ Chat has its own column that can be resized and hidden. In a narrow window, one 
 - The program gets the user's environment, because sign-in and proxies depend on it. It is never logged.
 - stdout is the protocol. stderr is for diagnostics, limited in size.
 - Lines, events, queues and stored history have limits. A line that is too long ends the turn with an error, not the viewer.
-- Stopping covers the whole process tree: a job object on Windows, a process group elsewhere. On Windows, `claude.cmd` and `codex.cmd` are wrappers, and stopping only the wrapper can leave the program running.
+- Stopping covers the whole process tree: a job object on Windows, a process group elsewhere. On Windows, `claude.cmd` and `codex.cmd` are wrappers, and stopping only the wrapper can leave the program running. Tamra follows the process that it started, and never closes a terminal window's own process, which may be Windows Terminal.
 - Changes in a headless KiCad session are lost if its process ends before `sch_save` or `pcb_save`. Tamra knows about them from the bridge and warns before it ends a conversation, quits or opens another project.
 - A page that closes does not stop a turn. When Tamra quits, it ends its programs.
 
@@ -446,7 +448,7 @@ A version bump on `main` publishes at once. Until step 7 the chat stays behind a
 | --- | --- |
 | Anthropic changes or enforces its terms | Accepted for 0.2.0. The same adapter works with the user's API key |
 | A provider's messages change | Fixtures, a version table and a clear notice |
-| Codex cannot ask before each MCP tool | Only "Look" for Codex at first |
+| The Codex copy on the machine is an early build | The version check and the notice, with a link to the official installation |
 | A long design uses up the user's plan | Usage where reported, and stages that can be resumed |
 | Poor placement or routing | A small reference board. Larger ones are not promised in 0.2.0 |
 | User and agent edit at the same time | A warning, and the last good drawing stays |
