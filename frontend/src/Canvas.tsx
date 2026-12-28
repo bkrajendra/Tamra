@@ -32,8 +32,8 @@ export interface Picture {
 /** A part of the drawing to bring into view. */
 export interface Focus {
   box: Box;
-  /** How many times larger than the box the view should be. */
-  room: number;
+  /** How many times larger than the box the view should be. `null` only moves, and only if the box is out of sight. */
+  room: number | null;
 }
 
 interface Props {
@@ -47,6 +47,8 @@ interface Props {
   overlay: ReactNode;
   /** Called with a place in the units of `area`, and how far from it a click may miss. */
   onPick: (at: Point, reach: number) => void;
+  /** The same for a double click, whose clicks were picks before it. */
+  onOpen: (at: Point, reach: number) => void;
   focus: Focus | null;
   onFocused: () => void;
   /** Where the view was left, if it was shown before. */
@@ -108,7 +110,7 @@ function Drawing({ picture, style, onSize, onFailed }: DrawingProps) {
 }
 
 export function Canvas(props: Props) {
-  const { pictures, label, className, area, overlay, onPick, focus, onFocused, camera, onCamera, tool, grid } = props;
+  const { pictures, label, className, area, overlay, onPick, onOpen, focus, onFocused, camera, onCamera, tool, grid } = props;
   const box = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const [loaded, setLoaded] = useState<Size | null>(null);
@@ -180,7 +182,21 @@ export function Canvas(props: Props) {
     const view = box.current;
     if (!focus || !view || !size || !area) return;
     const [left, top, right, bottom] = focus.box;
-    const [wide, high] = [Math.max(right - left, 2), Math.max(bottom - top, 2)].map((l) => l * PX_PER_MM * focus.room);
+    const from = latest.current;
+    if (focus.room === null) {
+      onFocused();
+      // A fitted view fits itself again.
+      if (!from || from.fitted) return;
+      const px = PX_PER_MM * from.scale;
+      const x = from.x + ((left + right) / 2 - area[0]) * px;
+      const y = from.y + ((top + bottom) / 2 - area[1]) * px;
+      if (x < 0 || y < 0 || x > view.clientWidth || y > view.clientHeight) {
+        move({ scale: from.scale, x: from.x + view.clientWidth / 2 - x, y: from.y + view.clientHeight / 2 - y });
+      }
+      return;
+    }
+    const { room } = focus;
+    const [wide, high] = [Math.max(right - left, 2), Math.max(bottom - top, 2)].map((l) => l * PX_PER_MM * room);
     const fits = Math.min(view.clientWidth / size.width, view.clientHeight / size.height);
     const scale = clamp(Math.max(fits, Math.min(view.clientWidth / (wide ?? 1), view.clientHeight / (high ?? 1))));
     const place = (middle: number, start: number, length: number) => length / 2 - (middle - start) * PX_PER_MM * scale;
@@ -213,16 +229,16 @@ export function Canvas(props: Props) {
   };
 
   /** The place under the pointer, in the units of `area`, and how many pixels one of them takes. */
-  const placeAt = (e: React.PointerEvent): { at: Point; px: number } | null => {
+  const placeAt = (e: React.MouseEvent): { at: Point; px: number } | null => {
     const from = latest.current;
     if (!area || !from) return null;
     const rect = e.currentTarget.getBoundingClientRect();
     const px = PX_PER_MM * from.scale;
     return { at: [area[0] + (e.clientX - rect.left - from.x) / px, area[1] + (e.clientY - rect.top - from.y) / px], px };
   };
-  const pick = (e: React.PointerEvent) => {
+  const pick = (e: React.MouseEvent, then: Props['onPick']) => {
     const place = placeAt(e);
-    if (place) onPick(place.at, REACH_PX / place.px);
+    if (place) then(place.at, REACH_PX / place.px);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -295,21 +311,20 @@ export function Canvas(props: Props) {
         }}
         onPointerLeave={() => setPointer(null)}
         onPointerUp={(e) => {
-          if (tool === 'select' && e.button === 0 && drag.current?.id === e.pointerId && !drag.current.moved) pick(e);
+          if (tool === 'select' && e.button === 0 && drag.current?.id === e.pointerId && !drag.current.moved) pick(e, onPick);
+        }}
+        onDoubleClick={(e) => {
+          if (tool === 'select') pick(e, onOpen);
         }}
         onLostPointerCapture={() => {
           drag.current = null;
         }}
       >
-        {pictures.map((p) => (
-          <Drawing
-            key={p.id}
-            picture={p}
-            onSize={onSize}
-            onFailed={onFailed}
-            style={style}
-          />
-        ))}
+        <div className="pictures">
+          {pictures.map((p) => (
+            <Drawing key={p.id} picture={p} onSize={onSize} onFailed={onFailed} style={style} />
+          ))}
+        </div>
         {area && overlay && (
           <svg className="overlay" aria-hidden="true" viewBox={area.join(' ')} preserveAspectRatio="none" style={style}>
             {overlay}

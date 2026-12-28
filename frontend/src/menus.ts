@@ -3,7 +3,7 @@ import type { Projects } from './App';
 import { ZOOM_IN, ZOOM_OUT, type Controls } from './controls';
 import type { MenuItem } from './Menu';
 import { placeOf } from './paths';
-import { THEMES, type Theme } from './theme';
+import { changeAppearance, THEMES, type Appearance } from './theme';
 import { VIEWS, type View } from './Workspace';
 
 const COMMAND = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
@@ -45,7 +45,7 @@ interface Means {
   /** Whether the view goes along with the assistant, where there is a chat. */
   follow: Part | null;
   fullScreen: () => void;
-  theme: { now: Theme; set: (theme: Theme) => void };
+  theme: Appearance['theme'];
   /** For each document, whether its check can be run now. */
   checks: { schematic: boolean; board: boolean; run: (document: 'schematic' | 'board') => void; show: () => void };
   findPart: () => void;
@@ -90,7 +90,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
         ...(m.follow ? [toggle('Follow the assistant', m.follow)] : []),
         '-',
         { heading: 'Theme' },
-        ...THEMES.map(({ id, label }) => ({ label, checked: m.theme.now === id, run: () => m.theme.set(id) })),
+        ...THEMES.map(({ id, label }) => ({ label, checked: m.theme === id, run: () => changeAppearance({ theme: id }) })),
       ],
     },
     {

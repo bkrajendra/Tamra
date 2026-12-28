@@ -28,6 +28,8 @@ Tamra redraws what you save, usually within two seconds, and only the sheets and
 
 "New project" on the start page and in the File menu creates an empty schematic and board in a new folder. It never overwrites anything. With the chat turned on, it also takes a first message, such as what you want to build, and under "More options" details such as units, the smallest part size, assembly and layers. The details are kept in the project as `docs/preferences.md`, which the assistant reads and you can edit. The assistant proposes the size of the board once the parts are known, and asks you before it draws the outline. KiCad 10 and 11 open the files.
 
+The chat stays closed until you press "Chat" at the top, or give a new project its first message. The button says "Waiting for you" when the assistant needs an answer.
+
 Above the chat are the stages from a brief to manufacturing files: brief, parts, schematic, board, review and files. Press one to see how far it is and what to do next. You approve the brief and the list of parts after reading them. The others turn green by a check: ERC, DRC, the review by `kicad-ai-mcp`, and the files in the folder `fab`. A stage goes back when the design changes. You can start at any of them, and nothing is ordered or uploaded. An engineer has to review the design before you order it.
 
 The model is chosen above the chat. With both Claude Code and Codex on your computer, the same menu chooses the assistant for a new conversation. What the assistant may do is chosen below the message field. Model and permission can be changed in the middle of a conversation: "Ask before changes", "Edit the design", which makes a checkpoint first, and "Only look". An approval says in words what will happen, with the exact call under "Details".
@@ -40,7 +42,9 @@ Proposed connections come as a diagram, with a table of all pins below. Click a 
 
 To ask about something in the drawing, pick a part, a net or a finding, and press it above the message field. What is sent about it shows when you press it again.
 
-The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu, where the light or dark theme is chosen too. The status bar names the versions of KiCad, `kicad-ai-mcp` and Freerouting that are on your computer. "About Tamra" in the Help menu lists them too, with their licences and those of the software in Tamra. Only KiCad is needed.
+The left panel has the sheets, the layers, or what is shown in 3D. The right one has "Details" with the title block, the board's figures and stackup and the parts, "Checks", and "Activity" with what an AI assistant did. Both can be hidden in the View menu. Double-click a part in the schematic or on the PCB to open the right one with its details. The status bar names the versions of KiCad, `kicad-ai-mcp` and Freerouting that are on your computer. "About Tamra" in the Help menu lists them too, with their licences and those of the software in Tamra. Only KiCad is needed.
+
+"Settings" in the File menu has the theme, light, dark or as the system is, and the colour of the interface. The View menu has the theme too. In the dark theme, schematic sheets are dark as well, unless you keep them white in Settings. The 3D view's background goes with the theme until you choose one. The PCB is on a dark background in both themes, because KiCad's layer colours are made for one.
 
 In the sheet list, the up and down arrows go from sheet to sheet. "Keyboard shortcuts" in the Help menu lists the keys.
 

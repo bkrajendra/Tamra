@@ -1,5 +1,5 @@
 import { Box as BoxIcon, CircleAlert, CircleCheck, CircleDashed, Cpu, File, Search, Spline, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { AgentStatus } from './agent';
 import type { Projects } from './App';
 import { ActivityList } from './ActivityList';
@@ -30,7 +30,7 @@ import { Header } from './Header';
 import { Shortcuts } from './Help';
 import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
-import { FIRST_LOOK } from './look';
+import { backgroundFor, FIRST_LOOK } from './look';
 import { MenuBar } from './Menu';
 import { menusOf } from './menus';
 import { BoardOverlay, SheetOverlay } from './Overlay';
@@ -41,7 +41,7 @@ import { netOf, partBox, pickOnBoard, pickOnSheet, selectPart, type Selection } 
 import { ancestors, Sheets } from './SheetList';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
-import { savedTheme, saveTheme, type Theme } from './theme';
+import { useAppearance, useDark } from './theme';
 import { Toolbar, ZoomBar } from './Toolbar';
 import { useDetails } from './useDetails';
 import { useRecheck } from './useRecheck';
@@ -167,13 +167,13 @@ export function Workspace({
   // Until the person changes a layer, the choice follows what KiCad has drawn.
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [showLeft, setShowLeft] = useState(() => wide(701));
-  const [showChat, setShowChat] = useState(() => wide(701));
+  const [showChat, setShowChat] = useState(false);
   const [chatWidth, setChatWidth] = useState(savedChatWidth);
   const chatting = chat && showChat;
   useEffect(() => {
     if (begin !== null) setShowChat(true);
   }, [begin]);
-  const [showRight, setShowRight] = useState(() => wide(chat ? ROOM_FOR_BOTH : 1001));
+  const [showRight, setShowRight] = useState(() => wide(1001));
   useEffect(() => {
     if (!chatting) return;
     const room = window.matchMedia(`(min-width: ${ROOM_FOR_BOTH}px)`);
@@ -192,7 +192,10 @@ export function Workspace({
   const [follows, setFollows] = useState(savedFollows);
   const [grid, setGrid] = useState(true);
   const [look, setLook] = useState(FIRST_LOOK);
-  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const { theme, sheets } = useAppearance();
+  const dark = useDark();
+  const background = look.background ?? backgroundFor(dark);
+  const seen = useMemo(() => ({ ...look, background }), [look, background]);
   const [help, setHelp] = useState(false);
   const [cameras, setCameras] = useState<Record<string, Camera>>({});
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -281,12 +284,12 @@ export function Workspace({
     onNet: (name: string) => select({ kind: 'net', name }),
   };
   const held = sheet && documents.schematic?.sheets[sheet.id];
+  const pick = (at: Point, reach: number): Selection | null => {
+    if (view === 'board') return documents.board && pickOnBoard(documents.board, shown, at, reach);
+    return documents.schematic && held ? pickOnSheet(held, documents.schematic.nets, at, reach) : null;
+  };
   const onPick = (at: Point, reach: number) => {
-    if (view === 'board') {
-      if (documents.board) select(pickOnBoard(documents.board, shown, at, reach));
-    } else if (documents.schematic && held) {
-      select(pickOnSheet(held, documents.schematic.nets, at, reach));
-    }
+    if (documents[kind]) select(pick(at, reach));
   };
   const showChecks = showRight && tab === 'checks';
   const findings = showChecks && foundCurrent && check.state === 'done' ? (found?.findings ?? []) : [];
@@ -332,6 +335,12 @@ export function Workspace({
   const openTab = (next: Tab) => {
     openRight(true);
     setTab(next);
+  };
+  /** The panel opens beside the drawing, which must not hide what was clicked. */
+  const onOpen = (at: Point, reach: number) => {
+    if (!pick(at, reach)) return;
+    openTab('details');
+    setFocus({ key, box: [...at, ...at], room: null });
   };
   const findPart = () => {
     openTab('details');
@@ -404,13 +413,7 @@ export function Workspace({
     grid: { shown: grid, set: setGrid },
     follow: chat ? { shown: follows, set: follow } : null,
     fullScreen,
-    theme: {
-      now: theme,
-      set: (next) => {
-        saveTheme(next);
-        setTheme(next);
-      },
-    },
+    theme,
     checks: {
       schematic: ready && schematic.status.state !== 'absent' && schematic.check.state !== 'running',
       board: ready && board.status.state !== 'absent' && board.check.state !== 'running',
@@ -493,7 +496,7 @@ export function Workspace({
             />
           )}
           {view === 'scene' ? (
-            <SceneSettings look={look} onLook={setLook} onReset={() => controls.current?.fit()} />
+            <SceneSettings look={look} background={background} onLook={setLook} onReset={() => controls.current?.fit()} />
           ) : view === 'schematic' ? (
             <div className="scroll">
               <Sheets project={project.name} sheets={schematic.items} current={sheet} filter={filter ?? ''} onSheet={goToSheet} />
@@ -574,7 +577,7 @@ export function Workspace({
           </div>
           <div className="stage-area">
             {view === 'scene' && board.status.state !== 'absent' ? (
-              <BoardScene project={project} look={look} controls={controls} />
+              <BoardScene project={project} look={seen} controls={controls} />
             ) : empty !== null ? (
               <p className="message" role={status.state === 'failed' ? 'alert' : 'status'}>
                 {empty}
@@ -582,10 +585,11 @@ export function Workspace({
             ) : (
               <Canvas
                 key={key}
-                className={net === null ? view : `${view} dimmed`}
+                className={[view, net !== null && 'dimmed', dark && sheets === 'follow' && 'night'].filter(Boolean).join(' ')}
                 area={area}
                 overlay={overlay}
                 onPick={onPick}
+                onOpen={onOpen}
                 focus={focus?.key === key ? focus : null}
                 onFocused={onFocused}
                 label={label}

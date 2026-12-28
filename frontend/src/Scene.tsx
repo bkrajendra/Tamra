@@ -23,7 +23,7 @@ import { GLTFLoader, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { sceneUrl } from './api';
 import { type Controls, type Side } from './controls';
-import { KINDS, type Kind, type Look } from './look';
+import { KINDS, type Kind, type Seen } from './look';
 
 /** From where the board is seen. The file has the board's front up, along y. */
 const FROM: Record<Side, Vector3> = {
@@ -43,7 +43,7 @@ function namesOf(parser: GLTFParser, part: Object3D): string {
 }
 
 interface Stage {
-  dress: (look: Look) => void;
+  dress: (look: Seen) => void;
   show: (model: Object3D) => void;
   look: (side: Side) => void;
   zoom: (factor: number) => void;
@@ -138,8 +138,8 @@ function stage(frame: HTMLElement): Stage {
 
   let model: Object3D | null = null;
   let axes: AxesHelper | null = null;
-  let dressed: Look | null = null;
-  const dress = (look: Look) => {
+  let dressed: Seen | null = null;
+  const dress = (look: Seen) => {
     dressed = look;
     for (const mesh of model?.children ?? []) mesh.visible = !look.hidden.has(mesh.name as Kind);
     if (axes) axes.visible = look.axes;
@@ -220,7 +220,7 @@ function stage(frame: HTMLElement): Stage {
 
 interface Props {
   asset: string;
-  look: Look;
+  look: Seen;
   controls: Ref<Controls>;
   /** The board is there, or a problem is told in its place. */
   onSettled: () => void;

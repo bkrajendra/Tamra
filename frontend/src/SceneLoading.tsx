@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { assetUrl, type Project } from './api';
-import { KINDS, type Kind, type Look } from './look';
+import { KINDS, type Kind, type Seen } from './look';
 
 /** What a board is made of, from the bottom up, each with the layer that is drawn on it. */
 const FILMS: { kind: Kind; layer?: string }[] = [
@@ -13,7 +13,7 @@ const FILMS: { kind: Kind; layer?: string }[] = [
 
 interface Props {
   board: Project['board'];
-  look: Look;
+  look: Seen;
   message: string;
   hint?: string;
   /** The board in 3D is there, so this fades away. */
