@@ -19,7 +19,7 @@ use super::policy::{decide, Verdict};
 use super::store::{now, Conversation, Log, Store};
 use super::{
     providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Provider, Server, Session, Start,
-    Tool,
+    Tool, GUIDE,
 };
 use crate::folders::shown;
 use crate::server::new_token;
@@ -328,6 +328,7 @@ impl Manager {
                 model: conversation.model.clone(),
                 access: conversation.access,
                 servers,
+                instructions: GUIDE,
             },
             conversation,
             store: self.store.clone(),
@@ -456,6 +457,7 @@ impl Work {
             model: self.start.model.take(),
             access: self.start.access,
             servers: std::mem::take(&mut self.start.servers),
+            instructions: self.start.instructions,
         };
         let reason = match self.open(&*provider, start, &mut inbox).await {
             Ok(session) => self.talk(session, prompt, &mut inbox).await,

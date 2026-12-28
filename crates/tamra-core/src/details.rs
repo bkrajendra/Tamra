@@ -13,6 +13,16 @@ pub enum Details {
     Board(BoardDetails),
 }
 
+impl Details {
+    /// How many parts are drawn.
+    pub fn parts(&self) -> usize {
+        match self {
+            Self::Schematic(schematic) => schematic.sheets.values().map(|sheet| sheet.parts.len()).sum(),
+            Self::Board(board) => board.parts.len(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SchematicDetails {
     /// The names that [`Pin::net`] and the like point into.

@@ -3,7 +3,7 @@
 //   node tests/agent.mjs <a tamra of a debug build>
 // The agent is the fake one that is part of a debug build. What it does is said in the prompts.
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -153,6 +153,41 @@ try {
     assert.equal((await app.ask('POST', `agent/conversations/${editing}/interrupt`)).status, 202);
     await follow(app, editing, last(seen), is('turn-finished'));
     assert.equal((await app.ask('DELETE', `agent/conversations/${editing}`)).status, 204);
+  });
+
+  await check('goes through the stages by checks and approvals', async () => {
+    const stages = async () => {
+      const stop = new AbortController();
+      const response = await fetch(`${app.origin}/api/v1/updates`, { headers: { cookie: app.cookie }, signal: stop.signal });
+      let text = '';
+      for await (const part of response.body) {
+        text += Buffer.from(part).toString();
+        if (text.includes('\n\n')) break;
+      }
+      stop.abort();
+      const all = JSON.parse(text.split('\n\n')[0].slice(5)).open.flow.stages;
+      return Object.fromEntries(all.map((s) => [s.id, s.state]));
+    };
+    const until = async (id, state) => {
+      for (const started = Date.now(); (await stages())[id] !== state; await pause(200)) {
+        assert.ok(Date.now() - started < 20_000, `${id} did not become ${state}`);
+      }
+    };
+    const { brief, parts, review, files } = await stages();
+    assert.deepEqual([brief, parts, review, files], ['open', 'open', 'open', 'open']);
+    assert.equal((await app.ask('GET', 'flow/brief')).status, 422);
+    mkdirSync(join(project, 'docs'));
+    writeFileSync(join(project, 'docs/brief.md'), '# Brief');
+    await until('brief', 'waiting');
+    const { text, hash } = (await app.ask('GET', 'flow/brief')).body;
+    assert.equal(text, '# Brief');
+    writeFileSync(join(project, 'docs/brief.md'), '# Another');
+    assert.equal((await app.ask('POST', 'flow/brief', { hash })).status, 422, 'that text is gone');
+    const now = (await app.ask('GET', 'flow/brief')).body.hash;
+    assert.equal((await app.ask('POST', 'flow/brief', { hash: now })).status, 204);
+    assert.equal((await stages()).brief, 'done');
+    writeFileSync(join(project, 'docs/brief.md'), '# A third');
+    await until('brief', 'outdated');
   });
 
   for (const [word, reason] of [['crash', /fell over/], ['broken', /no message/], ['long', /too long/]]) {

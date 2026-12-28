@@ -27,6 +27,7 @@ use tokio::sync::watch;
 
 use crate::agent;
 use crate::bridge;
+use crate::flow::{Paper, Text};
 use crate::folders::{self, Folder};
 use crate::host::{Host, HostView, Open};
 use crate::install::Wanted;
@@ -90,6 +91,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/checks/{document}", post(check))
         .route("/scene", post(make_scene))
         .route("/scene/{id}", get(scene))
+        .route("/flow/{paper}", get(paper).post(approve))
         .route("/open", post(open))
         .route("/projects", post(create))
         .route("/close", post(close))
@@ -257,6 +259,27 @@ async fn changed(changes: Option<&mut watch::Receiver<u64>>) {
         }
     }
     std::future::pending().await
+}
+
+/// A text that the user has to approve.
+async fn paper(Current(open): Current, Path(paper): Path<Paper>) -> Result<Json<Text>, Response> {
+    let reading = tokio::task::spawn_blocking(move || open.flow.read(paper));
+    let text = reading.await.unwrap_or_else(|e| Err(e.to_string()));
+    text.map(Json).map_err(refused)
+}
+
+/// Which text the user approves. Without one, an approval is taken back.
+#[derive(Deserialize)]
+struct Approval {
+    hash: Option<String>,
+}
+
+async fn approve(Current(open): Current, Path(paper): Path<Paper>, Json(given): Json<Approval>) -> Response {
+    let state = open.state.clone();
+    let approving = tokio::task::spawn_blocking(move || open.flow.approve(paper, given.hash));
+    let result = approving.await.unwrap_or_else(|e| Err(e.to_string()));
+    state.touch();
+    done(result)
 }
 
 /// How to end or replace what is open.

@@ -2064,6 +2064,145 @@ a.button {
   text-overflow: ellipsis;
 }
 
+.stages {
+  position: relative;
+  margin: 0 10px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.stages ol {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, auto));
+  justify-content: space-between;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+
+.stages li button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 5px 3px 4px;
+  font-size: 11px;
+}
+
+.stages li button:hover,
+.stages li button[aria-expanded='true'] {
+  background: var(--hover);
+}
+
+.stages li svg {
+  color: var(--quiet);
+}
+
+.stages [data-state='done'] svg {
+  color: var(--good);
+}
+
+.stages :is([data-state='waiting'], [data-state='outdated']) svg {
+  color: var(--warn);
+}
+
+.stages [data-state='bad'] svg {
+  color: var(--bad);
+}
+
+.stage {
+  position: relative;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.stage p {
+  margin: 0 28px 8px 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.stage .warn {
+  color: var(--warn);
+}
+
+.stage .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.stage .icon {
+  position: absolute;
+  inset: 4px 4px auto auto;
+  width: 26px;
+  height: 26px;
+}
+
+.reader {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.reader .scroll {
+  padding: 4px 14px;
+}
+
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 8px 0;
+  font-size: 12px;
+}
+
+.attached .chip,
+.attached .offer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.attached .chip {
+  background: var(--selected);
+  border-color: transparent;
+}
+
+.attached .offer {
+  padding: 2px 6px;
+  color: var(--quiet);
+  border-style: dashed;
+}
+
+.attached .offer:hover {
+  background: var(--hover);
+}
+
+.attached .chip button {
+  padding: 3px 6px;
+}
+
+.attached :is(.chip button:first-child, .offer span) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attached p {
+  flex-basis: 100%;
+  max-height: 20vh;
+  margin: 2px 4px;
+  overflow: auto;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+
 .button.danger {
   color: var(--bad);
 }

@@ -7,6 +7,7 @@ mod app;
 mod bridge;
 mod checks;
 mod fetch;
+mod flow;
 mod folders;
 mod host;
 mod install;

@@ -118,6 +118,7 @@ impl<T: Item> Slot<T> {
                 unsaved: false,
                 snapshot: None,
                 details: None,
+                parts: 0,
                 check: Check::NotRun,
             },
             assets: HashMap::new(),
@@ -184,6 +185,7 @@ impl<T: Item> Slot<T> {
                 shown.section.update = Update::Current;
                 shown.section.snapshot = None;
                 shown.section.details = None;
+                shown.section.parts = 0;
                 shown.section.unsaved = false;
                 return;
             }
@@ -227,6 +229,7 @@ impl<T: Item> Slot<T> {
             of = items.len(),
             "exported"
         );
+        let parts = details.as_ref().map_or(0, Details::parts);
         let details = details.as_ref().and_then(as_json);
         let mut items = items.clone();
         for (item, drawing) in items.iter_mut().zip(&drawn) {
@@ -244,6 +247,7 @@ impl<T: Item> Slot<T> {
             unsaved: source.unsaved,
             snapshot: Some(source.snapshot),
             details: shown.details.as_ref().map(|(id, _)| id.clone()),
+            parts,
             check: Check::NotRun,
         };
     }
@@ -346,12 +350,22 @@ impl State {
         }
     }
 
-    /// Told of every change to [`State::view`].
     /// The project's folder.
     pub fn dir(&self) -> &Path {
         &self.project.dir
     }
 
+    /// The KiCad that is used, once it was found.
+    pub fn kicad(&self) -> Option<&KicadInstall> {
+        self.install.get()
+    }
+
+    /// Has pages told again, because something else than the design changed.
+    pub fn touch(&self) {
+        notify(&self.changed);
+    }
+
+    /// Told of every change to [`State::view`].
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }

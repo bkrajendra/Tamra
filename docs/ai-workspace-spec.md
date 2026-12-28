@@ -99,7 +99,7 @@ pub struct Start {
     pub resume: Option<NativeId>,
     pub model: Option<String>,
     pub access: Access, // Look, Ask or Edit
-    pub instructions: String,
+    pub instructions: &'static str,
     pub servers: Vec<McpServer>, // kicad-ai-mcp and pcbparts
     pub key: Option<Secret>, // always None in 0.2.0
 }
@@ -289,6 +289,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
 
+`/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
+
 `POST /api/v1/projects`, next to `/open`, makes a new project and opens it. It needs no agent.
 
 - A page holds one conversation stream at a time. A browser allows six connections to a host, and `/updates` already uses one.
@@ -368,7 +370,7 @@ A path check in Tamra is not a sandbox and is not described as one.
 - The starter files are a project file, an empty schematic and an empty board with two copper layers. They are in the format of KiCad 10, which KiCad 11 also reads and turns into its own on the first save.
 - An empty board has one DRC error until it gets an outline.
 - The prompt is sent by the page, in "Ask". If no provider is ready, it waits in the chat's text field. Without the chat, there is no field for it.
-- KiCad must have been started once before `kicad-ai-mcp` can place parts: KiCad sets up its list of libraries then. The guided flow must check this.
+- KiCad must have been started once before `kicad-ai-mcp` can place parts: KiCad sets up its list of libraries then. The stage strip says so where the list is missing.
 
 | Stage | What happens | Turns green when |
 | --- | --- | --- |
@@ -381,7 +383,13 @@ A path check in Tamra is not a sandbox and is not described as one.
 
 - A stage turns green from a check that ran or from the user's approval, never because the agent said so. It goes back when the design changes.
 - An existing project can start at any stage.
-- The guidance is one set of markdown files in Tamra, given to every provider as `Start.instructions`.
+- `flow.rs` reads the state of each stage from the project, so it also holds after a new start and for work done with another assistant:
+  - Brief and Parts are `docs/brief.md` and `docs/parts.md`. An approval is for the exact text that was shown, by its hash. It is kept in Tamra's own folder, where the project's files do not reach.
+  - Schematic and Board need at least one part, because ERC finds nothing wrong with an empty sheet. Tamra runs ERC and DRC again after a turn that changed the design.
+  - Review is the last `design_readiness` in `.thingsvu/journal.jsonl` that covers the schematic, the parts list and the board. It holds as long as the files have the hashes noted there. "Candidate" is not ready.
+  - Manufacturing files count when those that `fab/<name>-checks.json` lists are there and newer than the schematic and the board.
+- Tamra refuses a recorded review and `pcb_fab_package` while something is not saved, because their results are taken for those of the files.
+- The guidance is one markdown file, `crates/tamra/src/agent/guide.md`, given to every provider as `Start.instructions`. It is the same for all conversations, because Claude Code keeps what it was told first.
 - The last stage says that an engineer must review the design before it is ordered.
 - `kicad-ai-mcp` is required for all of this. Without it Tamra says so and offers to install it. The agent can then only read and answer.
 - The full flow needs KiCad 11. With KiCad 10, Tamra shows saved files only, as today.

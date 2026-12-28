@@ -20,6 +20,8 @@ export interface Section<T> {
   snapshot: string | null;
   /** Where to read what the document holds. */
   details: string | null;
+  /** How many parts it has. */
+  parts: number;
   check: Check;
 }
 
@@ -74,7 +76,29 @@ export interface Host {
   /** The conversation whose agent runs. */
   agent: AgentStatus | null;
   /** `id` is another one each time a project is opened. */
-  open: { id: number; path: string; project: Project } | null;
+  open: { id: number; path: string; project: Project; flow: Flow } | null;
+}
+
+/** How far the project is on its way from a brief to manufacturing files. */
+export interface Flow {
+  stages: Stage[];
+  /** What KiCad lacks for the whole way. */
+  missing: string | null;
+}
+
+export interface Stage {
+  id: Paper | 'schematic' | 'board' | 'review' | 'files';
+  state: 'open' | 'waiting' | 'running' | 'bad' | 'outdated' | 'done';
+  why: string;
+}
+
+/** A text that the user approves. */
+export type Paper = 'brief' | 'parts';
+
+export interface PaperText {
+  text: string;
+  /** Names exactly this text. */
+  hash: string;
 }
 
 /** What the user chose. */
@@ -331,6 +355,15 @@ export const quit = async (stop = false) => {
 
 /** Asks for KiCad's check of a document. How it goes comes with the project. */
 export const runCheck = (document: 'schematic' | 'board') => start(`checks/${document}`);
+
+export async function readPaper(paper: Paper): Promise<PaperText> {
+  const response = await fetch(`/api/v1/flow/${paper}`);
+  if (!response.ok) throw new Error(await reason(response));
+  return (await response.json()) as PaperText;
+}
+
+/** Approves the text of this hash. Without one, takes the approval back. */
+export const approvePaper = (paper: Paper, hash: string | null) => send(`flow/${paper}`, { hash });
 
 /** Asks for the board in 3D. How it goes comes with the project. */
 export const makeScene = () => start('scene');
