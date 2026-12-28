@@ -12,6 +12,8 @@
 [![Written in Rust](https://img.shields.io/badge/written_in-Rust-b8622f?logo=rust)](https://www.rust-lang.org)
 [![KiCad 11 recommended](https://img.shields.io/badge/KiCad-11_recommended-314cb0?logo=kicad)](https://www.kicad.org)
 
+<img src="https://raw.githubusercontent.com/bkrajendra/Tamra/main/docs/product.webp" alt="One board in Tamra, shown as its schematic, its PCB layers and a realistic 3D view" width="100%">
+
 </div>
 
 Tamra shows a KiCad project in your browser. It runs on your own machine, never changes the project you open, and does not need the KiCad windows to be open.
