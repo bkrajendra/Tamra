@@ -165,7 +165,10 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 
 - Tamra runs the program that the user installed, unmodified. It does not use the Agent SDK, which needs Node.js or Python and starts the same program.
 - It starts closed: `--setting-sources user` and `--strict-mcp-config`, with only the servers that Tamra names. Without these, `claude -p` runs hooks from the project folder's `.claude/settings.json` without a question, so a downloaded KiCad project could run code.
+- The user's own settings still load, because sign-in and proxies can depend on them. They may allow tools without asking. Tamra therefore passes `--settings` with `ask` rules for the shell, file writes and its MCP servers. In a test with a file write, such a rule won over the user's `allow`.
 - `--restricted`, which removes the shell, suits the access level "Look".
+- Without rules, Claude Code asks for every tool of `kicad-ai-mcp`, also those that only read. Tamra answers by its access table, as for Codex.
+- A program started from the Dock or a desktop icon does not get the user's full search path. Tamra uses `fetch::command`'s search path, which must include `~/.local/bin`, where Claude Code installs itself.
 - Approvals come over `--permission-prompt-tool stdio`. The command reference describes that flag with an MCP tool as its value. If `stdio` goes away, Tamra offers such a tool itself.
 
 ### 5.2 Codex
@@ -401,7 +404,9 @@ Chat has its own column that can be resized and hidden. In a narrow window, one 
 - The program gets the user's environment, because sign-in and proxies depend on it. It is never logged.
 - stdout is the protocol. stderr is for diagnostics, limited in size.
 - Lines, events, queues and stored history have limits. A line that is too long ends the turn with an error, not the viewer.
-- Stopping covers the whole process tree: a job object on Windows, a process group elsewhere. On Windows, `claude.cmd` and `codex.cmd` are wrappers, and stopping only the wrapper can leave the program running. Tamra follows the process that it started, and never closes a terminal window's own process, which may be Windows Terminal.
+- Stopping goes in steps: an interrupt, then a normal stop, and a forced stop only if the program does not answer. Claude Code runs shell commands in process groups of their own, so a forced stop of its group leaves them running. Before a forced stop, Tamra notes every descendant and ends those too. Closing the program's stdin does not stop a running command.
+- After an interrupt, Claude Code reports the turn as `error_during_execution`. Tamra shows that as interrupted, not failed.
+- A forced stop covers the whole process tree: a job object on Windows, a process group elsewhere. On Windows, `claude.cmd` and `codex.cmd` are wrappers, and stopping only the wrapper can leave the program running. Tamra follows the process that it started, and never closes a terminal window's own process, which may be Windows Terminal.
 - Changes in a headless KiCad session are lost if its process ends before `sch_save` or `pcb_save`. Tamra knows about them from the bridge and warns before it ends a conversation, quits or opens another project.
 - A page that closes does not stop a turn. When Tamra quits, it ends its programs.
 
