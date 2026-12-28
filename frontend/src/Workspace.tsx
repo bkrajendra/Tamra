@@ -1,5 +1,6 @@
 import { Box as BoxIcon, CircleAlert, CircleCheck, CircleDashed, Cpu, File, Search, Spline, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { AgentStatus } from './agent';
 import type { Projects } from './App';
 import { ActivityList } from './ActivityList';
 import {
@@ -18,6 +19,7 @@ import {
 } from './api';
 import { BoardScene } from './BoardScene';
 import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
+import { Chat, savedChatWidth } from './Chat';
 import { Checks, FindingMarks, placesOf, verdict } from './Checks';
 import { savedToolsShown, saveToolsShown, type Controls, type Tool } from './controls';
 import { mm } from './facts';
@@ -116,6 +118,9 @@ const sheetKey = (id: string) => `sheet:${id}`;
 
 const wide = (px: number) => window.matchMedia(`(min-width: ${px}px)`).matches;
 
+/** Below this width, the side panel and the chat take turns. */
+const ROOM_FOR_BOTH = 1400;
+
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement && target.closest('input:not([type=checkbox], [type=range]), textarea, dialog') !== null;
 
@@ -128,9 +133,12 @@ interface Props {
   onAbout: () => void;
   error: string | null;
   projects: Projects;
+  /** Whether the user wants the chat. */
+  chat?: boolean;
+  agent?: AgentStatus | null;
 }
 
-export function Workspace({ project, path, sample = false, tools, onAbout, error, projects }: Props) {
+export function Workspace({ project, path, sample = false, tools, onAbout, error, projects, chat = false, agent = null }: Props) {
   const { schematic, board } = project;
   const [view, setView] = useState<View>(schematic.status.state === 'absent' ? 'board' : 'schematic');
   const [sheetId, setSheetId] = useState<string | null>(null);
@@ -139,7 +147,20 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
   // Until the person changes a layer, the choice follows what KiCad has drawn.
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [showLeft, setShowLeft] = useState(() => wide(701));
-  const [showRight, setShowRight] = useState(() => wide(1001));
+  const [showChat, setShowChat] = useState(() => wide(701));
+  const [chatWidth, setChatWidth] = useState(savedChatWidth);
+  const chatting = chat && showChat;
+  const [showRight, setShowRight] = useState(() => wide(chat ? ROOM_FOR_BOTH : 1001));
+  useEffect(() => {
+    if (!chatting) return;
+    const room = window.matchMedia(`(min-width: ${ROOM_FOR_BOTH}px)`);
+    const fit = () => {
+      if (!room.matches) setShowRight(false);
+    };
+    fit();
+    room.addEventListener('change', fit);
+    return () => room.removeEventListener('change', fit);
+  }, [chatting]);
   const [tab, setTab] = useState<Tab>('details');
   const [filter, setFilter] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>('select');
@@ -271,8 +292,16 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
   else if (view === 'board' && pictures.length === 0) empty = 'Choose a layer to show.';
   const onScreen = view === 'scene' ? project.scene.shown !== null : empty === null;
 
+  const openRight = (shown: boolean) => {
+    setShowRight(shown);
+    if (shown && !wide(ROOM_FOR_BOTH)) setShowChat(false);
+  };
+  const openChat = (shown: boolean) => {
+    setShowChat(shown);
+    if (shown && !wide(ROOM_FOR_BOTH)) setShowRight(false);
+  };
   const openTab = (next: Tab) => {
-    setShowRight(true);
+    openRight(true);
     setTab(next);
   };
   const findPart = () => {
@@ -335,7 +364,7 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
     controls,
     onScreen,
     left: { name: LEFT[view], shown: showLeft, set: setShowLeft },
-    right: { shown: showRight, set: setShowRight },
+    right: { shown: showRight, set: openRight },
     tools: {
       shown: toolsShown,
       set: (next) => {
@@ -379,7 +408,10 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
         ];
 
   return (
-    <div className={['app', showLeft && 'with-left', showRight && 'with-right'].filter(Boolean).join(' ')}>
+    <div
+      className={['app', showLeft && 'with-left', showRight && 'with-right', chatting && 'with-chat'].filter(Boolean).join(' ')}
+      style={{ '--chat': `${chatWidth}px` } as CSSProperties}
+    >
       <Header
         project={project}
         path={path}
@@ -389,10 +421,11 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
         showLeft={showLeft}
         onLeft={() => setShowLeft(!showLeft)}
         showRight={showRight}
-        onRight={() => setShowRight(!showRight)}
+        onRight={() => openRight(!showRight)}
         onView={goToView}
         onFind={findPart}
         onActivity={() => openTab('activity')}
+        chat={chat ? { shown: chatting, waits: agent?.state === 'waiting', set: openChat } : null}
         onHelp={() => setHelp(true)}
       />
 
@@ -610,6 +643,17 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
             {tab === 'activity' && <ActivityList live={project.live} onShow={goToView} />}
           </div>
         </div>
+      )}
+
+      {chatting && (
+        <Chat
+          status={agent}
+          tools={tools}
+          width={chatWidth}
+          onWidth={setChatWidth}
+          onSettings={projects.settings}
+          onClose={() => openChat(false)}
+        />
       )}
 
       <StatusBar

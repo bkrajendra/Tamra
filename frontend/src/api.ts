@@ -1,3 +1,5 @@
+import type { AgentStatus } from './agent';
+
 // The shapes in crates/tamra-core/src/model.rs.
 
 export type Status =
@@ -69,6 +71,8 @@ export interface Host {
   tools: Tools;
   settings: Settings;
   update: NewVersion;
+  /** The conversation whose agent runs. */
+  agent: AgentStatus | null;
   /** `id` is another one each time a project is opened. */
   open: { id: number; path: string; project: Project } | null;
 }
@@ -81,6 +85,8 @@ export interface Settings {
   kicadCli: string | null;
   /** Look for a new version once a day. */
   checkUpdates: boolean;
+  /** Show the chat, which is a preview. */
+  chat: boolean;
 }
 
 /** Tamra's own updates. */
@@ -246,10 +252,14 @@ export async function readDetails<T>(id: string): Promise<T> {
 }
 
 /** Opens another project in place of this one. Fails with the reason, in words. */
-export const openProject = (path: string) => send('open', { path });
+export const openProject = (path: string, stop = false) => send(stopping('open', stop), { path });
+
+/** `stop` also ends the turn of an agent, without which Tamra refuses. */
+const stopping = (what: string, stop: boolean) => (stop ? `${what}?stop=true` : what);
 
 /** What is left out stays as it is. An empty `kicadCli` stands for none. */
-export const changeSettings = (change: Partial<{ setupDone: boolean; kicadCli: string; checkUpdates: boolean }>) => send('settings', change);
+export const changeSettings = (change: Partial<{ setupDone: boolean; kicadCli: string; checkUpdates: boolean; chat: boolean }>) =>
+  send('settings', change);
 
 /** Starts an installation. How it goes comes with the tools. */
 export const installTool = (
@@ -282,7 +292,7 @@ export async function readSample(): Promise<Project> {
   return JSON.parse(await readText('/sample/project.json')) as Project;
 }
 
-export const closeProject = () => fetch('/api/v1/close', { method: 'POST' });
+export const closeProject = (stop = false) => fetch(`/api/v1/${stopping('close', stop)}`, { method: 'POST' });
 
 /** The files of the projects opened last, the newest first. */
 export async function readRecent(): Promise<string[]> {
@@ -303,7 +313,10 @@ async function reason(response: Response): Promise<string> {
 }
 
 /** Ends the program. */
-export const quit = () => start('quit');
+export const quit = async (stop = false) => {
+  const response = await fetch(`/api/v1/${stopping('quit', stop)}`, { method: 'POST' });
+  if (!response.ok) throw new Error(await reason(response));
+};
 
 /** Asks for KiCad's check of a document. How it goes comes with the project. */
 export const runCheck = (document: 'schematic' | 'board') => start(`checks/${document}`);

@@ -1,5 +1,6 @@
 import type { Host } from './api';
 import { Dialog } from './Dialog';
+import { ChatSettings } from './Providers';
 import { ToolList } from './ToolList';
 import { UpdateSettings } from './Updates';
 
@@ -14,6 +15,8 @@ export function SettingsDialog({ host, onClose }: Props) {
       <div className="scroll">
         <h3>Tools</h3>
         <ToolList tools={host.tools} settings={host.settings} />
+        <h3>Chat (preview)</h3>
+        <ChatSettings settings={host.settings} />
         <h3>Updates</h3>
         <UpdateSettings version={host.version} update={host.update} settings={host.settings} />
       </div>

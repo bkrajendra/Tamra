@@ -1,6 +1,6 @@
 # Tamra AI Workspace
 
-**Status:** agreed design, not built yet
+**Status:** agreed design. Steps 0 to 2 are done, and steps 3 and 4 are a preview that is switched on in the settings
 **Target:** Tamra 0.2.0
 **Goal:** Tamra becomes a standalone AI editor for KiCad. A user starts with a new project and a prompt, and ends with a checked schematic, a checked board and its manufacturing files, without leaving Tamra.
 
@@ -90,6 +90,7 @@ flowchart LR
 pub trait Provider: Send + Sync {
     fn info(&self) -> &'static Info; // id, name, install help, sign-in command
     fn detect(&self) -> BoxFuture<'_, Detected>; // program, version, account
+    fn sign_in(&self) -> Option<(PathBuf, &'static [&'static str])>; // program and arguments
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>>;
 }
 
@@ -165,8 +166,8 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 
 - Tamra runs the program that the user installed, unmodified. It does not use the Agent SDK, which needs Node.js or Python and starts the same program.
 - It starts closed: `--setting-sources user` and `--strict-mcp-config`, with only the servers that Tamra names. Without these, `claude -p` runs hooks from the project folder's `.claude/settings.json` without a question, so a downloaded KiCad project could run code.
-- The user's own settings still load, because sign-in and proxies can depend on them. They may allow tools without asking. Tamra therefore passes `--settings` with `ask` rules for the shell, file writes and its MCP servers. In a test with a file write, such a rule won over the user's `allow`.
-- `--restricted`, which removes the shell, suits the access level "Look".
+- The user's own settings still load, because sign-in and proxies can depend on them. They may allow tools without asking. Tamra therefore passes `--settings` with `ask` rules for every tool that the agent gets, also those that read, and for its MCP servers. Such a rule wins over the user's `allow`, which `tests/live/claude.mjs` checks for a file write, the shell, a read outside the project and an MCP tool.
+- `--tools` names the tools it gets: only those that read for "Look", and the shell, file writes and the web for "Ask". Those that go on after a turn, such as agents in the background, are left out. So is the tool that asks the user questions, until Tamra can show them. The agent asks in its answer instead.
 - Without rules, Claude Code asks for every tool of `kicad-ai-mcp`, also those that only read. Tamra answers by its access table, as for Codex.
 - A program started from the Dock or a desktop icon does not get the user's full search path. `fetch::command` already adds `~/.local/bin`, where Claude Code was found on the Mac.
 - Approvals come over `--permission-prompt-tool stdio`. The command reference describes that flag with an MCP tool as its value. If `stdio` goes away, Tamra offers such a tool itself.
@@ -181,13 +182,13 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 
 ### 5.3 Versions
 
-A version that was not tested still runs, with the notice "not tested with this version". Recorded conversations in the tests show what changed when a provider breaks.
+A version that was not tested still runs, with a notice. Claude Code changes every few days, so the notice comes only outside the range that the adapter was made for, now 2.1.337 up to 2.2. Recorded conversations in the tests show what changed when a provider breaks.
 
 ## 6. Accounts
 
 ### 6.1 First-time setup
 
-Settings, and the first-run screen, show one card for each provider:
+Settings, and the chat while no provider is ready, show one card for each provider. The first-run screen follows when the chat is no preview any more.
 
 1. **Find.** Not installed, signed out or ready, with the version. A missing program gets a link to its official installation page.
 2. **Sign in.** The button opens a separate terminal window that runs the provider's own sign-in command. The rest happens between the user, that program and the provider's website.
@@ -263,9 +264,9 @@ An ended conversation can be resumed if the provider can.
 | `text` | A piece of an answer |
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
 | `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10 |
-| `question` | The agent asks the user something with choices. Comes with the first provider that does |
+| `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
-| `usage` | Only what the provider reports. Comes with the first provider that does |
+| `usage` | Only what the provider reports. Not built yet |
 | `notice` | A warning for the user, such as an untested version |
 | `ended` | The program stopped, and why |
 
