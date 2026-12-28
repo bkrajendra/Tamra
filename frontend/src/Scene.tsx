@@ -280,7 +280,7 @@ export default function Scene({ asset, look, controls, onSettled }: Props) {
   }, [on, asset]);
   return (
     <div className="scene">
-      <div ref={frame} className="stage" role="img" aria-label="Board in 3D" />
+      <div ref={frame} className="scene-view" role="img" aria-label="Board in 3D" />
       {problem && (
         <p className="message" role="alert">
           <span className="card">{problem}</span>

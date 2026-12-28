@@ -999,12 +999,12 @@ main.message {
 
 /* On an update the last scene stays until the new one is there, so a problem's words lie over it. */
 .scene,
-.stage {
+.scene-view {
   position: absolute;
   inset: 0;
 }
 
-.stage canvas {
+.scene-view canvas {
   display: block;
   cursor: grab;
 }
