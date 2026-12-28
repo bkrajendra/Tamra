@@ -5,15 +5,13 @@
 //! A [`Provider`] starts one program and translates its messages. The [`Manager`] decides what the
 //! program may do, keeps the conversations and tells the pages.
 
-// The only provider so far is the one for tests, which a release does not have.
-#![cfg_attr(not(debug_assertions), allow(dead_code))]
-
 mod api;
 mod manager;
 mod policy;
 mod process;
 mod providers;
 mod store;
+mod terminal;
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -24,6 +22,7 @@ use tokio::sync::mpsc;
 
 pub use api::routes;
 pub use manager::{Manager, Status, Use};
+pub use policy::{KICAD, PARTS};
 #[cfg(debug_assertions)]
 pub use providers::fake::program as fake_program;
 pub use store::Store;
@@ -37,14 +36,21 @@ pub trait Provider: Send + Sync {
     fn info(&self) -> &'static Info;
     /// Looks for the program and asks it who is signed in.
     fn detect(&self) -> BoxFuture<'_, Detected>;
+    /// The program and the arguments with which it signs the user in, if it is installed.
+    fn sign_in(&self) -> Option<(PathBuf, &'static [&'static str])>;
     /// Starts the program. Dropping the future stops it again.
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>>;
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Info {
     pub id: &'static str,
     pub name: &'static str,
+    /// Where its makers tell how to install it.
+    pub home: &'static str,
+    /// The command that signs in, for people who type it themselves.
+    pub sign_in: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,13 +65,10 @@ pub struct Detected {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Readiness {
-    #[allow(dead_code)]
     Missing,
-    #[allow(dead_code)]
     SignedOut,
     Ready,
     /// The program did not tell. The user may still try.
-    #[allow(dead_code)]
     Unknown,
 }
 
@@ -75,6 +78,21 @@ pub struct Start {
     /// The provider's own id of a conversation to go on with.
     pub resume: Option<String>,
     pub model: Option<String>,
+    pub access: Access,
+    /// The only MCP servers that it may use, where the program lets Tamra choose.
+    pub servers: Vec<Server>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Server {
+    pub name: &'static str,
+    pub at: At,
+}
+
+#[derive(Debug, Clone)]
+pub enum At {
+    Program(PathBuf),
+    Address(String),
 }
 
 /// What the agent may do. The spec's third level, "Edit", needs checkpoints and comes with them.

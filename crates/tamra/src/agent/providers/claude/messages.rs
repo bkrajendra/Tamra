@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The messages of `claude -p` with `stream-json` in both directions, and what they mean for Tamra.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::super::super::{Answer, Command, Event, Finish, Kind, Tool};
+
+/// The first version that was tried, and the first that may differ. Claude Code updates itself every
+/// few days, so a notice about each new one would only be noise.
+const TESTED: std::ops::Range<[u32; 3]> = [2, 1, 337]..[2, 2, 0];
+
+#[derive(Debug, PartialEq)]
+pub enum Out {
+    Event(Event),
+    /// For the program.
+    Reply(Value),
+}
+
+/// Remembers what it takes to understand the next message.
+#[derive(Default)]
+pub struct Reader {
+    /// The provider's id of the conversation, once it is known.
+    native: Option<String>,
+    /// The message that is being streamed. It comes once more as a whole.
+    streaming: String,
+    /// What each tool that waits for an answer would get.
+    inputs: HashMap<String, Value>,
+    interrupts: u32,
+}
+
+impl Reader {
+    /// The message for an order, if there is still something to say.
+    pub fn order(&mut self, order: Command) -> Option<Value> {
+        Some(match order {
+            Command::Prompt(text) => json!({ "type": "user", "message": { "role": "user", "content": text } }),
+            Command::Interrupt => {
+                self.interrupts += 1;
+                json!({
+                    "type": "control_request",
+                    "request_id": format!("interrupt-{}", self.interrupts),
+                    "request": { "subtype": "interrupt" },
+                })
+            }
+            Command::Answer { request, answer } => {
+                let input = self.inputs.remove(&request)?;
+                let response = match answer {
+                    Answer::Allow => json!({ "behavior": "allow", "updatedInput": input }),
+                    Answer::Deny(why) => json!({ "behavior": "deny", "message": why }),
+                };
+                json!({
+                    "type": "control_response",
+                    "response": { "subtype": "success", "request_id": request, "response": response },
+                })
+            }
+        })
+    }
+
+    pub fn read(&mut self, message: Value) -> Vec<Out> {
+        let events = match text(&message, "type") {
+            "system" if text(&message, "subtype") == "init" => self.started(&message),
+            "stream_event" => self.streamed(&message["event"]).into_iter().collect(),
+            "assistant" => self.said(&message),
+            "user" => results(&message["message"]["content"]),
+            "control_request" => return self.asked(&message),
+            "control_cancel_request" => {
+                let request = text(&message, "request_id").to_owned();
+                let known = self.inputs.remove(&request).is_some();
+                known
+                    .then_some(Event::ApprovalWithdrawn { request })
+                    .into_iter()
+                    .collect()
+            }
+            "result" => vec![finished(&message)],
+            "system" | "control_response" | "rate_limit_event" => vec![],
+            kind => {
+                tracing::info!(kind, "a message of Claude Code was skipped");
+                vec![]
+            }
+        };
+        events.into_iter().map(Out::Event).collect()
+    }
+
+    /// Comes at the start of every turn.
+    fn started(&mut self, message: &Value) -> Vec<Event> {
+        let native = text(message, "session_id");
+        if self.native.as_deref() == Some(native) {
+            return vec![];
+        }
+        let first = self.native.replace(native.to_owned()).is_none();
+        let account = match text(message, "apiKeySource") {
+            // It does not say more about a user who signed in.
+            "" | "none" => None,
+            source => Some(format!("API key ({source})")),
+        };
+        let mut events = vec![Event::Started {
+            native: native.to_owned(),
+            model: message["model"].as_str().map(str::to_owned),
+            account,
+        }];
+        if first {
+            let version = text(message, "claude_code_version");
+            if !is_tested(version) {
+                let text = format!("Tamra was not tested with Claude Code {version}. Most things should work.");
+                events.push(Event::Notice { text });
+            }
+            let servers = message["mcp_servers"].as_array().into_iter().flatten();
+            for server in servers.filter(|s| s["status"] == "failed") {
+                let text = format!("Claude Code could not start {}.", text(server, "name"));
+                events.push(Event::Notice { text });
+            }
+        }
+        events
+    }
+
+    fn streamed(&mut self, event: &Value) -> Option<Event> {
+        match text(event, "type") {
+            "message_start" => {
+                self.streaming = text(&event["message"], "id").to_owned();
+                None
+            }
+            "content_block_delta" if event["delta"]["type"] == "text_delta" => Some(Event::Text {
+                message: format!("{}-{}", self.streaming, event["index"]),
+                text: text(&event["delta"], "text").to_owned(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// A part of an answer as a whole. Its text was streamed before.
+    fn said(&self, message: &Value) -> Vec<Event> {
+        // One that Claude Code made up about an error, which the result names too.
+        if message.get("error").is_some_and(|e| !e.is_null()) {
+            return vec![];
+        }
+        let id = text(&message["message"], "id");
+        let blocks = message["message"]["content"].as_array().into_iter().flatten();
+        let events = blocks.filter_map(|block| match text(block, "type") {
+            "text" if id != self.streaming => Some(Event::Text {
+                message: format!("{id}-{}", text(message, "uuid")),
+                text: text(block, "text").to_owned(),
+            }),
+            "tool_use" => Some(Event::ToolStarted {
+                call: text(block, "id").to_owned(),
+                tool: tool(text(block, "name"), &block["input"]),
+            }),
+            _ => None,
+        });
+        events.collect()
+    }
+
+    fn asked(&mut self, message: &Value) -> Vec<Out> {
+        let request = text(message, "request_id").to_owned();
+        let asked = &message["request"];
+        let subtype = text(asked, "subtype");
+        if subtype != "can_use_tool" {
+            tracing::info!(subtype, "a request of Claude Code was refused");
+            return vec![Out::Reply(json!({
+                "type": "control_response",
+                "response": { "subtype": "error", "request_id": request, "error": "Tamra does not know this request." },
+            }))];
+        }
+        self.inputs.insert(request.clone(), asked["input"].clone());
+        let tool = tool(text(asked, "tool_name"), &asked["input"]);
+        vec![Out::Event(Event::ApprovalWanted { request, tool })]
+    }
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn is_tested(version: &str) -> bool {
+    let mut parts = version.split('.').map(|n| n.parse().unwrap_or(0));
+    let version = [(); 3].map(|()| parts.next().unwrap_or(0));
+    TESTED.contains(&version)
+}
+
+fn tool(name: &str, input: &Value) -> Tool {
+    let file = |key: &str| input.get(key).and_then(Value::as_str).map(PathBuf::from);
+    let (kind, files) = match name {
+        "Read" => (Kind::Read, file("file_path").into_iter().collect()),
+        "Glob" | "Grep" => (Kind::Read, searched(name, input)),
+        "Write" | "Edit" => (Kind::Write, file("file_path").into_iter().collect()),
+        "NotebookEdit" => (Kind::Write, file("notebook_path").into_iter().collect()),
+        "Bash" | "PowerShell" => (Kind::Shell, vec![]),
+        _ => match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+            Some((server, name)) => {
+                return Tool {
+                    kind: Kind::Mcp(server.to_owned()),
+                    name: name.to_owned(),
+                    files: vec![],
+                    input: input.clone(),
+                }
+            }
+            None => (Kind::Other, vec![]),
+        },
+    };
+    Tool {
+        kind,
+        name: name.to_owned(),
+        files,
+        input: input.clone(),
+    }
+}
+
+/// Where a search looks: the project, unless it names another place, which its pattern can do too.
+fn searched(name: &str, input: &Value) -> Vec<PathBuf> {
+    let place = input.get("path").and_then(Value::as_str).unwrap_or(".");
+    let pattern = text(input, if name == "Glob" { "pattern" } else { "glob" });
+    let leads_out = Path::new(pattern).has_root() || pattern.contains("..") || pattern.contains(':');
+    let mut places = vec![PathBuf::from(place)];
+    places.extend(leads_out.then(|| PathBuf::from(pattern)));
+    places
+}
+
+fn results(content: &Value) -> Vec<Event> {
+    let blocks = content.as_array().into_iter().flatten();
+    let results = blocks.filter(|block| block["type"] == "tool_result");
+    let events = results.map(|result| Event::ToolFinished {
+        call: text(result, "tool_use_id").to_owned(),
+        ok: result["is_error"] != true,
+        output: match &result["content"] {
+            Value::String(text) => text.clone(),
+            Value::Array(parts) => {
+                let parts = parts.iter().map(|part| match text(part, "type") {
+                    "text" => text(part, "text").to_owned(),
+                    kind => format!("[{kind}]"),
+                });
+                parts.collect::<Vec<_>>().join("\n")
+            }
+            _ => String::new(),
+        },
+    });
+    events.collect()
+}
+
+fn finished(message: &Value) -> Event {
+    if message["is_error"] != true {
+        return Event::TurnFinished {
+            result: Finish::Done,
+            reason: None,
+        };
+    }
+    let said = text(message, "result");
+    let errors = message["errors"].as_array().into_iter().flatten();
+    let errors: Vec<_> = errors.filter_map(Value::as_str).collect();
+    let reason = if message["startup_failure_reason"] == "resume_target_not_found" {
+        "Claude Code does not have this conversation any more. Start a new one.".to_owned()
+    } else if message["api_error"] == "no_credential" {
+        "Claude Code is not signed in. Sign in under Settings, then ask again.".to_owned()
+    } else if said.is_empty() {
+        errors.join("\n")
+    } else {
+        said.to_owned()
+    };
+    Event::TurnFinished {
+        result: Finish::Failed,
+        reason: Some(reason).filter(|r| !r.is_empty()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A conversation with Claude Code 2.1.358 and a model that was played by a script. Fields that
+    /// Tamra does not read were cut.
+    const RECORDED: &str = include_str!("recorded.jsonl");
+
+    fn read(reader: &mut Reader, lines: &str) -> Vec<Out> {
+        let lines = lines.lines().map(|l| serde_json::from_str(l).unwrap());
+        lines.flat_map(|message| reader.read(message)).collect()
+    }
+
+    /// In short: words are joined, and calls and requests go by the tool's name.
+    fn told(out: &[Out]) -> Vec<String> {
+        let mut told: Vec<(String, String)> = vec![];
+        for out in out {
+            let Out::Event(event) = out else {
+                panic!("no reply is wanted")
+            };
+            let (key, text) = match event {
+                Event::Started { account, .. } => (String::new(), format!("started with {account:?}")),
+                Event::Text { message, text } => (message.clone(), text.clone()),
+                Event::ToolStarted { tool, .. } => (String::new(), format!("starts {:?} {}", tool.kind, tool.name)),
+                Event::ToolFinished { ok, output, .. } => (String::new(), format!("{ok}: {output}")),
+                Event::ApprovalWanted { tool, .. } => (String::new(), format!("asks for {}", tool.name)),
+                Event::ApprovalWithdrawn { .. } => (String::new(), "withdrawn".to_owned()),
+                Event::TurnFinished { result, .. } => (String::new(), format!("{result:?}")),
+                other => (String::new(), format!("{other:?}")),
+            };
+            match told.last_mut() {
+                Some((last, all)) if *last == key && !key.is_empty() => all.push_str(&text),
+                _ => told.push((key, text)),
+            }
+        }
+        told.into_iter().map(|(_, text)| text).collect()
+    }
+
+    #[test]
+    fn understands_a_recorded_conversation() {
+        let told = told(&read(&mut Reader::default(), RECORDED));
+        let expected = [
+            "started with Some(\"API key (ANTHROPIC_API_KEY)\")",
+            // Written, and each text only once.
+            "I will use it.",
+            "starts Write Write",
+            "asks for Write",
+            "true: The file /tmp/rec/proj/a.txt has been updated successfully.",
+            "All done.",
+            "Done",
+            // A tool of kicad-ai-mcp.
+            "I will use it.",
+            "starts Mcp(\"kicad-ai-mcp\") sch_list_symbols",
+            "asks for sch_list_symbols",
+            "true: result of sch_list_symbols",
+            "All done.",
+            "Done",
+            // Interrupted while it waited for the user. The manager knows that it was.
+            "I will use it.",
+            "starts Write Write",
+            "asks for Write",
+            "withdrawn",
+            "false: The user doesn't want to proceed with this tool use.",
+            "Failed",
+        ];
+        assert_eq!(told, expected);
+    }
+
+    #[test]
+    fn answers_a_request_once_and_with_its_input() {
+        let mut reader = Reader::default();
+        let asked = json!({
+            "type": "control_request", "request_id": "r",
+            "request": { "subtype": "can_use_tool", "tool_name": "Write", "input": { "file_path": "a.txt" } },
+        });
+        let answer = |answer| Command::Answer {
+            request: "r".to_owned(),
+            answer,
+        };
+        reader.read(asked.clone());
+        let sent = reader.order(answer(Answer::Allow)).unwrap();
+        assert_eq!(sent["response"]["request_id"], "r");
+        assert_eq!(
+            sent["response"]["response"],
+            json!({ "behavior": "allow", "updatedInput": { "file_path": "a.txt" } })
+        );
+        assert_eq!(reader.order(answer(Answer::Allow)), None);
+        reader.read(asked);
+        let sent = reader.order(answer(Answer::Deny("no".to_owned()))).unwrap();
+        assert_eq!(
+            sent["response"]["response"],
+            json!({ "behavior": "deny", "message": "no" })
+        );
+    }
+
+    #[test]
+    fn refuses_other_requests_and_skips_what_is_new() {
+        let mut reader = Reader::default();
+        let other = json!({ "type": "control_request", "request_id": "h", "request": { "subtype": "elicitation" } });
+        let [Out::Reply(reply)] = &reader.read(other)[..] else {
+            panic!("it waits for an answer")
+        };
+        assert_eq!(reply["response"]["subtype"], "error");
+        assert_eq!(reader.read(json!({ "type": "from_the_future" })), []);
+        assert_eq!(reader.read(json!([1])), []);
+    }
+
+    #[test]
+    fn tells_why_a_turn_failed() {
+        let reason = |message: Value| match finished(&message) {
+            Event::TurnFinished {
+                result: Finish::Failed,
+                reason,
+            } => reason.unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let out = json!({ "is_error": true, "api_error": "no_credential", "result": "Not logged in" });
+        assert!(reason(out).contains("not signed in"));
+        let gone = json!({ "is_error": true, "startup_failure_reason": "resume_target_not_found", "errors": ["x"] });
+        assert!(reason(gone).contains("Start a new one"));
+        assert_eq!(
+            reason(json!({ "is_error": true, "result": "Limit reached" })),
+            "Limit reached"
+        );
+        // Then it is told only once, by the result.
+        let made_up = json!({
+            "type": "assistant", "error": "authentication_failed",
+            "message": { "id": "x", "content": [{ "type": "text", "text": "Not logged in" }] },
+        });
+        assert_eq!(Reader::default().read(made_up), []);
+    }
+
+    #[test]
+    fn knows_where_a_search_looks() {
+        let of = |name, input: Value| tool(name, &input).files;
+        assert_eq!(of("Glob", json!({ "pattern": "**/*.md" })), [Path::new(".")]);
+        assert_eq!(
+            of("Grep", json!({ "pattern": "a..b", "path": "docs" })),
+            [Path::new("docs")]
+        );
+        let out = [Path::new("."), Path::new("../*")];
+        assert_eq!(of("Glob", json!({ "pattern": "../*" })), out);
+        assert_eq!(of("Glob", json!({ "pattern": "/etc/*" })).len(), 2);
+        assert_eq!(of("Glob", json!({ "pattern": "C:/*" })).len(), 2);
+    }
+
+    #[test]
+    fn knows_the_versions_it_was_made_for() {
+        assert!(is_tested("2.1.337") && is_tested("2.1.400"));
+        assert!(!is_tested("2.2.0") && !is_tested("2.0.400") && !is_tested(""));
+    }
+}

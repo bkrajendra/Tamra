@@ -3,11 +3,11 @@
 //   node tests/agent.mjs <a tamra of a debug build>
 // The agent is the fake one that is part of a debug build. What it does is said in the prompts.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { check, follow, is, last, start, texts } from './tamra.mjs';
 
 const built = resolve(process.argv[2]);
 const work = realpathSync(mkdtempSync(join(tmpdir(), 'tamra-agent-test-')));
@@ -24,63 +24,6 @@ const env = {
   TAMRA_TEST_AGENT: '1',
 };
 
-async function start() {
-  const tamra = spawn(built, ['serve', project], { env, stdio: ['ignore', 'ignore', 'pipe'] });
-  const ended = new Promise((done) => tamra.on('exit', done));
-  let log = '';
-  const { origin, port, searchParams } = await new Promise((done, failed) => {
-    tamra.stderr.on('data', (text) => {
-      log += text;
-      const address = /http:\S+token=\S+/.exec(log);
-      if (address) done(new URL(address[0]));
-    });
-    tamra.on('exit', () => failed(new Error(log)));
-  });
-  const cookie = `tamra_${port}=${searchParams.get('token')}`;
-  const ask = async (method, what, body) => {
-    const response = await fetch(`${origin}/api/v1/${what}`, {
-      method,
-      headers: { cookie, connection: 'close', 'content-type': 'application/json' },
-      body: body && JSON.stringify(body),
-    });
-    const text = await response.text();
-    return { status: response.status, body: text && JSON.parse(text) };
-  };
-  return { tamra, ended, origin, cookie, ask, log: () => log };
-}
-
-/** Follows a conversation until an event that `wanted` accepts, and gives all events up to there. */
-async function follow({ origin, cookie, log }, id, after, wanted) {
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(new Error(`it did not happen\n${log()}`)), 40_000);
-  const seen = [];
-  try {
-    const response = await fetch(`${origin}/api/v1/agent/conversations/${id}/events?after=${after}`, { headers: { cookie }, signal: stop.signal });
-    assert.equal(response.status, 200);
-    let text = '';
-    const decoder = new TextDecoder();
-    for await (const part of response.body) {
-      text += decoder.decode(part, { stream: true });
-      const events = text.split('\n\n');
-      text = events.pop();
-      for (const event of events.filter((e) => e.startsWith('data:'))) {
-        seen.push(JSON.parse(event.slice(5)));
-        if (wanted(seen.at(-1))) return seen;
-      }
-    }
-    throw new Error('the events ended');
-  } catch (error) {
-    error.message += `\n${JSON.stringify(seen.slice(-5))}`;
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    stop.abort();
-  }
-}
-
-const is = (type) => (event) => event.type === type;
-const texts = (events) => events.filter(is('text')).map((e) => e.data.text).join('');
-const last = (events) => events.at(-1).sequence;
 let prompts = 0;
 const prompt = (app, id, text) => app.ask('POST', `agent/conversations/${id}/prompts`, { id: `p${++prompts}`, text });
 const create = async (app, access) => {
@@ -101,13 +44,7 @@ async function untilGone(process_, limit) {
     assert.ok(Date.now() - started < limit, `${process_} was left behind`);
   }
 }
-async function check(title, attempt) {
-  const started = Date.now();
-  await attempt();
-  console.log(`${title}: ok, ${((Date.now() - started) / 1000).toFixed(1)} s`);
-}
-
-let app = await start();
+let app = await start(built, project, env);
 try {
   const written = join(project, 'agent.txt');
   const sheet = readFileSync(join(project, 'mixer.kicad_sch'), 'utf8');
@@ -208,7 +145,7 @@ try {
     await follow(app, id, at, is('text'));
     app.tamra.kill('SIGKILL');
     await app.ended;
-    app = await start();
+    app = await start(built, project, env);
     const seen = await follow(app, id, at, is('ended'));
     const finished = seen.find(is('turn-finished'));
     assert.deepEqual([finished.data.result, finished.data.reason], ['failed', 'Tamra ended during this turn.']);

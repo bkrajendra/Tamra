@@ -47,6 +47,10 @@ pub struct Stored {
     pub event: Event,
 }
 
+fn no_folder() -> std::io::Error {
+    std::io::Error::other("the system names no folder for the user's files")
+}
+
 pub fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     since.as_millis() as u64
@@ -82,14 +86,23 @@ impl Store {
         ours.then(|| Some(self.dir.as_ref()?.join(format!("{id}.{kind}"))))?
     }
 
+    /// Where it keeps everything, for the user only.
+    pub fn folder(&self) -> std::io::Result<&Path> {
+        let dir = self.dir.as_deref().ok_or_else(no_folder)?;
+        create_private_dir(dir)?;
+        Ok(dir)
+    }
+
     pub fn get(&self, id: &str) -> Option<Conversation> {
         json::read(&self.file(id, "json")?)
     }
 
     pub fn put(&self, conversation: &Conversation) -> std::io::Result<()> {
-        let nowhere = || std::io::Error::other("the system names no folder for the user's files");
-        create_private_dir(self.dir.as_deref().ok_or_else(nowhere)?)?;
-        json::write(&self.file(&conversation.id, "json").ok_or_else(nowhere)?, conversation)
+        self.folder()?;
+        json::write(
+            &self.file(&conversation.id, "json").ok_or_else(no_folder)?,
+            conversation,
+        )
     }
 
     /// Those of a project, the last used first.

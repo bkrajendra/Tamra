@@ -17,6 +17,8 @@ pub struct Settings {
     pub kicad_cli: Option<PathBuf>,
     /// Look for a new version of Tamra once a day.
     pub check_updates: bool,
+    /// Show the chat, which is not finished.
+    pub chat: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
             setup_done: false,
             kicad_cli: None,
             check_updates: true,
+            chat: false,
         }
     }
 }
@@ -37,6 +40,7 @@ pub struct Change {
     /// Empty for none.
     kicad_cli: Option<String>,
     check_updates: Option<bool>,
+    chat: Option<bool>,
 }
 
 pub struct Kept {
@@ -89,6 +93,9 @@ impl Kept {
             }
             if let Some(check) = change.check_updates {
                 now.check_updates = check;
+            }
+            if let Some(chat) = change.chat {
+                now.chat = chat;
             }
             if let Some(cli) = kicad_cli {
                 now.kicad_cli = cli;
@@ -147,6 +154,7 @@ mod tests {
             setup_done: true,
             kicad_cli: Some(cli),
             check_updates: true,
+            chat: false,
         };
         assert_eq!(again.now(), expected);
         again.change(choose(Path::new(""))).unwrap();

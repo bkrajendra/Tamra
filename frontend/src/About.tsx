@@ -36,7 +36,7 @@ export function About({ version, build, tools, onClose }: Props) {
       </div>
       <div className="scroll">
         <p className="quiet">
-          Tamra (ताम्र) means copper. It shows KiCad projects and never changes them.
+          Tamra (ताम्र) means copper. It shows KiCad projects. Only an assistant that you ask changes them.
         </p>
         <Rows
           rows={[

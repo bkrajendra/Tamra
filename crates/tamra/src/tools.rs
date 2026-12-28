@@ -12,9 +12,11 @@ use serde_json::Value;
 use tamra_kicad::{Freerouting, KicadInstall, Search};
 use tokio::sync::{watch, Mutex};
 
+use crate::agent::{At, Server, KICAD, PARTS};
 use crate::install::{self, Tool, Wanted};
 use crate::json;
 
+const PARTS_ADDRESS: &str = "https://pcbparts.dev/mcp";
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// How much of what an installer writes is kept.
 const LOG_LINES: usize = 200;
@@ -185,6 +187,26 @@ impl Tools {
     /// The KiCad to use, now and after every check.
     pub fn kicad(&self) -> watch::Receiver<Option<Arc<Search>>> {
         self.kicad.subscribe()
+    }
+
+    /// What an agent that Tamra runs gets to work with.
+    pub fn servers(&self) -> Vec<Server> {
+        let view = self.view.borrow();
+        let mut servers = vec![];
+        if let Found::Ready { path: Some(path), .. } = &view.kicad_ai {
+            servers.push(Server {
+                name: KICAD,
+                at: At::Program(path.into()),
+            });
+        }
+        // Only where the user chose it, because it gets to know what the agent looks for.
+        if matches!(view.pcbparts, Found::Ready { .. }) {
+            servers.push(Server {
+                name: PARTS,
+                at: At::Address(PARTS_ADDRESS.to_owned()),
+            });
+        }
+        servers
     }
 
     /// Looks for all of them. Each is known as soon as it has answered; until then, what was known
@@ -362,7 +384,7 @@ async fn kicad_ai(candidates: &[PathBuf]) -> Found {
 }
 
 /// Asks with `--version`, which answers "name version" on either stream.
-async fn version_of(program: &Path) -> Result<String, String> {
+pub async fn version_of(program: &Path) -> Result<String, String> {
     let mut command = tamra_kicad::command(program);
     command.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
     let out = tokio::time::timeout(ANSWER_LIMIT, command.output())

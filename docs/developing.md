@@ -20,6 +20,8 @@ node tests/agent.mjs target/debug/tamra
 
 The second one lets Tamra update itself from a release made on the spot, and go back from a broken one. The third one has conversations with a fake agent, which only a debug build has. With `TAMRA_TEST_AGENT=1` set, such a build offers it in the API too, and does what the words in a prompt say: see `crates/tamra/src/agent/providers/fake.rs`.
 
+`node tests/live/claude.mjs target/debug/tamra` has conversations with the Claude Code on your machine, on Linux or macOS. The script plays the model, so it needs no account and costs nothing. Run it after changing `providers/claude`, and with a new version of Claude Code.
+
 `tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, `tests/live/checks.py` compares ERC and DRC with KiCad's own run, and `tests/live/scene.py` the board in 3D. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
 
 `scripts/sample.mjs` records the sample board again, for when the data that the page reads changes.

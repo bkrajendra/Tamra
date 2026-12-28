@@ -26,11 +26,15 @@ interface Props {
   onFind: () => void;
   onActivity: () => void;
   onHelp: () => void;
+  /** Missing where there is none. */
+  chat: { shown: boolean; waits: boolean; set: (shown: boolean) => void } | null;
 }
 
 export function Header(props: Props) {
   const { project, path, projects, view, freshOf, showLeft, showRight } = props;
   const { connection } = project.live;
+  const { chat } = props;
+  const ai = chat ? (chat.waits ? 'The assistant waits for you' : chat.shown ? 'Hide the chat' : 'Show the chat') : CONNECTION[connection];
   return (
     <header>
       <button
@@ -74,13 +78,14 @@ export function Header(props: Props) {
         <button
           type="button"
           className="ai"
-          aria-label={CONNECTION[connection]}
-          title={CONNECTION[connection]}
-          onClick={props.onActivity}
+          aria-label={ai}
+          title={ai}
+          aria-pressed={chat?.shown}
+          onClick={chat ? () => chat.set(!chat.shown) : props.onActivity}
         >
           <Sparkles size={16} aria-hidden="true" />
-          AI
-          <span className="dot" data-state={connection} />
+          {chat?.waits && !chat.shown ? 'Waiting for you' : chat ? 'Chat' : 'AI'}
+          <span className="dot" data-state={chat?.waits ? 'unsaved' : connection} />
         </button>
         <button type="button" className="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={props.onHelp}>
           <CircleQuestionMark size={20} aria-hidden="true" />

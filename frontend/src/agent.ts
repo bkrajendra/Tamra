@@ -1,0 +1,168 @@
+// The shapes in crates/tamra/src/agent, and what a page can ask of it.
+
+/** A program that can be talked to, such as Claude Code. */
+export interface Provider {
+  id: string;
+  name: string;
+  /** Where its makers tell how to install it. */
+  home: string;
+  /** The command that signs in, for people who type it themselves. */
+  signIn: string;
+  state: 'missing' | 'signedOut' | 'ready' | 'unknown';
+  version: string | null;
+  /** The kind, not whose it is. */
+  account: string | null;
+}
+
+/** Read only, or ask before each change. */
+export type Access = 'look' | 'ask';
+
+export type AgentState = 'starting' | 'ready' | 'working' | 'waiting' | 'ended';
+
+/** The conversation whose program runs. */
+export interface AgentStatus {
+  conversation: string;
+  state: AgentState;
+}
+
+export interface Conversation {
+  id: string;
+  provider: string;
+  title: string;
+  access: Access;
+  /** In milliseconds since 1970. */
+  used: number;
+}
+
+export interface Tool {
+  kind: 'read' | 'write' | 'shell' | 'other' | { mcp: string };
+  name: string;
+  files: string[];
+  input: unknown;
+}
+
+export type AgentEvent =
+  | { type: 'started'; data: { native: string; model: string | null; account: string | null } }
+  | { type: 'prompt'; data: { id: string; text: string } }
+  | { type: 'text'; data: { message: string; text: string } }
+  | { type: 'tool-started'; data: { call: string; tool: Tool } }
+  | { type: 'tool-finished'; data: { call: string; ok: boolean; output: string } }
+  | { type: 'approval-wanted'; data: { request: string; tool: Tool } }
+  | { type: 'approval-withdrawn'; data: { request: string } }
+  | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
+  | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
+  | { type: 'notice'; data: { text: string } }
+  | { type: 'ended'; data: { reason: string | null } };
+
+/** One thing in the conversation as it is shown. */
+export type Item =
+  | { kind: 'prompt'; key: string; text: string }
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'tool'; key: string; tool: Tool; ok: boolean | null; output: string }
+  | { kind: 'approval'; key: string; tool: Tool; state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn' }
+  | { kind: 'note'; key: string; text: string; bad: boolean };
+
+export interface Talk {
+  items: Item[];
+  /** From the last program that said so. */
+  model: string | null;
+  account: string | null;
+}
+
+export const NOTHING_SAID: Talk = { items: [], model: null, account: null };
+
+const change = (items: Item[], key: string, next: (item: Item) => Item) =>
+  items.map((item) => (item.key === key ? next(item) : item));
+
+/** The conversation after one more event. */
+export function after(talk: Talk, sequence: number, event: AgentEvent): Talk {
+  const { items } = talk;
+  const add = (item: Item): Talk => ({ ...talk, items: [...items, item] });
+  const note = (text: string, bad = false) => add({ kind: 'note', key: `n${sequence}`, text, bad });
+  switch (event.type) {
+    case 'started':
+      return { ...talk, model: event.data.model, account: event.data.account };
+    case 'prompt':
+      return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text });
+    case 'text': {
+      const last = items.at(-1);
+      const key = `m${event.data.message}`;
+      if (last?.kind === 'text' && last.key.startsWith(`${key}/`)) {
+        return { ...talk, items: [...items.slice(0, -1), { ...last, text: last.text + event.data.text }] };
+      }
+      return add({ kind: 'text', key: `${key}/${sequence}`, text: event.data.text });
+    }
+    case 'tool-started':
+      return add({ kind: 'tool', key: `c${event.data.call}`, tool: event.data.tool, ok: null, output: '' });
+    case 'tool-finished': {
+      const { call, ok, output } = event.data;
+      return { ...talk, items: change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i)) };
+    }
+    case 'approval-wanted':
+      return add({ kind: 'approval', key: `r${event.data.request}`, tool: event.data.tool, state: 'waiting' });
+    case 'approval-withdrawn':
+    case 'approval-settled': {
+      const state =
+        event.type === 'approval-withdrawn'
+          ? 'withdrawn'
+          : event.data.allowed
+            ? 'allowed'
+            : event.data.by === 'timeout'
+              ? 'expired'
+              : 'denied';
+      return { ...talk, items: change(items, `r${event.data.request}`, (i) => (i.kind === 'approval' ? { ...i, state } : i)) };
+    }
+    case 'turn-finished':
+      if (event.data.result === 'done') return talk;
+      if (event.data.result === 'interrupted') return note('Stopped.');
+      return note(event.data.reason ?? 'This did not work.', true);
+    case 'notice':
+      return note(event.data.text);
+    case 'ended':
+      return talk;
+  }
+}
+
+/** Why Tamra refused something. */
+export class Refused extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function ask<T>(method: 'GET' | 'POST' | 'DELETE', what: string, body?: unknown): Promise<T> {
+  const response = await fetch(`/api/v1/agent/${what}`, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (response.ok) return (text ? JSON.parse(text) : undefined) as T;
+  let refusal: { code?: string; error?: string } = {};
+  try {
+    refusal = JSON.parse(text) as typeof refusal;
+  } catch {
+    // It has no words for it.
+  }
+  throw new Refused(refusal.code ?? '', refusal.error ?? `the server answered ${response.status}`);
+}
+
+const at = (id: string) => `conversations/${encodeURIComponent(id)}`;
+
+export const readProviders = () => ask<Provider[]>('GET', 'providers');
+/** Opens a terminal window on the user's machine. */
+export const signIn = (provider: string) => ask<void>('POST', `providers/${encodeURIComponent(provider)}/sign-in`);
+export const readConversations = () => ask<Conversation[]>('GET', 'conversations');
+export const startConversation = (provider: string, access: Access) =>
+  ask<Conversation>('POST', 'conversations', { provider, access });
+export const deleteConversation = (id: string) => ask<void>('DELETE', at(id));
+/** `prompt` is the page's own id for it, so that nothing is asked twice. */
+export const sendPrompt = (id: string, prompt: string, text: string) =>
+  ask<void>('POST', `${at(id)}/prompts`, { id: prompt, text });
+export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
+export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
+  ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });
+export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;

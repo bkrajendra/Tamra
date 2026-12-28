@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { About } from './About';
 import { changeSettings, closeProject, openProject, quit, readRecent, readSample, type Project } from './api';
 import { OpenProject } from './OpenProject';
+import { Dialog } from './Dialog';
 import { besides } from './paths';
 import { SettingsDialog } from './SettingsDialog';
 import { Setup, Splash } from './Setup';
@@ -31,6 +32,8 @@ export function App() {
   const [stopped, setStopped] = useState(false);
   const [about, setAbout] = useState(false);
   const [settings, setSettings] = useState(false);
+  /** What waits until the user agrees to stop the agent. */
+  const [waiting, setWaiting] = useState<(() => void) | null>(null);
   const [sample, setSample] = useState<Project | null>(null);
   const [introduced, setIntroduced] = useState(false);
   useEffect(() => {
@@ -55,6 +58,25 @@ export function App() {
   if (!open && (TOOLS.some(({ id }) => tools[id].state === 'searching') || (first && !introduced))) {
     return <Splash tools={tools} />;
   }
+  const busy = host.agent !== null && host.agent.state !== 'ready' && host.agent.state !== 'ended';
+  /** Does it at once, or after asking when that would cut an agent's work short. */
+  const ending = (work: (stop: boolean) => void) => (busy ? setWaiting(() => () => work(true)) : work(false));
+  const openIt = (path: string, stop: boolean) => {
+    setOpening(true);
+    setProblem(null);
+    openProject(path, stop)
+      .then(
+        () => {
+          setChoosing(false);
+          setSample(null);
+        },
+        (failure: Error) => {
+          setProblem(failure.message);
+          setChoosing(true);
+        },
+      )
+      .finally(() => setOpening(false));
+  };
   const projects: Projects = {
     recent,
     refresh,
@@ -62,25 +84,10 @@ export function App() {
       setProblem(null);
       setChoosing(true);
     },
-    open: (path) => {
-      setOpening(true);
-      setProblem(null);
-      openProject(path)
-        .then(
-          () => {
-            setChoosing(false);
-            setSample(null);
-          },
-          (failure: Error) => {
-            setProblem(failure.message);
-            setChoosing(true);
-          },
-        )
-        .finally(() => setOpening(false));
-    },
-    close: () => (sample ? setSample(null) : void closeProject().catch(() => {})),
+    open: (path) => ending((stop) => openIt(path, stop)),
+    close: () => (sample ? setSample(null) : ending((stop) => void closeProject(stop).catch(() => {}))),
     settings: () => setSettings(true),
-    quit: () => void quit().then(() => setStopped(true), () => {}),
+    quit: () => ending((stop) => void quit(stop).then(() => setStopped(true), () => {})),
   };
   const near = open?.path ?? recent[0];
   return (
@@ -94,6 +101,8 @@ export function App() {
           onAbout={() => setAbout(true)}
           error={error}
           projects={projects}
+          chat={host.settings.chat}
+          agent={host.agent}
         />
       ) : sample ? (
         <Workspace
@@ -131,6 +140,26 @@ export function App() {
           onOpen={projects.open}
           onClose={() => setChoosing(false)}
         />
+      )}
+      {waiting && (
+        <Dialog title="The assistant is still working" className="sure" onClose={() => setWaiting(null)}>
+          <p>This stops it. What it has changed so far stays as it is.</p>
+          <div className="buttons">
+            <button type="button" className="button" onClick={() => setWaiting(null)}>
+              Let it work
+            </button>
+            <button
+              type="button"
+              className="button main"
+              onClick={() => {
+                setWaiting(null);
+                waiting();
+              }}
+            >
+              Stop it and go on
+            </button>
+          </div>
+        </Dialog>
       )}
     </>
   );
