@@ -4,7 +4,7 @@
 
 # Tamra
 
-**ताम्र, copper. A fast, local viewer for KiCad projects.**
+**ताम्र, copper. A fast, local viewer and AI editor for KiCad projects.**
 
 [![CI](https://github.com/bkrajendra/Tamra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bkrajendra/Tamra/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bkrajendra/Tamra?color=b8622f)](https://github.com/bkrajendra/Tamra/releases)
@@ -14,13 +14,13 @@
 
 </div>
 
-Tamra shows a KiCad project in your browser. It runs on your own machine, never changes the project you open, and does not need the KiCad windows to be open.
+Tamra shows a KiCad project in your browser. It runs on your own machine and does not need the KiCad windows to be open. Viewing never changes a project; an AI assistant changes it only when you ask, and asks before each change unless you allow more.
 
 - **Small.** One program written in Rust, with the web interface inside it. Each download is under 10 MB, and there is no runtime or database to install.
 - **Fast.** Tamra itself starts in well under a second; the first drawings take as long as KiCad needs. After a save, only the sheets and layers that changed are drawn again.
 - **Local.** It listens on your own machine only, behind a key that is new on every start.
 
-This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, highlights parts and nets in both, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. The design is in [docs/spec.md](docs/spec.md). Next comes an AI workspace inside Tamra, described in [docs/ai-workspace-spec.md](docs/ai-workspace-spec.md).
+This is an early version. It shows the schematic sheets and the PCB layers of a project, lists the parts and properties of each, highlights parts and nets in both, and follows what you save in KiCad and what an AI assistant changes through `kicad-ai-mcp`. The design is in [docs/spec.md](docs/spec.md). In its chat you design with your own Claude Code or Codex, from a first prompt to manufacturing files, as described in [docs/ai-workspace-spec.md](docs/ai-workspace-spec.md). An engineer has to review a design before it is ordered.
 
 ## Install
 
@@ -32,7 +32,7 @@ This is an early version. It shows the schematic sheets and the PCB layers of a 
    | macOS | Open `…macos-universal.dmg` and drag Tamra to Applications | Unpack `…macos-universal.tar.gz` and open `Tamra.app` |
    | Linux | `curl -fsSL https://github.com/bkrajendra/Tamra/releases/latest/download/install.sh \| sh` | Unpack `…linux-x64.tar.gz` or `…linux-arm64.tar.gz` and start `tamra` |
 
-2. Start it. Tamra opens in your browser and shows what else is needed. That is only [KiCad](https://www.kicad.org/download/), and KiCad 11 is recommended. Without it you can look at a sample board.
+2. Start it. Tamra opens in your browser and shows what else is needed. To view, that is only [KiCad](https://www.kicad.org/download/), and KiCad 11 is recommended. The chat also needs Claude Code or Codex. Without it you can look at a sample board.
 
 Both kinds update themselves when you agree to it. On Windows, Tamra is not signed yet: choose "More info" and "Run anyway" at the first start.
 

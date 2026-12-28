@@ -4,8 +4,9 @@
 //! Each running program has a task, [`Work`], that alone talks to it. Requests of pages reach the
 //! task as [`Order`]s, and what happens reaches the pages through the conversation's log.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as Shared};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use super::{
     providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Model, Provider, Server, Session,
     Start, Tool, GUIDE,
 };
-use crate::folders::shown;
+use crate::folders::{home, shown};
 use crate::server::new_token;
 
 /// How long an approval waits for the user.
@@ -34,6 +35,8 @@ const END_LIMIT: Duration = Duration::from_secs(20);
 /// The most that is kept and shown of one text in a tool's input or output.
 const LONGEST_TEXT: usize = 32 * 1024;
 const TITLE: usize = 60;
+/// The most of an error that is kept for a report, in characters.
+const LONGEST_PROBLEM: usize = 500;
 
 /// Counts one more use of Tamra until it is dropped. Without any, Tamra ends by itself.
 pub struct Use(watch::Sender<usize>);
@@ -91,6 +94,21 @@ pub struct ProviderView {
     info: &'static Info,
     #[serde(flatten)]
     detected: Detected,
+    /// Where the program is, without the name of the user's folder.
+    program: Option<String>,
+    /// The last error since Tamra started, unless a turn went well after it.
+    problem: Option<String>,
+}
+
+/// The last error of each provider, by its id.
+type Problems = Arc<Shared<HashMap<String, String>>>;
+
+/// For a report that the user may pass on: the user's folder often holds their name.
+fn without_home(text: &str) -> String {
+    match home() {
+        Some(home) if home.parent().is_some() => text.replace(&shown(&home), "~"),
+        _ => text.to_owned(),
+    }
 }
 
 #[derive(Serialize)]
@@ -105,6 +123,7 @@ pub struct Manager {
     store: Arc<Store>,
     uses: watch::Sender<usize>,
     status: watch::Sender<Option<Status>>,
+    problems: Problems,
     /// Held while a program is started or ended, so that there is never a second one.
     live: Mutex<Option<Live>>,
 }
@@ -159,6 +178,7 @@ impl Manager {
             store: Arc::new(store),
             uses,
             status: watch::Sender::new(None),
+            problems: Problems::default(),
             live: Mutex::new(None),
         }
     }
@@ -192,6 +212,7 @@ impl Manager {
     pub async fn providers(&self) -> Vec<ProviderView> {
         let looks = self.providers.iter().map(|provider| {
             let provider = provider.clone();
+            let problem = self.problems.lock().unwrap().get(provider.info().id).cloned();
             tokio::spawn(async move {
                 let found = tokio::time::timeout(DETECT_LIMIT, provider.detect()).await;
                 ProviderView {
@@ -201,6 +222,8 @@ impl Manager {
                         version: None,
                         account: None,
                     }),
+                    program: provider.sign_in().map(|(path, _)| without_home(&shown(&path))),
+                    problem,
                 }
             })
         });
@@ -361,6 +384,7 @@ impl Manager {
             log,
             uses: self.uses.clone(),
             status: self.status.clone(),
+            problems: self.problems.clone(),
             turn: None,
             pending: vec![],
             keep: None,
@@ -491,6 +515,7 @@ struct Work {
     log: Arc<Log>,
     uses: watch::Sender<usize>,
     status: watch::Sender<Option<Status>>,
+    problems: Problems,
     turn: Option<Turn>,
     /// What waits for the user.
     pending: Vec<Pending>,
@@ -622,6 +647,16 @@ impl Work {
         let stopping = self.turn.take().is_some_and(|t| t.stop_by.is_some());
         // Some programs call a turn that was stopped a failed one.
         let result = if stopping { Finish::Interrupted } else { result };
+        let mut problems = self.problems.lock().unwrap();
+        match (result, &reason) {
+            (Finish::Done, _) => drop(problems.remove(&self.conversation.provider)),
+            (Finish::Failed, Some(reason)) => {
+                let short = without_home(reason).chars().take(LONGEST_PROBLEM).collect();
+                problems.insert(self.conversation.provider.clone(), short);
+            }
+            _ => {}
+        }
+        drop(problems);
         self.log.add(Event::TurnFinished { result, reason });
     }
 
@@ -1092,6 +1127,35 @@ mod tests {
         stage.until(None).await;
         stage.prompt("p2").await.unwrap();
         assert_eq!(stage.opened.recv().await.unwrap().0.as_deref(), Some("n"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_error_is_kept_for_a_report_without_the_users_folder() {
+        let mut stage = Stage::new();
+        stage.prompt("p").await.unwrap();
+        let (_, _told, tell) = stage.opened.recv().await.unwrap();
+        let file = home().unwrap().join("broken.json");
+        let failed = Event::TurnFinished {
+            result: Finish::Failed,
+            reason: Some(format!("cannot read {}", file.display())),
+        };
+        tell.send(failed).await.unwrap();
+        stage.until(Some(State::Ready)).await;
+        let problem = stage.manager.providers().await.remove(0).problem.unwrap();
+        assert!(
+            problem.starts_with("cannot read ~") && problem.ends_with("broken.json"),
+            "{problem}"
+        );
+
+        stage.prompt("again").await.unwrap();
+        tell.send(Event::TurnFinished {
+            result: Finish::Done,
+            reason: None,
+        })
+        .await
+        .unwrap();
+        stage.until(Some(State::Ready)).await;
+        assert_eq!(stage.manager.providers().await.remove(0).problem, None);
     }
 
     #[tokio::test(start_paused = true)]

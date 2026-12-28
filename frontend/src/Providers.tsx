@@ -1,7 +1,8 @@
-import { CircleAlert, CircleCheck, CircleDashed, ExternalLink, RefreshCw } from 'lucide-react';
+import { Check, CircleAlert, CircleCheck, CircleDashed, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { readProviders, signIn, type Provider } from './agent';
-import { changeSettings, type Settings } from './api';
+import { changeSettings, type Host } from './api';
+import { stateOf as stateOfTool, TOOLS } from './tools';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -123,7 +124,8 @@ function Item({ provider }: { provider: Provider }) {
 }
 
 /** The part of the settings about the chat. */
-export function ChatSettings({ settings }: { settings: Settings }) {
+export function ChatSettings({ host }: { host: Host }) {
+  const { settings } = host;
   const list = useProviders(settings.chat);
   return (
     <section className="update-settings">
@@ -136,9 +138,57 @@ export function ChatSettings({ settings }: { settings: Settings }) {
         Show the chat beside an open project
       </label>
       <p className="quiet-text">
-        This is a preview. You type in Tamra, and Claude Code or Codex on this computer does the work. It asks before each change.
+        You type in Tamra, and Claude Code or Codex on this computer does the work. It asks before each change unless you allow more. Prompts and what
+        it reads of the project go to the maker of the assistant that you choose.
       </p>
-      {settings.chat && <ProviderList {...list} />}
+      {settings.chat && (
+        <>
+          <ProviderList {...list} />
+          {list.providers && <CopyReport text={reportOf(host, list.providers)} />}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** For a bug report. Holds no prompts, no account names and no address of a project. */
+function reportOf({ version, build, tools }: Host, providers: Provider[]): string {
+  const lines = [`Tamra ${version}${build ? ` (${build.slice(0, 7)})` : ''}`, `Browser: ${navigator.userAgent}`];
+  for (const { id, name } of TOOLS) lines.push(`${name}: ${stateOfTool(id, tools[id])}`);
+  for (const { name, state, version: its, account, program, problem } of providers) {
+    lines.push(`${name}: ${[state, its, account, program].filter(Boolean).join(', ')}`);
+    if (problem) lines.push(`  Last error: ${problem}`);
+  }
+  return lines.join('\n');
+}
+
+function CopyReport({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <details className="report">
+      <summary>Details for a bug report</summary>
+      <pre tabIndex={0}>{text}</pre>
+      <button type="button" className="button" onClick={() => void copy().catch(() => {})}>
+        {copied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+        {copied ? 'Copied' : 'Copy'}
+      </button>
+    </details>
+  );
+}
+
+/** The part of the first start about the assistants. None of them is needed. */
+export function ChatSetup() {
+  const list = useProviders(true);
+  return (
+    <section aria-labelledby="assistants-heading">
+      <h2 id="assistants-heading">AI assistants</h2>
+      <p className="quiet">To design by chat, you need one of these and kicad-ai-mcp. Without them, Tamra shows your designs.</p>
+      <ProviderList {...list} />
     </section>
   );
 }

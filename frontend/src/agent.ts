@@ -12,6 +12,10 @@ export interface Provider {
   version: string | null;
   /** The kind, not whose it is. */
   account: string | null;
+  /** Where it is on this computer. */
+  program: string | null;
+  /** The last error since Tamra started. */
+  problem: string | null;
 }
 
 /** Read only, ask before each change, or change the design alone after a checkpoint. */

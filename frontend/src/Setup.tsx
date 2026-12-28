@@ -1,6 +1,7 @@
 import { Check, LoaderCircle } from 'lucide-react';
 import type { Settings, Tools } from './api';
 import { Logo } from './Logo';
+import { ChatSetup } from './Providers';
 import { ToolList } from './ToolList';
 import { shortVersion, TOOLS } from './tools';
 
@@ -55,6 +56,7 @@ export function Setup({ tools, settings, onDone }: Props) {
           </div>
         </div>
         <ToolList tools={tools} settings={settings} />
+        <ChatSetup />
         <div className="finish">
           <span className="quiet">You can come back to this in the settings.</span>
           <button type="button" className={ready ? 'button main' : 'button'} onClick={onDone}>
