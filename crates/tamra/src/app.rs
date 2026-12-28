@@ -17,7 +17,7 @@ use tokio::sync::watch;
 
 use crate::bridge::{create_private_dir, state_dir};
 
-/// How long Tamra stays when no page shows it.
+/// How long Tamra stays when no page shows it and no agent works.
 pub const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
 const START_LIMIT: Duration = Duration::from_secs(20);
 const PROBE_LIMIT: Duration = Duration::from_secs(2);
@@ -108,7 +108,11 @@ pub fn quit() -> std::io::Result<()> {
         eprintln!("No Tamra runs in the background.");
         return Ok(());
     };
-    address.ask("POST", "quit")?;
+    if address.ask("POST", "quit")? == 409 {
+        return Err(std::io::Error::other(
+            "an agent is still working; stop it first, or wait until it is done",
+        ));
+    }
     let started = Instant::now();
     while Place::take_in(dir.clone())?.is_none() {
         if started.elapsed() > START_LIMIT {
@@ -215,15 +219,15 @@ fn log_file(dir: &Path) -> PathBuf {
     dir.join("tamra.log")
 }
 
-/// Returns once there was no page for as long as `limit`.
-pub async fn unused(mut pages: watch::Receiver<usize>, limit: Duration) {
+/// Returns once there was no page, and no agent at work, for as long as `limit`.
+pub async fn unused(mut uses: watch::Receiver<usize>, limit: Duration) {
     loop {
-        if pages.wait_for(|n| *n == 0).await.is_err() {
+        if uses.wait_for(|n| *n == 0).await.is_err() {
             return;
         }
         tokio::select! {
             () = tokio::time::sleep(limit) => return,
-            _ = pages.wait_for(|n| *n > 0) => {}
+            _ = uses.wait_for(|n| *n > 0) => {}
         }
     }
 }

@@ -1,0 +1,995 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Runs the conversation that is being worked on: one at a time, because one project is open.
+//!
+//! Each running program has a task, [`Work`], that alone talks to it. Requests of pages reach the
+//! task as [`Order`]s, and what happens reaches the pages through the conversation's log.
+
+use std::fs::File;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use super::policy::{decide, Verdict};
+use super::store::{now, Conversation, Log, Store};
+use super::{providers, Access, Answer, By, Command, Detected, Event, Finish, Info, Provider, Session, Start, Tool};
+use crate::folders::shown;
+use crate::server::new_token;
+
+/// How long an approval waits for the user.
+const APPROVAL_LIMIT: Duration = Duration::from_secs(30 * 60);
+const START_LIMIT: Duration = Duration::from_secs(60);
+const DETECT_LIMIT: Duration = Duration::from_secs(20);
+/// How long a program may take to stop its turn. After that it is ended.
+const INTERRUPT_LIMIT: Duration = Duration::from_secs(10);
+/// How long a program may take to end. It is stopped by force well before that.
+const END_LIMIT: Duration = Duration::from_secs(20);
+/// The most that is kept and shown of one text in a tool's input or output.
+const LONGEST_TEXT: usize = 32 * 1024;
+const TITLE: usize = 60;
+
+/// Counts one more use of Tamra until it is dropped. Without any, Tamra ends by itself.
+pub struct Use(watch::Sender<usize>);
+
+impl Use {
+    pub fn new(uses: &watch::Sender<usize>) -> Self {
+        uses.send_modify(|n| *n += 1);
+        Self(uses.clone())
+    }
+}
+
+impl Drop for Use {
+    fn drop(&mut self) {
+        self.0.send_modify(|n| *n -= 1);
+    }
+}
+
+/// Why a request was not done.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub error: String,
+}
+
+fn refuse<T>(code: &'static str, error: impl Into<String>) -> Result<T, Refusal> {
+    Err(Refusal {
+        code,
+        error: error.into(),
+    })
+}
+
+/// The conversation whose program runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Status {
+    pub conversation: String,
+    pub state: State,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum State {
+    Starting,
+    Ready,
+    Working,
+    /// For the user, to allow something.
+    Waiting,
+    Ended,
+}
+
+#[derive(Serialize)]
+pub struct ProviderView {
+    #[serde(flatten)]
+    info: &'static Info,
+    #[serde(flatten)]
+    detected: Detected,
+}
+
+#[derive(Serialize)]
+pub struct ConversationView {
+    #[serde(flatten)]
+    conversation: Conversation,
+    state: State,
+}
+
+pub struct Manager {
+    providers: Vec<Arc<dyn Provider>>,
+    store: Arc<Store>,
+    uses: watch::Sender<usize>,
+    status: watch::Sender<Option<Status>>,
+    /// Held while a program is started or ended, so that there is never a second one.
+    live: Mutex<Option<Live>>,
+}
+
+struct Live {
+    id: String,
+    orders: mpsc::Sender<Order>,
+    work: JoinHandle<()>,
+}
+
+type Reply = oneshot::Sender<Result<(), Refusal>>;
+
+enum Order {
+    Prompt(Prompt, Reply),
+    Answer(String, Answer, Reply),
+    Interrupt(Reply),
+    End,
+}
+
+#[derive(Clone)]
+pub struct Prompt {
+    /// Made by the page, so that a request that is sent again does nothing.
+    pub id: String,
+    pub text: String,
+}
+
+impl Manager {
+    pub fn new(store: Store, uses: watch::Sender<usize>) -> Self {
+        Self::with(providers::all(), store, uses)
+    }
+
+    fn with(providers: Vec<Arc<dyn Provider>>, store: Store, uses: watch::Sender<usize>) -> Self {
+        Self {
+            providers,
+            store: Arc::new(store),
+            uses,
+            status: watch::Sender::new(None),
+            live: Mutex::new(None),
+        }
+    }
+
+    pub fn status(&self) -> Option<Status> {
+        self.status.borrow().clone()
+    }
+
+    pub fn changes(&self) -> watch::Receiver<Option<Status>> {
+        self.status.subscribe()
+    }
+
+    /// Whether a turn runs, which ending the program would cut short.
+    pub fn is_busy(&self) -> bool {
+        self.status().is_some_and(|s| s.state != State::Ready)
+    }
+
+    pub async fn providers(&self) -> Vec<ProviderView> {
+        let looks = self.providers.iter().map(|provider| {
+            let provider = provider.clone();
+            tokio::spawn(async move {
+                let found = tokio::time::timeout(DETECT_LIMIT, provider.detect()).await;
+                ProviderView {
+                    info: provider.info(),
+                    detected: found.unwrap_or(Detected {
+                        state: super::Readiness::Unknown,
+                        version: None,
+                        account: None,
+                    }),
+                }
+            })
+        });
+        let looks: Vec<_> = looks.collect();
+        let mut views = vec![];
+        for look in looks {
+            views.extend(look.await.ok());
+        }
+        views
+    }
+
+    fn view(&self, conversation: Conversation) -> ConversationView {
+        let running = self.status().filter(|s| s.conversation == conversation.id);
+        ConversationView {
+            state: running.map_or(State::Ended, |s| s.state),
+            conversation,
+        }
+    }
+
+    pub fn list(&self, project: &Path) -> Vec<ConversationView> {
+        let list = self.store.list(project);
+        list.into_iter().map(|c| self.view(c)).collect()
+    }
+
+    /// Makes a conversation. Its program starts with the first prompt.
+    pub fn create(
+        &self,
+        project: &Path,
+        provider: &str,
+        access: Access,
+        model: Option<String>,
+    ) -> Result<ConversationView, Refusal> {
+        self.provider(provider)?;
+        let id = new_token().map_err(|e| Refusal {
+            code: "start-failed",
+            error: e.to_string(),
+        })?;
+        let time = now();
+        let conversation = Conversation {
+            id: id[..32].to_owned(),
+            provider: provider.to_owned(),
+            native: None,
+            dir: project.to_owned(),
+            title: String::new(),
+            access,
+            model,
+            created: time,
+            used: time,
+        };
+        match self.store.put(&conversation) {
+            Ok(()) => Ok(self.view(conversation)),
+            Err(error) => refuse("start-failed", format!("The conversation could not be kept: {error}")),
+        }
+    }
+
+    fn provider(&self, id: &str) -> Result<Arc<dyn Provider>, Refusal> {
+        let found = self.providers.iter().find(|p| p.info().id == id).cloned();
+        found.map_or_else(
+            || refuse("not-installed", format!("This Tamra cannot work with {id}.")),
+            Ok,
+        )
+    }
+
+    fn conversation(&self, project: &Path, id: &str) -> Result<Conversation, Refusal> {
+        match self.store.get(id) {
+            None => refuse("not-found", "There is no such conversation."),
+            Some(c) if c.dir != project => refuse("other-project", "This conversation belongs to another project."),
+            Some(conversation) => Ok(conversation),
+        }
+    }
+
+    /// Everything that happened in a conversation, and what happens next.
+    pub fn log(&self, project: &Path, id: &str) -> Result<Arc<Log>, Refusal> {
+        self.conversation(project, id)?;
+        Ok(self.store.log(id))
+    }
+
+    /// Starts a turn, and the program if it does not run.
+    pub async fn prompt(&self, project: &Path, id: &str, prompt: Prompt) -> Result<(), Refusal> {
+        let mut live = self.live.lock().await;
+        let conversation = self.conversation(project, id)?;
+        let provider = self.provider(&conversation.provider)?;
+        let log = self.store.log(id);
+        if log.has_prompt(&prompt.id) {
+            return Ok(());
+        }
+        if self.is_busy() {
+            return refuse("turn-running", "The agent is still working. Stop it first, or wait.");
+        }
+        if let Some(running) = live.as_ref().filter(|l| l.id == id) {
+            let (reply, answer) = oneshot::channel();
+            let asked = running.ask(Order::Prompt(prompt.clone(), reply), answer).await;
+            // Its program may just have ended, and then a new one takes the prompt.
+            if !asked.as_ref().is_err_and(|refusal| refusal.code == "ended") {
+                return asked;
+            }
+        }
+        if let Some(other) = live.take() {
+            other.end().await;
+        }
+        let Some(hold) = self.store.hold(id) else {
+            return refuse("turn-running", "Another Tamra works on this conversation.");
+        };
+        let (orders, inbox) = mpsc::channel(16);
+        let mut work = Work {
+            start: Start {
+                // Not every program takes the long form that Windows gives for a real path.
+                dir: shown(&conversation.dir).into(),
+                resume: conversation.native.clone(),
+                model: conversation.model.clone(),
+            },
+            conversation,
+            store: self.store.clone(),
+            log,
+            uses: self.uses.clone(),
+            status: self.status.clone(),
+            turn: None,
+            pending: vec![],
+            _hold: hold,
+        };
+        // Before the answer, so that the next request already finds the turn.
+        work.begin(&prompt, State::Starting);
+        *live = Some(Live {
+            id: id.to_owned(),
+            orders,
+            work: tokio::spawn(work.run(provider, prompt.text, inbox)),
+        });
+        Ok(())
+    }
+
+    pub async fn interrupt(&self, project: &Path, id: &str) -> Result<(), Refusal> {
+        self.conversation(project, id)?;
+        let (reply, answer) = oneshot::channel();
+        self.order(id, Order::Interrupt(reply), answer).await
+    }
+
+    pub async fn answer(&self, project: &Path, id: &str, request: String, given: Answer) -> Result<(), Refusal> {
+        self.conversation(project, id)?;
+        let (reply, answer) = oneshot::channel();
+        self.order(id, Order::Answer(request, given, reply), answer).await
+    }
+
+    async fn order(
+        &self,
+        id: &str,
+        order: Order,
+        answer: oneshot::Receiver<Result<(), Refusal>>,
+    ) -> Result<(), Refusal> {
+        match self.live.lock().await.as_ref().filter(|l| l.id == id) {
+            Some(live) => live.ask(order, answer).await,
+            None => refuse("ended", "The agent does not run any more."),
+        }
+    }
+
+    pub async fn delete(&self, project: &Path, id: &str) -> Result<(), Refusal> {
+        let mut live = self.live.lock().await;
+        self.conversation(project, id)?;
+        if let Some(running) = live.take_if(|l| l.id == id) {
+            running.end().await;
+        }
+        if self.store.hold(id).is_none() {
+            return refuse("turn-running", "Another Tamra works on this conversation.");
+        }
+        let deleted = self.store.delete(id);
+        deleted.or_else(|e| refuse("start-failed", format!("The conversation could not be deleted: {e}")))
+    }
+
+    /// Ends the program, if one runs. Afterwards nothing works on the project.
+    pub async fn end(&self) {
+        if let Some(live) = self.live.lock().await.take() {
+            live.end().await;
+        }
+    }
+}
+
+impl Live {
+    async fn ask(&self, order: Order, answer: oneshot::Receiver<Result<(), Refusal>>) -> Result<(), Refusal> {
+        let gone = || refuse("ended", "The agent does not run any more.");
+        if self.orders.send(order).await.is_err() {
+            return gone();
+        }
+        answer.await.unwrap_or_else(|_| gone())
+    }
+
+    async fn end(self) {
+        let _ = self.orders.send(Order::End).await;
+        let _ = self.work.await;
+    }
+}
+
+struct Turn {
+    /// Keeps Tamra from ending because no page is open.
+    _use: Use,
+    /// When the program is ended if it did not stop by then.
+    stop_by: Option<Instant>,
+}
+
+struct Pending {
+    request: String,
+    until: Instant,
+}
+
+/// One running program.
+struct Work {
+    start: Start,
+    conversation: Conversation,
+    store: Arc<Store>,
+    log: Arc<Log>,
+    uses: watch::Sender<usize>,
+    status: watch::Sender<Option<Status>>,
+    turn: Option<Turn>,
+    /// What waits for the user.
+    pending: Vec<Pending>,
+    /// Keeps other Tamras away.
+    _hold: File,
+}
+
+/// Why the task goes on or ends.
+enum Next {
+    On,
+    End(Option<String>),
+}
+
+impl Work {
+    async fn run(mut self, provider: Arc<dyn Provider>, prompt: String, mut inbox: mpsc::Receiver<Order>) {
+        let start = Start {
+            dir: self.start.dir.clone(),
+            resume: self.start.resume.take(),
+            model: self.start.model.take(),
+        };
+        let reason = match self.open(&*provider, start, &mut inbox).await {
+            Ok(session) => self.talk(session, prompt, &mut inbox).await,
+            Err(reason) => reason,
+        };
+        self.withdraw();
+        if self.turn.is_some() {
+            let stopped = reason.is_none();
+            self.finish(
+                if stopped { Finish::Interrupted } else { Finish::Failed },
+                reason.clone(),
+            );
+        }
+        // First, because who reads that it ended may ask for the next turn at once.
+        self.status.send_replace(None);
+        self.log.add(Event::Ended { reason });
+    }
+
+    /// Starts the program. An error without a reason means that the user stopped it.
+    async fn open(
+        &mut self,
+        provider: &dyn Provider,
+        start: Start,
+        inbox: &mut mpsc::Receiver<Order>,
+    ) -> Result<Session, Option<String>> {
+        let opening = tokio::time::timeout(START_LIMIT, provider.open(start));
+        tokio::pin!(opening);
+        loop {
+            tokio::select! {
+                opened = &mut opening => return match opened {
+                    Ok(opened) => opened.map_err(Some),
+                    Err(_) => Err(Some("The program did not start in time.".to_owned())),
+                },
+                order = inbox.recv() => match order {
+                    None | Some(Order::End) => return Err(None),
+                    Some(Order::Interrupt(reply)) => {
+                        let _ = reply.send(Ok(()));
+                        return Err(None);
+                    }
+                    Some(Order::Prompt(_, reply) | Order::Answer(_, _, reply)) => {
+                        let _ = reply.send(refuse("turn-running", "The agent is still starting."));
+                    }
+                }
+            }
+        }
+    }
+
+    async fn talk(&mut self, session: Session, prompt: String, inbox: &mut mpsc::Receiver<Order>) -> Option<String> {
+        let Session { commands, mut events } = session;
+        let _ = commands.send(Command::Prompt(prompt)).await;
+        self.show();
+        let mut reason = loop {
+            let next = tokio::select! {
+                event = events.recv() => match event {
+                    None => Next::End(Some("The program ended.".to_owned())),
+                    Some(event) => self.happened(event, &mut events, &commands).await,
+                },
+                order = inbox.recv() => self.ordered(order, &commands).await,
+                () = sleep_until(self.deadline()) => self.late(&commands).await,
+            };
+            if let Next::End(reason) = next {
+                break reason;
+            }
+        };
+        // The program ends without commands, and closes `events` once it is gone.
+        drop(commands);
+        let gone = async { while events.recv().await.is_some() {} };
+        if tokio::time::timeout(END_LIMIT, gone).await.is_err() {
+            reason = Some("The program could not be stopped.".to_owned());
+        }
+        reason
+    }
+
+    /// Notes a prompt, which starts a turn.
+    fn begin(&mut self, prompt: &Prompt, state: State) {
+        self.turn = Some(Turn {
+            _use: Use::new(&self.uses),
+            stop_by: None,
+        });
+        if self.conversation.title.is_empty() {
+            let words = prompt.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            self.conversation.title = words.chars().take(TITLE).collect();
+        }
+        self.conversation.used = now();
+        self.keep();
+        self.log.add(Event::Prompt {
+            id: prompt.id.clone(),
+            text: prompt.text.clone(),
+        });
+        self.tell(state);
+    }
+
+    fn finish(&mut self, result: Finish, reason: Option<String>) {
+        self.withdraw();
+        let stopping = self.turn.take().is_some_and(|t| t.stop_by.is_some());
+        // Some programs call a turn that was stopped a failed one.
+        let result = if stopping { Finish::Interrupted } else { result };
+        self.log.add(Event::TurnFinished { result, reason });
+    }
+
+    fn keep(&self) {
+        if let Err(error) = self.store.put(&self.conversation) {
+            tracing::warn!(%error, "could not keep what a conversation is about");
+        }
+    }
+
+    fn tell(&self, state: State) {
+        self.status.send_replace(Some(Status {
+            conversation: self.conversation.id.clone(),
+            state,
+        }));
+    }
+
+    fn show(&self) {
+        self.tell(match (&self.turn, self.pending.is_empty()) {
+            (None, _) => State::Ready,
+            (Some(_), true) => State::Working,
+            (Some(_), false) => State::Waiting,
+        });
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        let stop_by = self.turn.as_ref().and_then(|t| t.stop_by);
+        self.pending.iter().map(|p| p.until).chain(stop_by).min()
+    }
+
+    /// Nothing can be allowed any more.
+    fn withdraw(&mut self) {
+        for Pending { request, .. } in self.pending.drain(..) {
+            self.log.add(Event::ApprovalWithdrawn { request });
+        }
+    }
+
+    async fn happened(
+        &mut self,
+        event: Event,
+        events: &mut mpsc::Receiver<Event>,
+        commands: &mpsc::Sender<Command>,
+    ) -> Next {
+        match event {
+            Event::Ended { reason } => return Next::End(reason),
+            // The manager's own.
+            Event::Prompt { .. } | Event::ApprovalSettled { .. } => {}
+            Event::Started { ref native, .. } => {
+                if self.conversation.native.as_ref() != Some(native) {
+                    self.conversation.native = Some(native.clone());
+                    self.keep();
+                }
+                self.log.add(event);
+            }
+            Event::Text { message, mut text } => {
+                // Joins what is there already, because agents send every word by itself.
+                let mut other = None;
+                while let Ok(next) = events.try_recv() {
+                    match next {
+                        Event::Text { message: m, text: more } if m == message => text.push_str(&more),
+                        next => {
+                            other = Some(next);
+                            break;
+                        }
+                    }
+                }
+                self.log.add(Event::Text { message, text });
+                if let Some(next) = other {
+                    return Box::pin(self.happened(next, events, commands)).await;
+                }
+            }
+            Event::ToolStarted { call, tool } => self.log.add(Event::ToolStarted {
+                call,
+                tool: shortened(tool),
+            }),
+            Event::ToolFinished { call, ok, output } => self.log.add(Event::ToolFinished {
+                call,
+                ok,
+                output: cut(output),
+            }),
+            Event::ApprovalWanted { request, tool } => return self.wanted(request, tool, commands).await,
+            Event::ApprovalWithdrawn { request } => {
+                if self.settle(&request) {
+                    self.log.add(Event::ApprovalWithdrawn { request });
+                    self.show();
+                }
+            }
+            Event::TurnFinished { result, reason } => {
+                if self.turn.is_some() {
+                    self.finish(result, reason);
+                    self.show();
+                }
+            }
+            Event::Notice { .. } => self.log.add(event),
+        }
+        Next::On
+    }
+
+    async fn wanted(&mut self, request: String, tool: Tool, commands: &mpsc::Sender<Command>) -> Next {
+        let stopping = self.turn.as_ref().is_none_or(|t| t.stop_by.is_some());
+        let answer = match decide(self.conversation.access, &self.start.dir, &tool) {
+            _ if stopping => Answer::Deny("The user stopped the turn.".to_owned()),
+            Verdict::Run => Answer::Allow,
+            Verdict::Refuse(why) => Answer::Deny(why.to_owned()),
+            Verdict::Ask => {
+                self.pending.push(Pending {
+                    request: request.clone(),
+                    until: Instant::now() + APPROVAL_LIMIT,
+                });
+                self.log.add(Event::ApprovalWanted {
+                    request,
+                    tool: shortened(tool),
+                });
+                self.show();
+                return Next::On;
+            }
+        };
+        send(commands, Command::Answer { request, answer }).await
+    }
+
+    /// Takes a request off the list. Tells whether it was there.
+    fn settle(&mut self, request: &str) -> bool {
+        let before = self.pending.len();
+        self.pending.retain(|p| p.request != request);
+        self.pending.len() < before
+    }
+
+    async fn ordered(&mut self, order: Option<Order>, commands: &mpsc::Sender<Command>) -> Next {
+        match order {
+            None | Some(Order::End) => Next::End(None),
+            Some(Order::Prompt(prompt, reply)) => {
+                if self.turn.is_some() {
+                    let _ = reply.send(refuse("turn-running", "The agent is still working."));
+                    return Next::On;
+                }
+                self.begin(&prompt, State::Working);
+                let _ = reply.send(Ok(()));
+                send(commands, Command::Prompt(prompt.text)).await
+            }
+            Some(Order::Interrupt(reply)) => {
+                let _ = reply.send(Ok(()));
+                match &mut self.turn {
+                    Some(turn) if turn.stop_by.is_none() => turn.stop_by = Some(Instant::now() + INTERRUPT_LIMIT),
+                    _ => return Next::On,
+                }
+                self.withdraw();
+                self.show();
+                send(commands, Command::Interrupt).await
+            }
+            Some(Order::Answer(request, answer, reply)) => {
+                if !self.settle(&request) {
+                    let _ = reply.send(refuse("approval-expired", "The agent does not wait for this any more."));
+                    return Next::On;
+                }
+                self.answered(request, answer, By::User, commands, Some(reply)).await
+            }
+        }
+    }
+
+    async fn answered(
+        &mut self,
+        request: String,
+        answer: Answer,
+        by: By,
+        commands: &mpsc::Sender<Command>,
+        reply: Option<Reply>,
+    ) -> Next {
+        self.log.add(Event::ApprovalSettled {
+            request: request.clone(),
+            allowed: answer == Answer::Allow,
+            by,
+        });
+        self.show();
+        if let Some(reply) = reply {
+            let _ = reply.send(Ok(()));
+        }
+        send(commands, Command::Answer { request, answer }).await
+    }
+
+    /// Something took too long.
+    async fn late(&mut self, commands: &mpsc::Sender<Command>) -> Next {
+        let now = Instant::now();
+        if self.turn.as_ref().and_then(|t| t.stop_by).is_some_and(|by| by <= now) {
+            return Next::End(None);
+        }
+        let Some(at) = self.pending.iter().position(|p| p.until <= now) else {
+            return Next::On;
+        };
+        let request = self.pending.remove(at).request;
+        let answer = Answer::Deny("The user did not answer in time.".to_owned());
+        self.answered(request, answer, By::Timeout, commands, None).await
+    }
+}
+
+async fn send(commands: &mpsc::Sender<Command>, command: Command) -> Next {
+    // If the program is gone, its events tell why.
+    let _ = commands.send(command).await;
+    Next::On
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn cut(mut text: String) -> String {
+    if text.len() > LONGEST_TEXT {
+        let end = (0..=LONGEST_TEXT).rev().find(|i| text.is_char_boundary(*i));
+        let left = text.len() - end.unwrap_or_default();
+        text.truncate(end.unwrap_or_default());
+        text.push_str(&format!("\n… {left} more bytes are not shown"));
+    }
+    text
+}
+
+fn shortened(mut tool: Tool) -> Tool {
+    fn walk(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::String(text) => *text = cut(std::mem::take(text)),
+            serde_json::Value::Array(all) => all.iter_mut().for_each(walk),
+            serde_json::Value::Object(all) => all.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut tool.input);
+    tool
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{BoxFuture, Kind, Readiness};
+    use super::*;
+
+    /// A program that the test speaks for.
+    struct Puppet(mpsc::Sender<(Option<String>, mpsc::Receiver<Command>, mpsc::Sender<Event>)>);
+
+    impl Provider for Puppet {
+        fn info(&self) -> &'static Info {
+            &Info {
+                id: "puppet",
+                name: "Puppet",
+            }
+        }
+
+        fn detect(&self) -> BoxFuture<'_, Detected> {
+            Box::pin(async {
+                Detected {
+                    state: Readiness::Ready,
+                    version: None,
+                    account: None,
+                }
+            })
+        }
+
+        fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>> {
+            Box::pin(async move {
+                let ((commands, told), (tell, events)) = (mpsc::channel(8), mpsc::channel(8));
+                self.0
+                    .send((start.resume, told, tell))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(Session { commands, events })
+            })
+        }
+    }
+
+    struct Stage {
+        dir: tempfile::TempDir,
+        manager: Manager,
+        opened: mpsc::Receiver<(Option<String>, mpsc::Receiver<Command>, mpsc::Sender<Event>)>,
+        id: String,
+        uses: watch::Receiver<usize>,
+    }
+
+    impl Stage {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let (to, opened) = mpsc::channel(1);
+            let uses = watch::Sender::new(0);
+            let store = Store::at(Some(dir.path().join("state")));
+            let manager = Manager::with(vec![Arc::new(Puppet(to))], store, uses.clone());
+            let made = manager.create(dir.path(), "puppet", Access::Ask, None);
+            let id = made.ok().unwrap().conversation.id;
+            Self {
+                dir,
+                manager,
+                opened,
+                id,
+                uses: uses.subscribe(),
+            }
+        }
+
+        async fn prompt(&self, id: &str) -> Result<(), Refusal> {
+            let prompt = Prompt {
+                id: id.into(),
+                text: format!("do {id}"),
+            };
+            self.manager.prompt(self.dir.path(), &self.id, prompt).await
+        }
+
+        async fn answer(&self, request: &str, answer: Answer) -> Result<(), Refusal> {
+            let project = self.dir.path();
+            self.manager.answer(project, &self.id, request.into(), answer).await
+        }
+
+        async fn until(&self, state: Option<State>) {
+            let mut changes = self.manager.changes();
+            let reached = changes.wait_for(|s| s.as_ref().map(|s| s.state) == state);
+            tokio::time::timeout(Duration::from_secs(3600), reached)
+                .await
+                .expect("the state is not reached")
+                .unwrap();
+        }
+
+        /// What was noted, in short.
+        fn noted(&self) -> Vec<String> {
+            let log = self.manager.log(self.dir.path(), &self.id).unwrap();
+            let events = log.after(0).unwrap().events;
+            let short = events.iter().map(|e| match &e.event {
+                Event::Text { text, .. } => format!("text {text}"),
+                Event::ApprovalSettled { allowed, by, .. } => format!("settled {allowed} {by:?}"),
+                Event::TurnFinished { result, .. } => format!("{result:?}"),
+                other => serde_json::to_value(other).unwrap()["type"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            });
+            short.collect()
+        }
+    }
+
+    fn shell(request: &str) -> Event {
+        Event::ApprovalWanted {
+            request: request.into(),
+            tool: Tool {
+                kind: Kind::Shell,
+                name: "Bash".into(),
+                files: vec![],
+                input: Default::default(),
+            },
+        }
+    }
+
+    fn text(text: &str) -> Event {
+        Event::Text {
+            message: "m".into(),
+            text: text.into(),
+        }
+    }
+
+    fn done() -> Event {
+        Event::TurnFinished {
+            result: Finish::Done,
+            reason: None,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_waits_for_the_user_and_counts_as_use() {
+        let mut stage = Stage::new();
+        stage.prompt("p1").await.unwrap();
+        assert!(stage.manager.is_busy(), "at once, before the program runs");
+        assert_eq!(*stage.uses.borrow_and_update(), 1);
+        let (resume, mut told, tell) = stage.opened.recv().await.unwrap();
+        assert_eq!(resume, None);
+        assert!(matches!(told.recv().await, Some(Command::Prompt(text)) if text == "do p1"));
+        tell.send(Event::Started {
+            native: "n".into(),
+            model: None,
+            account: None,
+        })
+        .await
+        .unwrap();
+        for piece in [text("a"), text("b"), shell("r")] {
+            tell.send(piece).await.unwrap();
+        }
+        stage.until(Some(State::Waiting)).await;
+        assert_eq!(stage.prompt("p2").await.unwrap_err().code, "turn-running");
+        assert_eq!(
+            stage.answer("other", Answer::Allow).await.unwrap_err().code,
+            "approval-expired"
+        );
+        stage.answer("r", Answer::Allow).await.unwrap();
+        assert!(matches!(
+            told.recv().await,
+            Some(Command::Answer {
+                answer: Answer::Allow,
+                ..
+            })
+        ));
+        assert_eq!(
+            stage.answer("r", Answer::Allow).await.unwrap_err().code,
+            "approval-expired"
+        );
+        tell.send(done()).await.unwrap();
+        stage.until(Some(State::Ready)).await;
+        assert_eq!(*stage.uses.borrow(), 0);
+        assert!(!stage.manager.is_busy());
+
+        // The same request once more, as after a lost answer.
+        stage.prompt("p1").await.unwrap();
+        assert!(told.try_recv().is_err());
+        let noted = stage.noted();
+        let expected = ["prompt", "started", "approval-wanted", "settled true User", "Done"];
+        let rest: Vec<_> = noted.iter().filter(|n| !n.starts_with("text")).collect();
+        assert_eq!(rest, expected);
+        let texts = noted.iter().filter_map(|n| n.strip_prefix("text "));
+        assert_eq!(texts.collect::<String>(), "ab");
+
+        // Goes on in a new program after the first is gone.
+        drop((told, tell));
+        stage.until(None).await;
+        stage.prompt("p2").await.unwrap();
+        assert_eq!(stage.opened.recv().await.unwrap().0.as_deref(), Some("n"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_approval_is_denied_when_nobody_answers() {
+        let mut stage = Stage::new();
+        stage.prompt("p").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        told.recv().await.unwrap();
+        tell.send(shell("r")).await.unwrap();
+        stage.until(Some(State::Waiting)).await;
+        let asked = Instant::now();
+        assert!(matches!(
+            told.recv().await,
+            Some(Command::Answer {
+                answer: Answer::Deny(_),
+                ..
+            })
+        ));
+        assert_eq!(asked.elapsed().as_secs(), APPROVAL_LIMIT.as_secs());
+        stage.until(Some(State::Working)).await;
+        assert_eq!(stage.noted()[1..], ["approval-wanted", "settled false Timeout"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stopped_turn_allows_nothing_and_a_deaf_program_is_ended() {
+        let mut stage = Stage::new();
+        stage.prompt("p").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        told.recv().await.unwrap();
+        tell.send(shell("r")).await.unwrap();
+        stage.until(Some(State::Waiting)).await;
+        let project = stage.dir.path().to_owned();
+        stage.manager.interrupt(&project, &stage.id).await.unwrap();
+        assert!(matches!(told.recv().await, Some(Command::Interrupt)));
+        assert_eq!(
+            stage.answer("r", Answer::Allow).await.unwrap_err().code,
+            "approval-expired"
+        );
+        tell.send(shell("r2")).await.unwrap();
+        assert!(matches!(
+            told.recv().await,
+            Some(Command::Answer {
+                answer: Answer::Deny(_),
+                ..
+            })
+        ));
+
+        // It never stops, so its commands end, which is how a program is told to end.
+        assert!(told.recv().await.is_none());
+        drop(tell);
+        stage.until(None).await;
+        assert_eq!(
+            stage.noted()[1..],
+            ["approval-wanted", "approval-withdrawn", "Interrupted", "ended"]
+        );
+        assert_eq!(*stage.uses.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ending_waits_until_the_program_is_gone() {
+        let mut stage = Stage::new();
+        stage.prompt("p").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        let program = tokio::spawn(async move {
+            while told.recv().await.is_some() {}
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            drop(tell);
+        });
+        let started = Instant::now();
+        stage.manager.end().await;
+        assert_eq!(started.elapsed().as_secs(), 5);
+        program.await.unwrap();
+        assert_eq!(stage.manager.status(), None);
+        stage.manager.delete(stage.dir.path(), &stage.id).await.unwrap();
+        assert_eq!(stage.prompt("q").await.unwrap_err().code, "not-found");
+    }
+
+    #[test]
+    fn long_texts_are_cut_between_letters() {
+        let long = "ä".repeat(LONGEST_TEXT);
+        let short = cut(format!("x{long}"));
+        assert!(short.starts_with("xä") && short.ends_with("more bytes are not shown"));
+        assert!(short.len() < LONGEST_TEXT + 100);
+        assert_eq!(cut("ä".into()), "ä");
+    }
+}

@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Coding agents that run on the user's machine, such as Claude Code. docs/ai-workspace-spec.md is
+//! the design.
+//!
+//! A [`Provider`] starts one program and translates its messages. The [`Manager`] decides what the
+//! program may do, keeps the conversations and tells the pages.
+
+// The only provider so far is the one for tests, which a release does not have.
+#![cfg_attr(not(debug_assertions), allow(dead_code))]
+
+mod api;
+mod manager;
+mod policy;
+mod process;
+mod providers;
+mod store;
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+
+pub use api::routes;
+pub use manager::{Manager, Status, Use};
+#[cfg(debug_assertions)]
+pub use providers::fake::program as fake_program;
+pub use store::Store;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// How many messages may wait between a program and the manager.
+const WAITING: usize = 256;
+
+pub trait Provider: Send + Sync {
+    fn info(&self) -> &'static Info;
+    /// Looks for the program and asks it who is signed in.
+    fn detect(&self) -> BoxFuture<'_, Detected>;
+    /// Starts the program. Dropping the future stops it again.
+    fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>>;
+}
+
+#[derive(Debug, Serialize)]
+pub struct Info {
+    pub id: &'static str,
+    pub name: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Detected {
+    pub state: Readiness,
+    pub version: Option<String>,
+    /// The kind of account, and never whose it is.
+    pub account: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Readiness {
+    #[allow(dead_code)]
+    Missing,
+    #[allow(dead_code)]
+    SignedOut,
+    Ready,
+    /// The program did not tell. The user may still try.
+    #[allow(dead_code)]
+    Unknown,
+}
+
+pub struct Start {
+    /// The project's folder, where the program works.
+    pub dir: PathBuf,
+    /// The provider's own id of a conversation to go on with.
+    pub resume: Option<String>,
+    pub model: Option<String>,
+}
+
+/// What the agent may do. The spec's third level, "Edit", needs checkpoints and comes with them.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Access {
+    /// Read, and change nothing.
+    Look,
+    /// Ask the user before each change.
+    #[default]
+    Ask,
+}
+
+/// A running program. It ends when `commands` is dropped, and `events` closes once it is gone.
+pub struct Session {
+    pub commands: mpsc::Sender<Command>,
+    pub events: mpsc::Receiver<Event>,
+}
+
+#[derive(Debug)]
+pub enum Command {
+    Prompt(String),
+    Answer { request: String, answer: Answer },
+    Interrupt,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Allow,
+    /// The reason goes to the agent.
+    Deny(String),
+}
+
+/// What happens in a conversation, as it is kept and as pages get it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    content = "data",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum Event {
+    /// The program runs.
+    Started {
+        /// The provider's own id of the conversation.
+        native: String,
+        model: Option<String>,
+        account: Option<String>,
+    },
+    /// What the user asked. The manager adds it.
+    Prompt {
+        id: String,
+        text: String,
+    },
+    /// A piece of an answer.
+    Text {
+        message: String,
+        text: String,
+    },
+    ToolStarted {
+        call: String,
+        tool: Tool,
+    },
+    ToolFinished {
+        call: String,
+        ok: bool,
+        output: String,
+    },
+    ApprovalWanted {
+        request: String,
+        tool: Tool,
+    },
+    /// The program does not wait for the answer any more.
+    ApprovalWithdrawn {
+        request: String,
+    },
+    /// The manager adds it.
+    ApprovalSettled {
+        request: String,
+        allowed: bool,
+        by: By,
+    },
+    TurnFinished {
+        result: Finish,
+        reason: Option<String>,
+    },
+    Notice {
+        text: String,
+    },
+    /// The program is gone. The manager adds it.
+    Ended {
+        reason: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Finish {
+    Done,
+    Interrupted,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum By {
+    User,
+    Timeout,
+}
+
+/// A tool call, in the same form for every provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tool {
+    pub kind: Kind,
+    pub name: String,
+    /// The files that a tool of the kind `read` or `write` works on, as the agent named them.
+    #[serde(default)]
+    pub files: Vec<PathBuf>,
+    #[serde(default)]
+    pub input: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Read,
+    Write,
+    Shell,
+    /// A tool of an MCP server, by the name that Tamra gave the server.
+    Mcp(String),
+    Other,
+}
