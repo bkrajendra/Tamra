@@ -124,6 +124,13 @@ pub fn search_path() -> OsString {
     std::env::join_paths(all).unwrap_or(path)
 }
 
+/// The first program of one of these names in the places to look in.
+pub fn find(names: &[&str]) -> Option<PathBuf> {
+    std::env::split_paths(&search_path())
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|p| p.is_file())
+}
+
 /// Runs a program to its end. What it wrote last tells why it failed.
 pub async fn run(mut command: Command, say: Say<'_>) -> Result<(), String> {
     let name = command.as_std().get_program().to_string_lossy().into_owned();

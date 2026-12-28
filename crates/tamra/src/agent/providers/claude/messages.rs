@@ -7,17 +7,11 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::super::super::{Answer, Command, Event, Finish, Kind, Model, Spent, Tool, Usage};
+use super::super::talk::{is_within, number, text, Out, Translator};
 
 /// The first version that was tried, and the first that may differ. Claude Code updates itself every
 /// few days, so a notice about each new one would only be noise.
 const TESTED: std::ops::Range<[u32; 3]> = [2, 1, 337]..[2, 2, 0];
-
-#[derive(Debug, PartialEq)]
-pub enum Out {
-    Event(Event),
-    /// For the program.
-    Reply(Value),
-}
 
 /// Remembers what it takes to understand the next message.
 #[derive(Default)]
@@ -37,10 +31,9 @@ pub struct Reader {
     models: u32,
 }
 
-impl Reader {
-    /// The message for an order, if there is still something to say.
-    pub fn order(&mut self, order: Command) -> Option<Value> {
-        Some(match order {
+impl Translator for Reader {
+    fn order(&mut self, order: Command) -> Vec<Value> {
+        let message = match order {
             Command::Prompt(text) => json!({ "type": "user", "message": { "role": "user", "content": text } }),
             Command::Interrupt => {
                 self.interrupts += 1;
@@ -59,7 +52,9 @@ impl Reader {
                 })
             }
             Command::Answer { request, answer } => {
-                let input = self.inputs.remove(&request)?;
+                let Some(input) = self.inputs.remove(&request) else {
+                    return vec![];
+                };
                 let response = match answer {
                     Answer::Allow => json!({ "behavior": "allow", "updatedInput": input }),
                     Answer::Deny(why) => json!({ "behavior": "deny", "message": why }),
@@ -69,10 +64,11 @@ impl Reader {
                     "response": { "subtype": "success", "request_id": request, "response": response },
                 })
             }
-        })
+        };
+        vec![message]
     }
 
-    pub fn read(&mut self, message: Value) -> Vec<Out> {
+    fn read(&mut self, message: Value) -> Vec<Out> {
         let events = match text(&message, "type") {
             "system" if text(&message, "subtype") == "init" => self.started(&message),
             "stream_event" => self.streamed(&message["event"]).into_iter().collect(),
@@ -97,7 +93,9 @@ impl Reader {
         };
         events.into_iter().map(Out::Event).collect()
     }
+}
 
+impl Reader {
     /// Comes at the start of every turn.
     fn started(&mut self, message: &Value) -> Vec<Event> {
         let native = text(message, "session_id");
@@ -196,7 +194,7 @@ impl Reader {
         (!models.is_empty()).then(|| {
             Event::Usage(Usage {
                 calls: calls.unwrap_or_else(|| number(message, "num_turns")),
-                ms: number(message, "duration_api_ms"),
+                ms: message["duration_api_ms"].as_u64(),
                 context: self.context,
                 models,
             })
@@ -224,14 +222,6 @@ impl Reader {
     }
 }
 
-fn text<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or_default()
-}
-
-fn number(value: &Value, key: &str) -> u64 {
-    value.get(key).and_then(Value::as_u64).unwrap_or_default()
-}
-
 /// The models in the answer to the first request, if this is it.
 pub fn models(message: &Value) -> Option<Vec<Model>> {
     let response = &message["response"];
@@ -256,9 +246,7 @@ fn not_changed(response: &Value) -> Option<Event> {
 }
 
 fn is_tested(version: &str) -> bool {
-    let mut parts = version.split('.').map(|n| n.parse().unwrap_or(0));
-    let version = [(); 3].map(|()| parts.next().unwrap_or(0));
-    TESTED.contains(&version)
+    is_within(version, TESTED)
 }
 
 fn tool(name: &str, input: &Value) -> Tool {
@@ -425,15 +413,15 @@ mod tests {
             answer,
         };
         reader.read(asked.clone());
-        let sent = reader.order(answer(Answer::Allow)).unwrap();
+        let sent = reader.order(answer(Answer::Allow)).remove(0);
         assert_eq!(sent["response"]["request_id"], "r");
         assert_eq!(
             sent["response"]["response"],
             json!({ "behavior": "allow", "updatedInput": { "file_path": "a.txt" } })
         );
-        assert_eq!(reader.order(answer(Answer::Allow)), None);
+        assert!(reader.order(answer(Answer::Allow)).is_empty());
         reader.read(asked);
-        let sent = reader.order(answer(Answer::Deny("no".to_owned()))).unwrap();
+        let sent = reader.order(answer(Answer::Deny("no".to_owned()))).remove(0);
         assert_eq!(
             sent["response"]["response"],
             json!({ "behavior": "deny", "message": "no" })
@@ -468,7 +456,7 @@ mod tests {
             "type": "result", "num_turns": 2, "duration_api_ms": 30, "begun_message_ids": ["a", "b", "c"],
             "modelUsage": { "big": of(100, 0.5) }, "model_usage_since_last_result": { "big": of(100, 0.5) },
         }));
-        assert_eq!((first.calls, first.ms, first.context), (3, 30, Some(100)));
+        assert_eq!((first.calls, first.ms, first.context), (3, Some(30), Some(100)));
         assert_eq!(
             (first.models[0].input, first.models[0].cost_usd, first.models[0].window),
             (100, Some(0.5), Some(1000))
@@ -490,7 +478,7 @@ mod tests {
     #[test]
     fn changes_the_model_and_tells_when_it_did_not() {
         let mut reader = Reader::default();
-        let sent = reader.order(Command::Model("opus".into())).unwrap();
+        let sent = reader.order(Command::Model("opus".into())).remove(0);
         assert_eq!(
             (&sent["request_id"], &sent["request"]["model"]),
             (&json!("model-1"), &json!("opus"))

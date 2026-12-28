@@ -14,11 +14,12 @@ use serde_json::{json, Value};
 use tempfile::TempPath;
 use tokio::sync::mpsc;
 
-use self::messages::{models, Out, Reader};
+use self::messages::{models, Reader};
 use super::super::process::{Line, Program};
 use super::super::{
-    Access, At, BoxFuture, Command, Detected, Event, Info, Model, Provider, Readiness, Server, Session, Start, WAITING,
+    Access, At, BoxFuture, Detected, Info, Model, Provider, Readiness, Server, Session, Start, WAITING,
 };
+use super::talk::talk;
 use crate::fetch;
 use crate::install::claude_code;
 use crate::tools::version_of;
@@ -134,7 +135,7 @@ impl Provider for Claude {
             let (commands, orders) = mpsc::channel(WAITING);
             let (to, events) = mpsc::channel(WAITING);
             tokio::spawn(async move {
-                translate(program, orders, to).await;
+                talk("Claude Code", program, Reader::default(), orders, to).await;
                 drop(guide);
             });
             Ok(Session { commands, events })
@@ -232,46 +233,6 @@ async fn status(program: &Path) -> Option<Status> {
     // It fails when nobody is signed in, and still answers.
     let out = command.output().await.ok()?;
     serde_json::from_slice(&out.stdout).ok()
-}
-
-/// Passes messages on in both directions until one side is gone, then stops the program.
-async fn translate(mut program: Program, mut orders: mpsc::Receiver<Command>, to: mpsc::Sender<Event>) {
-    let mut reader = Reader::default();
-    let reason = 'talk: loop {
-        tokio::select! {
-            order = orders.recv() => {
-                let Some(order) = order else { break None };
-                let Some(message) = reader.order(order) else { continue };
-                if let Err(error) = program.send(&message).await {
-                    break Some(format!("Claude Code does not listen: {error}"));
-                }
-            }
-            line = program.next() => {
-                let message = match line {
-                    None => break Some(program.complaint().await.unwrap_or("Claude Code ended.".to_owned())),
-                    Some(Line::TooLong) => break Some("Claude Code sent a message that is too long.".to_owned()),
-                    Some(Line::Text(line)) if line.trim().is_empty() => continue,
-                    Some(Line::Text(line)) => match serde_json::from_str::<Value>(&line) {
-                        Err(_) => break Some("Claude Code sent something that is no message.".to_owned()),
-                        Ok(message) => message,
-                    },
-                };
-                for out in reader.read(message) {
-                    match out {
-                        Out::Event(event) => if to.send(event).await.is_err() { break 'talk None },
-                        Out::Reply(reply) => if let Err(error) = program.send(&reply).await {
-                            break 'talk Some(format!("Claude Code does not listen: {error}"));
-                        },
-                    }
-                }
-            }
-        }
-    };
-    program.stop().await;
-    // Once it is gone, so that whoever waits for the end knows that nothing works on the project.
-    if reason.is_some() {
-        let _ = to.send(Event::Ended { reason }).await;
-    }
 }
 
 #[cfg(test)]

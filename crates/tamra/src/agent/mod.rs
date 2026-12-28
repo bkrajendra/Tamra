@@ -226,7 +226,7 @@ pub struct Usage {
     /// How often a model was asked.
     pub calls: u64,
     /// How long the models took, in milliseconds.
-    pub ms: u64,
+    pub ms: Option<u64>,
     /// The tokens that the last call had to read: the size of the conversation.
     pub context: Option<u64>,
     pub models: Vec<Spent>,

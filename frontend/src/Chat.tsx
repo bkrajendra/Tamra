@@ -92,11 +92,15 @@ interface Props {
 
 export function Chat({ status, tools, flow, offers, view, onView, follows, onFollows, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
   const list = useProviders(true);
-  const provider = list.providers?.find((p) => p.state === 'ready') ?? list.providers?.find((p) => p.state === 'unknown');
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   /** `null` for one that starts with the next prompt. */
   const [current, setCurrent] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('ask');
+  /** Who the next conversation is with. `null` for the first that is ready. */
+  const [assistant, setAssistant] = useState<string | null>(null);
+  const providers = list.providers ?? (list.problem === null ? null : []);
+  const able = [...(providers?.filter((p) => p.state === 'ready') ?? []), ...(providers?.filter((p) => p.state === 'unknown') ?? [])];
+  const provider = able.find((p) => p.id === assistant) ?? able[0];
   /** For the next conversation. `null` for the provider's usual one. */
   const [model, setModel] = useState<string | null>(null);
   const [models, setModels] = useState<Model[] | null>(null);
@@ -107,6 +111,8 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
   const [problem, setProblem] = useState<string | null>(null);
   /** What waits until the user agrees to lose changes. */
   const [losing, setLosing] = useState<((lose: boolean) => void) | null>(null);
+  /** A model belongs to the assistant that it was chosen for. */
+  const nextModel = assistant === null || provider?.id === assistant ? model : null;
   const talk = useTalk(current);
   const conversation = conversations?.find((c) => c.id === current);
   const mine = status !== null && status.conversation === current ? status.state : 'ended';
@@ -132,6 +138,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
         setConversations(all);
         // The one that was used last.
         setCurrent(all[0]?.id ?? null);
+        setAssistant(all[0]?.provider ?? null);
         setModel(all[0]?.model ?? null);
       },
       (e) => setProblem(messageOf(e)),
@@ -159,7 +166,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       let id = current;
       if (id === null) {
         if (!provider) return false;
-        const made = await startConversation(provider.id, access, model);
+        const made = await startConversation(provider.id, access, nextModel);
         setConversations((all) => [made, ...(all ?? [])]);
         id = made.id;
         setCurrent(id);
@@ -174,7 +181,6 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       return false;
     }
   };
-  const providers = list.providers ?? (list.problem === null ? null : []);
   useEffect(() => {
     if (begin === null || conversations === null || providers === null) return;
     if (current !== null) {
@@ -206,10 +212,13 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
   const loadModels = () => {
     if (models === null && work) readModels(work).then(setModels, (e) => setProblem(messageOf(e)));
   };
-  const chosen = { access: conversation?.access ?? access, model: conversation ? conversation.model : model };
+  const chosen = { access: conversation?.access ?? access, model: conversation ? conversation.model : nextModel };
   const change = (next: { access?: Access; model?: string }) => {
     // The next conversation begins with the model that was chosen last, but asks again.
-    if (next.model) setModel(next.model);
+    if (next.model) {
+      setModel(next.model);
+      setAssistant(work ?? null);
+    }
     if (current === null) {
       if (next.access) setAccess(next.access);
       return;
@@ -222,18 +231,38 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       (e) => setProblem(messageOf(e)),
     );
   };
+  /** The one that runs when none was chosen, as far as it is known. */
+  const usual = models?.find((m) => m.id === 'default' || m.id === talk.model)?.id;
   const modelItems: MenuItem[] = (models ?? []).map(({ id, name, about }) => ({
     label: name,
     title: about,
-    checked: id === (chosen.model ?? 'default'),
+    checked: id === (chosen.model ?? usual),
     run: () => change({ model: id }),
   }));
+  // A conversation stays with the assistant that it began with.
+  const assistants: MenuItem[] =
+    current === null && able.length > 1
+      ? [
+          { heading: 'Assistant' },
+          ...able.map(({ id, name }) => ({
+            label: name,
+            checked: id === provider?.id,
+            run: () => {
+              if (id === provider?.id) return;
+              setAssistant(id);
+              setModel(null);
+            },
+          })),
+          { heading: 'Model' },
+        ]
+      : [];
   const modelName =
     models?.find((m) => m.id === chosen.model && m.id !== 'default')?.name ??
     (chosen.model && chosen.model !== 'default' ? chosen.model : (talk.model ?? 'Default model'));
   const level = ACCESS.find((a) => a.id === chosen.access);
 
-  const who = [provider?.name, talk.account ?? provider?.account].filter(Boolean).join(' · ');
+  const with_ = providers?.find((p) => p.id === work);
+  const who = [with_?.name, talk.account ?? with_?.account].filter(Boolean).join(' · ');
   const usable = provider !== undefined || current !== null;
   return (
     <section className="card chat" aria-label="Chat">
@@ -242,7 +271,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
         <MenuButton
           label={`Model: ${modelName}`}
           className="select model"
-          items={modelItems.length > 0 ? modelItems : [{ heading: 'Asking for the models…' }]}
+          items={[...assistants, ...(modelItems.length > 0 ? modelItems : [{ heading: 'Asking for the models…' }])]}
           onOpen={loadModels}
         >
           <Sparkles size={14} aria-hidden="true" />
@@ -430,7 +459,7 @@ function Remove({ disabled, onRemove }: { disabled: boolean; onRemove: () => voi
         type="button"
         className="button danger"
         autoFocus
-        title="Deletes what Tamra kept. Claude Code keeps its own history."
+        title="Deletes what Tamra kept. The assistant's program keeps its own history."
         onClick={onRemove}
         onBlur={() => setSure(false)}
       >
@@ -554,13 +583,14 @@ const SETTLED = {
 
 /** What a tool works with, for people. */
 function Input({ tool }: { tool: Tool }) {
-  const [command, content, before, next] = ['command', 'content', 'old_string', 'new_string'].map((k) => inputOf(tool, k));
+  const [command, content, diff, before, next] = ['command', 'content', 'diff', 'old_string', 'new_string'].map((k) => inputOf(tool, k));
+  const written = content ?? diff;
   if (tool.kind === 'shell' && command) return <pre tabIndex={0}>{command}</pre>;
-  if (tool.kind === 'write' && content !== null) {
+  if (tool.kind === 'write' && written !== null) {
     return (
       <>
         <p className="path">{tool.files.join(', ')}</p>
-        <pre tabIndex={0}>{content}</pre>
+        <pre tabIndex={0}>{written}</pre>
       </>
     );
   }
