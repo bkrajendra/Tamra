@@ -36,6 +36,7 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
   const [wishes, setWishes] = useState<Wishes>({});
   const [folder, setFolder] = useState<string | null>(null);
   const ready = name.trim() !== '' && folder !== null && !making;
+  const chosen = WISHES.filter(({ id }) => wishes[id]?.trim()).length;
   const separator = folder?.includes('\\') ? '\\' : '/';
   return (
     <Dialog title="New project" className="open-project new-project" onClose={onClose}>
@@ -67,7 +68,7 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
             <textarea
               className="field"
               rows={3}
-              placeholder="A USB-C powered board with a temperature sensor and a status LED, at most 50 × 30 mm"
+              placeholder="A USB-C powered board with a temperature sensor and a status LED"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
             />
@@ -83,32 +84,37 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
           </p>
         )}
         {chat && (
-          <fieldset className="wishes">
-            <legend>Details for the assistant (optional)</legend>
-            {WISHES.map((wish) => (
-              <label key={wish.id}>
-                {wish.label}
-                {'options' in wish ? (
-                  <select className="field" value={wishes[wish.id] ?? ''} onChange={(e) => setWishes({ ...wishes, [wish.id]: e.target.value })}>
-                    <option value="">Not decided</option>
-                    {wish.options.map((option) => (
-                      <option key={option}>{option}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    className="field"
-                    maxLength={80}
-                    placeholder={wish.placeholder}
-                    value={wishes[wish.id] ?? ''}
-                    onChange={(e) => setWishes({ ...wishes, [wish.id]: e.target.value })}
-                  />
-                )}
-              </label>
-            ))}
-            <small>Kept in the project as docs/preferences.md, where you can change them later.</small>
-          </fieldset>
+          <details className="wishes">
+            <summary>
+              More options
+              {chosen > 0 && <span className="quiet-text"> ({chosen} chosen)</span>}
+            </summary>
+            <div>
+              {WISHES.map((wish) => (
+                <label key={wish.id}>
+                  {wish.label}
+                  {'options' in wish ? (
+                    <select className="field" value={wishes[wish.id] ?? ''} onChange={(e) => setWishes({ ...wishes, [wish.id]: e.target.value })}>
+                      <option value="">Not decided</option>
+                      {wish.options.map((option) => (
+                        <option key={option}>{option}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="field"
+                      maxLength={80}
+                      placeholder={wish.placeholder}
+                      value={wishes[wish.id] ?? ''}
+                      onChange={(e) => setWishes({ ...wishes, [wish.id]: e.target.value })}
+                    />
+                  )}
+                </label>
+              ))}
+              <small>Kept in the project as docs/preferences.md, where you can change them later.</small>
+            </div>
+          </details>
         )}
         {chat && !canDesign && (
           <p>

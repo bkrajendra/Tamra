@@ -40,7 +40,7 @@ Work on the stage that the user asks for. An existing project can start at any o
 
 ### 1. Brief: `docs/brief.md`
 
-Ask what is missing, at most five questions at once, each with the answer that you would choose. What matters is: what it does, supply and battery, interfaces and connectors, size and mounting, the smallest part size that can be assembled, environment, quantity, budget, and who will assemble it. If the user leaves something open, decide and mark it as assumed.
+Ask what is missing, at most five questions at once, each with the answer that you would choose. What matters is: what it does, supply and battery, interfaces and connectors, mounting and a case if there is one, the smallest part size that can be assembled, environment, quantity, budget, and who will assemble it. If the user leaves something open, decide and mark it as assumed. Do not ask for the size of the board: if the user or a case gives a limit, write it down, else write that it is settled with the layout.
 
 Write the brief: purpose, requirements with numbers, assumptions, and what is out of scope. One page is enough. Then ask the user to read and approve it above the chat. Do not go on before the user says so.
 
@@ -62,11 +62,12 @@ Write a table for each block: part, why, manufacturer's number, supplier's numbe
 Go in this order, each step a plan of its own:
 
 1. Bring the parts over with `pcb_update_from_schematic_plan`.
-2. Outline, mounting holes, stackup and rules. Use the limits of the manufacturer in the brief.
-3. Placement: first connectors and what the case fixes, then the main parts, then each decoupling capacitor at its pin.
-4. Critical nets by hand: supply, crystals, USB and other pairs, antennas with their keep-out area.
-5. The rest with `pcb_autoroute_plan` if Freerouting is there, else with `pcb_route_plan`.
-6. Ground pours and stitching, then the texts on the silkscreen.
+2. The size. Work it out from the area of the parts, the connectors at the edges, the mounting holes and room for the tracks, within any limit in the brief. Tell the user the width and height in the units they chose, in a sentence why, and what a smaller or larger board would change. Then stop and ask whether it fits or should change. Do not plan the outline before the answer.
+3. Outline, mounting holes, stackup and rules. Use the limits of the manufacturer in the brief.
+4. Placement: first connectors and what the case fixes, then the main parts, then each decoupling capacitor at its pin.
+5. Critical nets by hand: supply, crystals, USB and other pairs, antennas with their keep-out area.
+6. The rest with `pcb_autoroute_plan` if Freerouting is there, else with `pcb_route_plan`.
+7. Ground pours and stitching, then the texts on the silkscreen.
 
 Run `pcb_run_drc` and `pcb_review`. No net may be left unrouted.
 

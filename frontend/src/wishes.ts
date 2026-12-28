@@ -4,7 +4,6 @@ export const WISHES = [
   { id: 'smallest', label: 'Smallest parts', options: ['0201 (0603 metric)', '0402 (1005 metric)', '0603 (1608 metric)', '0805 (2012 metric)', 'Through-hole where possible'] },
   { id: 'assembly', label: 'Assembly', options: ['By hand', 'By the manufacturer', 'Both'] },
   { id: 'layers', label: 'Copper layers', options: ['2', '4', '6'] },
-  { id: 'size', label: 'Largest size', placeholder: '50 × 30 mm' },
   { id: 'quantity', label: 'Quantity', placeholder: '10' },
   { id: 'budget', label: 'Budget per board', placeholder: '₹500' },
 ] as const;
