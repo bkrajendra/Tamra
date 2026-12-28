@@ -16,7 +16,10 @@ use tokio::time::Instant;
 
 use super::policy::{decide, Verdict};
 use super::store::{now, Conversation, Log, Store};
-use super::{providers, Access, Answer, By, Command, Detected, Event, Finish, Info, Provider, Session, Start, Tool};
+use super::{
+    providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Provider, Server, Session, Start,
+    Tool,
+};
 use crate::folders::shown;
 use crate::server::new_token;
 
@@ -177,6 +180,24 @@ impl Manager {
         views
     }
 
+    /// Opens a window in which the provider's own program signs the user in.
+    pub fn sign_in(&self, provider: &str) -> Result<(), Refusal> {
+        let provider = self.provider(provider)?;
+        let info = provider.info();
+        let Some((program, arguments)) = provider.sign_in() else {
+            return refuse(
+                "not-installed",
+                format!("{} was not found on this computer.", info.name),
+            );
+        };
+        let folder = self.store.folder().map_err(|e| e.to_string());
+        let opened = folder.and_then(|dir| terminal::open(&program, arguments, dir));
+        opened.or_else(|e| {
+            let by_hand = format!("{e} Run this in a terminal: {}", info.sign_in);
+            refuse("start-failed", by_hand)
+        })
+    }
+
     fn view(&self, conversation: Conversation) -> ConversationView {
         let running = self.status().filter(|s| s.conversation == conversation.id);
         ConversationView {
@@ -244,7 +265,7 @@ impl Manager {
     }
 
     /// Starts a turn, and the program if it does not run.
-    pub async fn prompt(&self, project: &Path, id: &str, prompt: Prompt) -> Result<(), Refusal> {
+    pub async fn prompt(&self, project: &Path, id: &str, prompt: Prompt, servers: Vec<Server>) -> Result<(), Refusal> {
         let mut live = self.live.lock().await;
         let conversation = self.conversation(project, id)?;
         let provider = self.provider(&conversation.provider)?;
@@ -276,6 +297,8 @@ impl Manager {
                 dir: shown(&conversation.dir).into(),
                 resume: conversation.native.clone(),
                 model: conversation.model.clone(),
+                access: conversation.access,
+                servers,
             },
             conversation,
             store: self.store.clone(),
@@ -395,6 +418,8 @@ impl Work {
             dir: self.start.dir.clone(),
             resume: self.start.resume.take(),
             model: self.start.model.take(),
+            access: self.start.access,
+            servers: std::mem::take(&mut self.start.servers),
         };
         let reason = match self.open(&*provider, start, &mut inbox).await {
             Ok(session) => self.talk(session, prompt, &mut inbox).await,
@@ -734,6 +759,8 @@ mod tests {
             &Info {
                 id: "puppet",
                 name: "Puppet",
+                home: "",
+                sign_in: "",
             }
         }
 
@@ -745,6 +772,10 @@ mod tests {
                     account: None,
                 }
             })
+        }
+
+        fn sign_in(&self) -> Option<(std::path::PathBuf, &'static [&'static str])> {
+            None
         }
 
         fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>> {
@@ -790,7 +821,7 @@ mod tests {
                 id: id.into(),
                 text: format!("do {id}"),
             };
-            self.manager.prompt(self.dir.path(), &self.id, prompt).await
+            self.manager.prompt(self.dir.path(), &self.id, prompt, vec![]).await
         }
 
         async fn answer(&self, request: &str, answer: Answer) -> Result<(), Refusal> {

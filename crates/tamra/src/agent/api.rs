@@ -26,6 +26,7 @@ const LONGEST_NAME: usize = 200;
 pub fn routes() -> Router<Arc<Host>> {
     Router::new()
         .route("/providers", get(providers))
+        .route("/providers/{id}/sign-in", post(sign_in))
         .route("/conversations", get(list).post(create))
         .route("/conversations/{id}", delete(remove))
         .route("/conversations/{id}/prompts", post(prompt))
@@ -47,6 +48,11 @@ impl IntoResponse for Refusal {
 
 async fn providers(Shared(host): Shared<Arc<Host>>) -> Json<Vec<ProviderView>> {
     Json(host.agents().providers().await)
+}
+
+async fn sign_in(Shared(host): Shared<Arc<Host>>, Path(id): Path<String>) -> Result<StatusCode, Refusal> {
+    host.agents().sign_in(&id)?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn list(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Json<Vec<ConversationView>> {
@@ -119,7 +125,11 @@ async fn prompt(
         id: asked.id,
         text: asked.text,
     };
-    whole(async move { host.agents().prompt(open.state.dir(), &id, prompt).await }).await?;
+    whole(async move {
+        let servers = host.tools().servers();
+        host.agents().prompt(open.state.dir(), &id, prompt, servers).await
+    })
+    .await?;
     Ok(StatusCode::ACCEPTED)
 }
 

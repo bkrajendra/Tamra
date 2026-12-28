@@ -6,7 +6,7 @@
 //! program sends events as Tamra keeps them.
 
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc as threads;
 use std::time::Duration;
 
@@ -26,6 +26,8 @@ impl Provider for Fake {
         &Info {
             id: "fake",
             name: "Fake",
+            home: "https://github.com/bkrajendra/Tamra",
+            sign_in: "",
         }
     }
 
@@ -37,6 +39,10 @@ impl Provider for Fake {
                 account: None,
             }
         })
+    }
+
+    fn sign_in(&self) -> Option<(PathBuf, &'static [&'static str])> {
+        None
     }
 
     fn open(&self, start: Start) -> BoxFuture<'_, Result<Session, String>> {

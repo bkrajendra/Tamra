@@ -221,9 +221,13 @@ pub fn claude_code() -> Option<PathBuf> {
     } else {
         &["claude"]
     };
-    std::env::split_paths(&search_path())
+    let found = std::env::split_paths(&search_path())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|p| p.is_file())
+        .find(|p| p.is_file())?;
+    // npm puts a script before the program, and stopping that would leave the program running.
+    let behind = found.with_file_name("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+    let is_script = found.extension().is_some_and(|e| e == "cmd");
+    Some(if is_script && behind.is_file() { behind } else { found })
 }
 
 #[cfg(test)]
