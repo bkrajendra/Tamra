@@ -36,6 +36,7 @@ import { Selected } from './Selected';
 import { netOf, partBox, pickOnBoard, pickOnSheet, selectPart, type Selection } from './selection';
 import { ancestors, Sheets } from './SheetList';
 import { StatusBar } from './StatusBar';
+import { TabStrip } from './TabStrip';
 import { savedTheme, saveTheme, type Theme } from './theme';
 import { Toolbar, ZoomBar } from './Toolbar';
 import { useDetails } from './useDetails';
@@ -445,35 +446,44 @@ export function Workspace({ project, path, sample = false, tools, onAbout, error
         <MenuBar menus={menus} onOpen={projects.refresh} />
         <main ref={drawing} className="card">
           <div className="tabs">
-            {view === 'schematic' ? (
-              tabs.map((s) => (
-                <span key={s.id} className="tab" data-current={s.id === sheet?.id}>
-                  <button
-                    type="button"
-                    title={[...ancestors(schematic.items, s), s].map((on) => on.name).join(' / ')}
-                    aria-current={s.id === sheet?.id ? 'page' : undefined}
-                    onClick={() => setSheetId(s.id)}
+            <TabStrip current={view === 'schematic' ? (sheet?.id ?? '') : view}>
+              {view === 'schematic' ? (
+                tabs.map((s, i) => (
+                  // Each tab lies over the one after it, and the current one over all.
+                  <span
+                    key={s.id}
+                    className="tab"
+                    data-current={s.id === sheet?.id}
+                    style={{ zIndex: s.id === sheet?.id ? tabs.length + 1 : tabs.length - i }}
                   >
-                    <File size={16} aria-hidden="true" />
-                    {s.name}
-                    {s.depth === 0 && <TabView name="Schematic" />}
-                  </button>
-                  {tabs.length > 1 && (
-                    <button type="button" className="close" aria-label={`Close ${s.name}`} onClick={() => closeTab(s.id)}>
-                      <X size={14} aria-hidden="true" />
+                    <button
+                      type="button"
+                      className="name"
+                      title={[...ancestors(schematic.items, s), s].map((on) => on.name).join(' / ')}
+                      aria-current={s.id === sheet?.id ? 'page' : undefined}
+                      onClick={() => setSheetId(s.id)}
+                    >
+                      <File size={16} aria-hidden="true" />
+                      {s.name}
+                      {s.depth === 0 && <TabView name="Schematic" />}
                     </button>
-                  )}
+                    {s.id !== schematic.items[0]?.id && (
+                      <button type="button" className="close" aria-label={`Close ${s.name}`} onClick={() => closeTab(s.id)}>
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </span>
+                ))
+              ) : (
+                <span className="tab" data-current>
+                  <span className="name">
+                    {view === 'board' ? <Cpu size={16} aria-hidden="true" /> : <BoxIcon size={16} aria-hidden="true" />}
+                    {project.name}
+                    <TabView name={view === 'board' ? 'PCB' : '3D'} />
+                  </span>
                 </span>
-              ))
-            ) : (
-              <span className="tab" data-current>
-                <span>
-                  {view === 'board' ? <Cpu size={16} aria-hidden="true" /> : <BoxIcon size={16} aria-hidden="true" />}
-                  {project.name}
-                  <TabView name={view === 'board' ? 'PCB' : '3D'} />
-                </span>
-              </span>
-            )}
+              )}
+            </TabStrip>
             {sample && (
               <span className="fresh">
                 Sample from{' '}
@@ -630,8 +640,8 @@ function TabView({ name }: { name: string }) {
   );
 }
 
-/** The sheets with a tab: those visited that are still there, and always the one on screen. */
+/** The sheets with a tab: always the first sheet, then those visited that are still there and the one on screen. */
 function tabsOf<T extends { id: string }>(visited: string[], current: T | undefined, sheets: T[]): T[] {
   const open = visited.flatMap((id) => sheets.find((s) => s.id === id) ?? []);
-  return current && !open.includes(current) ? [...open, current] : open;
+  return [...new Set([...sheets.slice(0, 1), ...open, ...(current ? [current] : [])])];
 }

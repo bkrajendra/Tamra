@@ -329,7 +329,6 @@ header > .menu-place {
 .row[aria-pressed='true'],
 .entry[aria-pressed='true'],
 .pin button[aria-pressed='true'],
-.tab[data-current='true'],
 tr[data-picked='true'] {
   background: var(--selected);
   color: var(--accent);
@@ -679,50 +678,143 @@ main.card {
 .tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  gap: 8px;
+  padding: 7px 8px;
   white-space: nowrap;
   border-bottom: 1px solid var(--line);
 }
 
-.tab {
+.tab-strip {
   display: flex;
+  flex: 1 1 0;
   align-items: center;
-  border-radius: 8px;
+  gap: 2px;
+  min-width: min(60%, 260px);
 }
 
-.tab > :first-child {
+.tab-strip > .icon {
+  flex: none;
+  width: 28px;
+  height: 34px;
+}
+
+.tab-view {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.tab-row {
+  isolation: isolate;
+  display: flex;
+  width: max-content;
+}
+
+/* Its sides slope outwards to the bottom, where it goes on below its neighbour. */
+.tab {
+  --slope: 14px;
+  --fill: var(--bg);
+  --edge: var(--line);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 36px;
+  padding-inline: calc(var(--slope) + 6px);
+}
+
+.tab + .tab {
+  margin-inline-start: calc(var(--slope) * -1.4);
+}
+
+.tab:first-child {
+  --fill: var(--panel);
+  padding-inline-start: 12px;
+}
+
+.tab[data-current='true'] {
+  --fill: var(--selected);
+  --edge: var(--accent);
+  color: var(--accent);
+}
+
+.tab:not([data-current='true']):hover {
+  --fill: color-mix(in srgb, var(--text) 9%, var(--panel));
+}
+
+.tab > .name {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 12px;
-  font-weight: 550;
+  height: 100%;
+  font-weight: 600;
+}
+
+/* The shape is two halves, each leaning its own way. They belong to the button, so all of it can be clicked. */
+.tab > .name::before,
+.tab > .name::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  background: var(--fill);
+  border: 1px solid var(--edge);
+}
+
+.tab > .name::before {
+  left: 0;
+  right: calc(50% - 1px);
+  border-right: 0;
+  border-top-left-radius: 9px;
+  transform: skewX(-22deg);
+  transform-origin: bottom;
+}
+
+.tab > .name::after {
+  left: calc(50% - 1px);
+  right: 0;
+  border-left: 0;
+  border-top-right-radius: 9px;
+  transform: skewX(22deg);
+  transform-origin: bottom;
+}
+
+/* Nothing comes before the first, so its side is straight. */
+.tab:first-child > .name::before {
+  border-bottom-left-radius: 9px;
+  transform: none;
+}
+
+/* The current one is open to the drawing. */
+.tab[data-current='true'] > .name::before,
+.tab[data-current='true'] > .name::after {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
 }
 
 .tab .bar {
   opacity: 0.5;
 }
 
-.tab .close {
+.tab > .close {
   display: grid;
-  margin: 0 6px 0 -6px;
+  margin: 0 -4px 0 6px;
   padding: 4px;
 }
 
-.tab .close:hover {
-  background: var(--panel);
+.tab > .close:hover {
+  background: color-mix(in srgb, currentcolor 14%, transparent);
 }
 
 .fresh {
-  position: sticky;
-  inset-inline-end: 0;
-  margin-inline-start: auto;
+  min-width: 0;
+  overflow: hidden;
   padding: 3px 10px;
-  background: var(--panel);
   color: var(--quiet);
+  text-overflow: ellipsis;
 }
 
 .fresh[data-state='unsaved'] {
@@ -1876,6 +1968,10 @@ a.button {
   .reveal,
   .views::before {
     transition: none;
+  }
+
+  .tab-view {
+    scroll-behavior: auto;
   }
 }
 
