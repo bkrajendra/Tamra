@@ -18,8 +18,8 @@ export function SettingsDialog({ host, onClose }: Props) {
         <AppearanceSettings />
         <h3>Tools</h3>
         <ToolList tools={host.tools} settings={host.settings} />
-        <h3>Chat (preview)</h3>
-        <ChatSettings settings={host.settings} />
+        <h3>Chat</h3>
+        <ChatSettings host={host} />
         <h3>Updates</h3>
         <UpdateSettings version={host.version} update={host.update} settings={host.settings} />
       </div>

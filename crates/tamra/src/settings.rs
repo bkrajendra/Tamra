@@ -17,7 +17,7 @@ pub struct Settings {
     pub kicad_cli: Option<PathBuf>,
     /// Look for a new version of Tamra once a day.
     pub check_updates: bool,
-    /// Show the chat, which is not finished.
+    /// Offer the chat beside an open project.
     pub chat: bool,
 }
 
@@ -27,7 +27,7 @@ impl Default for Settings {
             setup_done: false,
             kicad_cli: None,
             check_updates: true,
-            chat: false,
+            chat: true,
         }
     }
 }
@@ -154,7 +154,7 @@ mod tests {
             setup_done: true,
             kicad_cli: Some(cli),
             check_updates: true,
-            chat: false,
+            chat: true,
         };
         assert_eq!(again.now(), expected);
         again.change(choose(Path::new(""))).unwrap();

@@ -36,7 +36,7 @@ Name: path; Description: "Let terminals find the tamra command (PATH)"
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Tamra"; Filename: "{app}\tamra.exe"; Comment: "Viewer for KiCad projects"
+Name: "{userprograms}\Tamra"; Filename: "{app}\tamra.exe"; Comment: "AI-first editor for KiCad projects"
 Name: "{userdesktop}\Tamra"; Filename: "{app}\tamra.exe"; Tasks: desktop
 
 [Registry]

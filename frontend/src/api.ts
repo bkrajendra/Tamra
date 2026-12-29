@@ -109,7 +109,7 @@ export interface Settings {
   kicadCli: string | null;
   /** Look for a new version once a day. */
   checkUpdates: boolean;
-  /** Show the chat, which is a preview. */
+  /** Offer the chat beside an open project. */
   chat: boolean;
 }
 

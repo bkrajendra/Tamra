@@ -55,7 +55,7 @@ cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Tamra
-Comment=Viewer for KiCad projects
+Comment=AI-first editor for KiCad projects
 Exec="$bin/tamra"
 Icon=$icon
 Terminal=false

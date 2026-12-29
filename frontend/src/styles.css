@@ -2013,6 +2013,21 @@ table.tools th {
   margin: 0;
 }
 
+.setup h2,
+.setup h2 + p {
+  margin: 0;
+}
+
+.report {
+  padding: 0 14px 12px;
+}
+
+.report pre {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .setup .finish {
   display: flex;
   align-items: center;

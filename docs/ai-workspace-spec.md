@@ -1,6 +1,6 @@
 # Tamra AI Workspace
 
-**Status:** agreed design. Steps 0 to 2 and 6 are done, and steps 3 to 5 are a preview that is switched on in the settings
+**Status:** built, as described here
 **Target:** Tamra 0.2.0
 **Goal:** Tamra becomes a standalone AI editor for KiCad. A user starts with a new project and a prompt, and ends with a checked schematic, a checked board and its manufacturing files, without leaving Tamra.
 
@@ -197,7 +197,7 @@ A version that was not tested still runs, with a notice. Claude Code changes eve
 
 ### 6.1 First-time setup
 
-Settings, and the chat while no provider is ready, show one card for each provider. The first-run screen follows when the chat is no preview any more.
+Settings, and the chat while no provider is ready, show one card for each provider. So does the first-run screen.
 
 1. **Find.** Not installed, signed out or ready, with the version. A missing program gets a link to its official installation page.
 2. **Sign in.** The button opens a separate terminal window that runs the provider's own sign-in command. The rest happens between the user, that program and the provider's website.
@@ -465,7 +465,7 @@ Each error has a stable code and a sentence that tells the user what to do:
 
 `not-installed`, `not-signed-in`, `not-found`, `start-failed`, `protocol`, `turn-running`, `other-project`, `approval-expired`, `ended`, `limit-reached`, `design-tools-missing`.
 
-A diagnostics page shows the program's path, version, kind of account, protocol, state and last error. "Copy" leaves out user names in paths, prompts and the environment.
+"Details for a bug report" in the settings shows the versions of Tamra and the tools, and for each provider the program's path, version, kind of account, state and last error. It has no prompts and no environment, and the user's folder is written as `~`.
 
 ## 15. Tests
 
@@ -495,7 +495,7 @@ Each step is one pull request.
 
 Steps 3 and 4 can run side by side after step 2. Before step 5, `thingsvu-tools` should add MCP hints to every tool and an option that limits the server to one project.
 
-A version bump on `main` publishes at once. Until step 7 the chat stays behind a "Preview" switch in Settings, so a fix for 0.1.x can still go out.
+A version bump on `main` publishes at once.
 
 ## 17. Risks
 
