@@ -13,7 +13,7 @@ docker run --rm --read-only --tmpfs /tmp -p 8080:8080 tamra-site
 
 ## Publish a change
 
-1. Raise the version in `k8s/tamra-site-app.yaml`, in the label and in the image tag. The "Site" workflow builds the image and pushes it to ghcr.io under that tag, also from a pull request.
+1. Raise the version in `k8s/tamra-site-app.yaml`, in the label and in the image tag. The "Site" workflow builds the image and pushes it to ghcr.io under that tag, also from a pull request. It never overwrites a tag that exists.
 2. Apply it:
 
    ```sh

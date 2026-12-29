@@ -40,4 +40,9 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push "${{ steps.image.outputs.name }}"
+          # A published tag stays as it is, so that a restarted pod never gets other contents.
+          if docker manifest inspect "${{ steps.image.outputs.name }}" > /dev/null 2>&1; then
+            echo "::notice::${{ steps.image.outputs.name }} exists already. Raise the version to publish a change."
+          else
+            docker push "${{ steps.image.outputs.name }}"
+          fi
