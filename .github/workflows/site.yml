@@ -31,7 +31,7 @@ jobs:
         run: |
           docker build --pull --label org.opencontainers.image.source=https://github.com/bkrajendra/Tamra -t "${{ steps.image.outputs.name }}" site
           docker run -d --name site --read-only --tmpfs /tmp --cap-drop ALL -p 8080:8080 "${{ steps.image.outputs.name }}"
-          curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://localhost:8080/healthz
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 1 http://localhost:8080/healthz
           curl -fsS http://localhost:8080/ | grep -q 'id="download"'
       # A pull request from a fork has no right to push.
       - name: Push
