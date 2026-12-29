@@ -2,7 +2,7 @@
 
 The page at [tamra.rajendrakhope.com](https://tamra.rajendrakhope.com): plain HTML, CSS and JavaScript in `public/`, served by nginx. The look follows the ThingsVU brand kit.
 
-The links follow the newest GitHub release by themselves. If GitHub does not answer, the page uses the version written in `public/index.html`. Parts marked `data-until="0.2.0"` disappear once that version is released.
+A new Tamra release needs no change here. The version, sizes and links come from the newest GitHub release, in the visitor's browser. If GitHub does not answer, the links lead to the page of the newest release.
 
 ## Look at it
 
