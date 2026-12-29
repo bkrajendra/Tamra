@@ -1,5 +1,5 @@
 import { Box as BoxIcon, CircleAlert, CircleCheck, CircleDashed, Cpu, File, Search, Spline, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { AgentStatus } from './agent';
 import type { Projects } from './App';
 import { ActivityList } from './ActivityList';
@@ -136,6 +136,8 @@ interface Props {
   sample?: boolean;
   tools: Tools;
   onAbout: () => void;
+  /** Tamra's own, for the status bar. */
+  version: ReactNode;
   error: string | null;
   projects: Projects;
   /** Whether the user wants the chat. */
@@ -153,6 +155,7 @@ export function Workspace({
   sample = false,
   tools,
   onAbout,
+  version,
   error,
   projects,
   chat = false,
@@ -723,6 +726,7 @@ export function Workspace({
         onTools={projects.settings}
         facts={facts.filter((f): f is string => Boolean(f))}
         showsPointer={view !== 'scene'}
+        version={version}
       />
       {view === 'scene' && board.status.state !== 'absent' && look.quality === null && !askLater && (
         <RenderQuestion onChoose={(quality) => changeLook({ ...look, quality })} onClose={() => setAskLater(true)} />

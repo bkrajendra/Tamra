@@ -104,6 +104,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/tools/install", post(install))
         .route("/tools/live", post(set_live))
         .route("/settings", post(change_settings))
+        .route("/started", post(started))
         .route("/update", post(update))
         .route("/update/check", post(look_for_update))
         .nest("/agent", agent::routes())
@@ -370,6 +371,12 @@ async fn update(Shared(host): Shared<Arc<Host>>) -> Response {
     }
     tokio::spawn(async move { host.updates().update().await });
     StatusCode::ACCEPTED.into_response()
+}
+
+/// The user started Tamra again, which only shows this one.
+async fn started(Shared(host): Shared<Arc<Host>>) -> StatusCode {
+    host.updates().started();
+    StatusCode::ACCEPTED
 }
 
 async fn look_for_update(Shared(host): Shared<Arc<Host>>) -> StatusCode {

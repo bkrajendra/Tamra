@@ -8,7 +8,7 @@ import { besides } from './paths';
 import { SettingsDialog } from './SettingsDialog';
 import { Setup, Splash } from './Setup';
 import { TOOLS } from './tools';
-import { UpdateNotice } from './Updates';
+import { Version } from './Updates';
 import { Unsaved } from './Unsaved';
 import { useHost } from './useHost';
 import { Welcome } from './Welcome';
@@ -104,6 +104,7 @@ export function App() {
     settings: () => setSettings(true),
     quit: () => ending((stop) => void quit(stop).then(() => setStopped(true), () => {})),
   };
+  const version = <Version version={host.version} update={host.update} quiet={settings} onSettings={projects.settings} />;
   const near = open?.path ?? recent[0];
   return (
     <>
@@ -117,6 +118,7 @@ export function App() {
           onAbout={() => setAbout(true)}
           error={error}
           projects={projects}
+          version={version}
           chat={host.settings.chat}
           agent={host.agent}
           begin={begin?.path === open.path ? begin.prompt : null}
@@ -132,6 +134,7 @@ export function App() {
           onAbout={() => setAbout(true)}
           error={error}
           projects={projects}
+          version={version}
         />
       ) : first ? (
         <Setup tools={tools} settings={host.settings} onDone={() => void changeSettings({ setupDone: true }).catch(() => {})} />
@@ -144,7 +147,7 @@ export function App() {
           onAbout={() => setAbout(true)}
         />
       )}
-      {!settings && <UpdateNotice update={host.update} />}
+      {!open && !sample && <div className="corner">{version}</div>}
       {settings && <SettingsDialog host={host} onClose={() => setSettings(false)} />}
       {about && (
         <About version={host.version} build={host.build} tools={tools} onClose={() => setAbout(false)} />

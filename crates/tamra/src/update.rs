@@ -9,21 +9,20 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Mutex, Notify};
 
 use crate::app::{self, Address};
-use crate::bridge::{create_private_dir, state_dir};
+use crate::bridge::state_dir;
 use crate::fetch::{self, Say};
 use crate::json;
 use crate::settings::Settings;
 
 const RELEASES: &str = "https://github.com/bkrajendra/Tamra/releases";
 const LIST: &str = "latest.json";
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-/// Between two looks, also when the last one failed.
+/// Before another look, after one that failed.
 const PAUSE: Duration = Duration::from_secs(60 * 60);
 const DOWNLOAD_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// How long a new version may take until it answers.
@@ -38,6 +37,8 @@ pub struct Updates {
     working: Mutex<()>,
     swapped: std::sync::Mutex<Option<Swapped>>,
     ready: Notify,
+    /// The user started Tamra while this one was running.
+    started: Notify,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -269,6 +270,7 @@ impl Updates {
             working: Mutex::new(()),
             swapped: Default::default(),
             ready: Notify::new(),
+            started: Notify::new(),
         }
     }
 
@@ -280,6 +282,7 @@ impl Updates {
             working: Mutex::new(()),
             swapped: Default::default(),
             ready: Notify::new(),
+            started: Notify::new(),
         }
     }
 
@@ -295,7 +298,7 @@ impl Updates {
         self.view.subscribe()
     }
 
-    /// Looks for a new version once a day while the settings say so. Runs until dropped.
+    /// Looks for a new version at each start while the settings say so. Runs until dropped.
     pub async fn keep_looking(&self, mut settings: watch::Receiver<Settings>) {
         let Some(unit) = &self.unit else { return };
         let tidy = async {
@@ -308,50 +311,44 @@ impl Updates {
                 tracing::info!(%error, "the version before is still there");
             }
         };
+        // After an update, this is the newest, or the page tells why not.
+        let mut due = self.view() == View::Unknown;
         let look = async {
-            if settings.borrow().check_updates {
-                self.recall();
-            }
             while settings.wait_for(|s| s.check_updates).await.is_ok() {
-                let wait = DAY.saturating_sub(last_look().unwrap_or(DAY));
+                if due {
+                    due = !self.look(false).await;
+                }
                 tokio::select! {
-                    () = tokio::time::sleep(wait) => {
-                        self.look(false).await;
-                        tokio::time::sleep(PAUSE).await;
-                    }
-                    _ = settings.changed() => {}
+                    () = self.started.notified() => due = true,
+                    () = tokio::time::sleep(PAUSE), if due => {}
                 }
             }
         };
         tokio::join!(tidy, look);
     }
 
-    /// Offers what the last look found, also after a new start.
-    fn recall(&self) {
-        let found = look_file().and_then(|f| std::fs::read_to_string(f).ok());
-        let found = found.map(|f| f.trim().to_owned()).filter(|v| is_newer(v));
-        self.view.send_if_modified(|view| {
-            let new = *view == View::Unknown && found.is_some();
-            if let (true, Some(version)) = (new, found) {
-                *view = View::Available { version };
-            }
-            new
-        });
+    /// The user started Tamra, which shows this one again.
+    pub fn started(&self) {
+        self.started.notify_one();
     }
 
-    /// Looks for a new version now. Without `asked`, nothing is said about a failure.
-    pub async fn look(&self, asked: bool) {
-        let Ok(_alone) = self.working.try_lock() else { return };
+    /// Looks for a new version now, and tells whether that worked. Without `asked`, nothing is said
+    /// to the user about a failure.
+    pub async fn look(&self, asked: bool) -> bool {
+        let Ok(_alone) = self.working.try_lock() else {
+            return false;
+        };
         if self.unit.is_none() {
-            return;
+            return false;
         }
         let before = self.view();
         if asked {
             self.view.send_replace(View::Checking);
         }
-        let next = match newest().await {
+        let found = newest().await;
+        let worked = found.is_ok();
+        let next = match found {
             Ok(Release { version, .. }) => {
-                note_look(&version);
                 if is_newer(&version) {
                     View::Available { version }
                 } else {
@@ -368,11 +365,12 @@ impl Updates {
             }
         };
         self.view.send_replace(next);
+        worked
     }
 
     /// Puts the newest version in the place of this one. Then [`Self::swapped`] returns.
     pub async fn update(&self) {
-        // The daily look may be under way.
+        // The look at the start may be under way.
         let _alone = self.working.lock().await;
         if matches!(self.view(), View::Working { .. }) {
             return;
@@ -474,8 +472,6 @@ async fn replace(unit: &Unit, step: &(dyn Fn(&str, &str) + Sync)) -> Result<Swap
     step("Looking for the newest version", "");
     let release = newest().await?;
     let version = &release.version;
-    // The new version need not look again at once, which would hide that it is new.
-    note_look(version);
     if !is_newer(version) {
         return Err("There is no newer version.".to_owned());
     }
@@ -555,33 +551,6 @@ fn platform() -> &'static str {
     }
 }
 
-/// Holds the version found last. Its time tells when that was.
-fn look_file() -> Option<PathBuf> {
-    Some(state_dir()?.join("looked-for-updates"))
-}
-
-fn last_look() -> Option<Duration> {
-    let at = std::fs::metadata(look_file()?).ok()?.modified().ok()?;
-    // A time that is still to come says nothing.
-    SystemTime::now().duration_since(at).ok()
-}
-
-fn note_look(version: &str) {
-    if let Some(file) = look_file() {
-        if let Err(error) = note_in(&file, version) {
-            tracing::warn!(file = %file.display(), %error, "could not note the time");
-        }
-    }
-}
-
-/// At the first start, the folder is not there yet.
-fn note_in(file: &Path, version: &str) -> std::io::Result<()> {
-    if let Some(dir) = file.parent() {
-        create_private_dir(dir)?;
-    }
-    std::fs::write(file, version)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,14 +561,6 @@ mod tests {
         assert!(!is_newer(env!("CARGO_PKG_VERSION")));
         assert!(!is_newer("0.0.9") && !is_newer("999.0.0-rc.1") && !is_newer("999.0") && !is_newer(""));
         assert!(numbers("0.10.0") > numbers("0.9.9"));
-    }
-
-    #[test]
-    fn notes_the_time_at_the_first_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("state/tamra/looked-for-updates");
-        note_in(&file, "0.1.0").unwrap();
-        assert_eq!(std::fs::read_to_string(file).unwrap(), "0.1.0");
     }
 
     #[test]

@@ -51,8 +51,9 @@ const server = createServer((request, response) => {
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 
-async function attempt(title, { from = alone, change = {}, broken = false }, expected) {
-  const { whole, inner, archive, list } = from;
+/** Starts a Tamra that finds this release. */
+async function start({ from = alone, change = {}, broken = false }) {
+  const { inner, archive, list } = from;
   served = {
     '/latest/download/latest.json': list,
     '/latest/download/latest.json.minisig': signatureOf(list),
@@ -102,6 +103,16 @@ async function attempt(title, { from = alone, change = {}, broken = false }, exp
     }
     return JSON.parse(text.slice(text.indexOf('{'), text.indexOf('\n\n')));
   };
+  const stop = async () => {
+    await ask('quit').catch(() => {});
+    tamra.kill();
+  };
+  return { ask, now, stop, ended, folder, wreck, log: () => log };
+}
+
+async function attempt(title, how, expected) {
+  const { ask, now, stop, ended, folder, wreck, log } = await start(how);
+  const { whole } = how.from ?? alone;
   try {
     assert.equal((await ask('update')).status, 202);
     const started = Date.now();
@@ -114,7 +125,7 @@ async function attempt(title, { from = alone, change = {}, broken = false }, exp
         assert.equal(state.project, 'mixer');
         break;
       }
-      assert.ok(Date.now() - started < 60_000, `no end: ${JSON.stringify(state)}\n${log}`);
+      assert.ok(Date.now() - started < 60_000, `no end: ${JSON.stringify(state)}\n${log()}`);
       await pause(200);
     }
     assert.equal(existsSync(wreck), false, 'the broken one was not started');
@@ -122,12 +133,36 @@ async function attempt(title, { from = alone, change = {}, broken = false }, exp
     assert.equal(existsSync(join(folder, `.${whole}.old`)), expected.state === 'updated');
     console.log(`${title}: ok, ${((Date.now() - started) / 1000).toFixed(1)} s`);
   } finally {
-    await ask('quit').catch(() => {});
-    tamra.kill();
+    await stop();
+  }
+}
+
+/** Each start looks for a new version, also one that only shows the Tamra that is running. */
+async function looks() {
+  const { ask, now, stop, log } = await start({});
+  const offers = async (wanted) => {
+    const since = Date.now();
+    for (;;) {
+      const { update } = await now();
+      if (update.state === 'available' && update.version === wanted) return;
+      assert.ok(Date.now() - since < 20_000, `not offered: ${wanted}, but ${JSON.stringify(update)}\n${log()}`);
+      await pause(100);
+    }
+  };
+  try {
+    await offers(version);
+    const list = alone.list.replace(version, '99.0.0');
+    served = { '/latest/download/latest.json': list, '/latest/download/latest.json.minisig': signatureOf(list) };
+    assert.equal((await ask('started')).status, 202);
+    await offers('99.0.0');
+    console.log('looks at each start: ok');
+  } finally {
+    await stop();
   }
 }
 
 try {
+  await looks();
   await attempt('updates and goes on', {}, { state: 'updated', restarted: true });
   await attempt('goes back when the new one does not start', { broken: true }, { state: 'failed', message: /did not start/, restarted: true });
   if (!windows) {

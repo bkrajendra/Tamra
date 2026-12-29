@@ -198,7 +198,7 @@ KiCad gives out only the first sheet of an unsaved schematic, so changes on othe
 
 ## Updates
 
-Tamra looks for a new version on GitHub once a day and offers it. "Update and restart" downloads it, checks the publisher's signature and the checksum, and opens your project again. If the new version does not start, the old one comes back. Settings has "Check now" and a switch for the daily check. Nothing about you or your projects is sent.
+The status bar shows the version of Tamra you have. Each time you start Tamra, it looks for a new version on GitHub in the background. When there is one, the version gets a dot and a message tells you about it. Close the message if you want to wait: the dot stays, and a click on the version brings the message back. "Update and restart" downloads it, checks the publisher's signature and the checksum, and opens your project again. If the new version does not start, the old one comes back. Settings has "Check now" and a switch for the check at each start. Nothing about you or your projects is sent.
 
 Tamra must be in a folder you can write to, which is the case after a normal installation. A copy you built yourself does not update itself.
 
