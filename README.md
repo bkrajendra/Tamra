@@ -31,7 +31,7 @@ This is an early version, and an AI assistant makes mistakes. Have an engineer r
 
 ## Small, fast and local
 
-Tamra is one program written in Rust, with the web interface inside it. Each download is under 10 MB, and there is no runtime or database to install. It starts in well under a second; the first drawings take as long as KiCad needs.
+Tamra is one program written in Rust, with the web interface inside it. The downloads are 6 to 14 MB, and there is no runtime or database to install. It starts in well under a second; the first drawings take as long as KiCad needs.
 
 It listens on your own machine only, behind a key that is new on every start. Your projects stay on your computer unless you use an assistant: then your messages and what it reads from the project go to the company that makes it. Tamra never sees your password or sign-in token.
 
