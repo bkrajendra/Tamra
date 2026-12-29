@@ -1,7 +1,9 @@
-# Tamra EDA Viewer
+# Tamra: viewing and live updates
+
+> This was written for the first release, when Tamra only showed designs. Since 0.2.0 an AI assistant can also edit them from Tamra's chat. [ai-workspace-spec.md](ai-workspace-spec.md) describes that part, and is the rule wherever the two differ about changing a project. "The viewer" below means the part of Tamra that opens, draws and checks a design.
 
 **Product and system implementation specification**  
-**Status:** Proposed  
+**Status:** Built, first released in 0.1.0  
 **Specification version:** 1.0  
 **Target:** Standalone Tamra binary with optional integration to `thingsvu-tools` / `kicad-ai-mcp`  
 **Initial source format:** KiCad  
@@ -22,7 +24,7 @@ The viewer is a consumer of design state, not an EDA engine and not a second KiC
 1. **Independent operation.** The viewer must open and inspect KiCad projects without an AI agent, MCP client, or KiCad GUI running.
 2. **Optional MCP integration.** When `kicad-ai-mcp` is available, the viewer receives live design updates, including applied changes that have not yet been saved to disk.
 3. **MCP independence.** The MCP server must remain fully usable when the viewer is not installed, configured, running, or reachable.
-4. **Read-only initial scope.** The viewer does not modify KiCad files or change an active KiCad session. Editing through the viewer is out of scope. The AI workspace, planned for 0.2.0, lets an agent's tools change the design ([ai-workspace-spec.md](ai-workspace-spec.md)).
+4. **Viewing changes nothing.** The viewer does not modify KiCad files or change an active KiCad session. Changes come from the AI workspace, where an agent's tools edit the design under the access level that the user chose ([ai-workspace-spec.md](ai-workspace-spec.md)).
 5. **KiCad fidelity.** Use KiCad's own export and validation capabilities where they provide more faithful output than an independently implemented renderer.
 6. **Incremental user experience.** Update the affected view as soon as a committed change is available. Avoid reloading the application, losing camera state, or flashing the entire workspace.
 7. **Explicit state provenance.** Clearly distinguish an applied but unsaved design, a saved design, a stale view, and a render that has not completed.
@@ -48,7 +50,7 @@ The viewer is a consumer of design state, not an EDA engine and not a second KiC
 
 ### 1.3 Non-goals for the initial release
 
-- Editing schematics or PCBs in the viewer.
+- Editing schematics or PCBs by hand in the viewer. Editing through an AI assistant came with 0.2.0.
 - Replacing KiCad's schematic editor, PCB editor, rule engine, or file format.
 - Implementing a complete new electrical design engine.
 - Implementing ERC or DRC independently.
