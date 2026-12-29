@@ -52,7 +52,7 @@ It listens on your own machine only, behind a key that is new on every start. Yo
 
 3. Press "Sign in…" beside your assistant, open or create a project, and press "Chat". The guide has [each step](docs/guide.md#connect-an-ai-assistant).
 
-Both kinds update themselves when you agree to it. On Windows, Tamra is not signed yet: choose "More info" and "Run anyway" at the first start.
+Installed and unpacked copies both update themselves when you agree to it. On Windows, Tamra is not signed yet: choose "More info" and "Run anyway" at the first start.
 
 ## Documentation
 
