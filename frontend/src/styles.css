@@ -1724,6 +1724,7 @@ footer > span {
 footer .first {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   padding: 0 14px 0 0;
   border: 0;
 }
@@ -2099,18 +2100,72 @@ table.tools th {
   gap: 8px;
 }
 
-.update {
+.version {
+  position: relative;
+  flex: none;
+}
+
+.version > button {
+  position: relative;
+  padding: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.version > button:hover {
+  background: var(--hover);
+}
+
+.version .dot {
+  position: absolute;
+  inset: 0 0 auto auto;
+  background: var(--main);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
+.version .dot[data-state='failed'] {
+  background: var(--bad);
+}
+
+footer .version {
+  padding-inline-start: 14px;
+  border-inline-start: 1px solid var(--line);
+}
+
+/* Where there is no status bar. */
+.corner {
   position: fixed;
-  right: 16px;
-  bottom: 60px;
+  right: 14px;
+  bottom: 10px;
+}
+
+.update {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 14px);
   z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  width: max-content;
   max-width: min(560px, calc(100vw - 32px));
   padding: 10px 12px 10px 16px;
   box-shadow: 0 8px 28px rgb(20 10 50 / 25%);
+  white-space: normal;
+}
+
+/* Points at the version. */
+.update::after {
+  content: '';
+  position: absolute;
+  right: 20px;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  background: inherit;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  rotate: 45deg;
 }
 
 .update a:not(.button) {
@@ -3091,6 +3146,10 @@ a.button {
 }
 
 @media (max-width: 1000px) {
+  footer > span:not(.first, .versions, .pointer) {
+    display: none;
+  }
+
   .app.with-chat {
     grid-template: 60px minmax(0, 1fr) minmax(0, 1fr) 44px / minmax(0, 1fr);
     grid-template-areas: 'header' 'center' 'chat' 'footer';

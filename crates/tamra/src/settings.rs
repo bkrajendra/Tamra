@@ -15,7 +15,7 @@ pub struct Settings {
     pub setup_done: bool,
     /// The `kicad-cli` to use before any that is found.
     pub kicad_cli: Option<PathBuf>,
-    /// Look for a new version of Tamra once a day.
+    /// Look for a new version of Tamra at each start.
     pub check_updates: bool,
     /// Offer the chat beside an open project.
     pub chat: bool,

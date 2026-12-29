@@ -24,9 +24,11 @@ interface Props {
   onTools: () => void;
   facts: string[];
   showsPointer: boolean;
+  /** Tamra's own. */
+  version: ReactNode;
 }
 
-export function StatusBar({ problem, check, tools, onTools, facts, showsPointer }: Props) {
+export function StatusBar({ problem, check, tools, onTools, facts, showsPointer, version }: Props) {
   return (
     <footer className="card">
       <span className="first" role="status">
@@ -52,6 +54,7 @@ export function StatusBar({ problem, check, tools, onTools, facts, showsPointer 
         <span key={fact}>{fact}</span>
       ))}
       {showsPointer && <Pointer />}
+      {version}
     </footer>
   );
 }

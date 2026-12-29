@@ -89,7 +89,12 @@ pub fn show() -> std::io::Result<()> {
         quit()?;
     }
     let address = match running(&dir) {
-        Some(address) => address,
+        Some(address) => {
+            if let Err(error) = address.ask("POST", "started") {
+                eprintln!("tamra: the running Tamra was not told of this start: {error}");
+            }
+            address
+        }
         None => {
             start(&std::env::current_exe()?, false)?;
             let started = Instant::now();

@@ -107,7 +107,7 @@ export interface Settings {
   setupDone: boolean;
   /** The kicad-cli to use before any that is found. */
   kicadCli: string | null;
-  /** Look for a new version once a day. */
+  /** Look for a new version at each start. */
   checkUpdates: boolean;
   /** Offer the chat beside an open project. */
   chat: boolean;

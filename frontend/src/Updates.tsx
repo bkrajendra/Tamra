@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { changeSettings, lookForUpdate, startUpdate, type Settings, type NewVersion } from './api';
+import { readCookie, writeCookie } from './cookie';
 import { HOME } from './menus';
 
 const notesOf = (version: string) => `${HOME}/releases/tag/v${version}`;
@@ -32,27 +33,74 @@ function describe(update: NewVersion): string {
   }
 }
 
-/** Tells of a new version, how its installation goes, and how that ended. */
-export function UpdateNotice({ update }: { update: NewVersion }) {
-  const [closed, setClosed] = useState<string | null>(null);
+const COOKIE = 'tamra_update';
+
+/** Names what was closed. Only a new version is remembered for the next start, in letters a cookie can hold. */
+function nameOf(update: NewVersion): string {
+  if (update.state === 'available') return update.version.replaceAll('.', '_');
+  // Closed once, it stays closed through all its steps.
+  return update.state === 'working' ? 'working' : describe(update);
+}
+
+interface VersionProps {
+  version: string;
+  update: NewVersion;
+  /** Holds the message back while something else tells the same. */
+  quiet: boolean;
+  /** Where to look for a new version, while there is nothing to tell. */
+  onSettings: () => void;
+}
+
+/** The version that runs. Tells above it of a new one, how its installation goes, and how that ended. */
+export function Version({ version, update, quiet, onSettings }: VersionProps) {
+  const [closed, setClosed] = useState(() => readCookie(COOKIE) ?? null);
+  const button = useRef<HTMLButtonElement>(null);
   const text = describe(update);
-  if (!['available', 'working', 'failed', 'updated'].includes(update.state) || closed === text) return null;
+  const tells = ['available', 'working', 'failed', 'updated'].includes(update.state);
+  const open = tells && !quiet && closed !== nameOf(update);
+  const close = () => {
+    setClosed(nameOf(update));
+    if (update.state === 'available') writeCookie(COOKIE, nameOf(update));
+    button.current?.focus();
+  };
+  const label = [`Tamra ${version}`, tells && text].filter(Boolean).join('. ');
   return (
-    <aside className="card update" role={update.state === 'failed' ? 'alert' : 'status'}>
-      <span className={update.state === 'failed' ? 'bad' : ''}>{text}</span>
-      {(update.state === 'available' || update.state === 'updated') && <Notes version={update.version} />}
-      {update.state === 'available' && <UpdateButton />}
-      {update.state === 'failed' && (
-        <a href={`${HOME}/releases/latest`} target="_blank" rel="noopener noreferrer">
-          Download it
-        </a>
+    <div
+      className="version"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !open) return;
+        // Escape also clears what is picked, which is not meant here.
+        e.stopPropagation();
+        close();
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-label={label}
+        title={label}
+        aria-expanded={tells ? open : undefined}
+        onClick={() => (!tells ? onSettings() : open ? close() : setClosed(null))}
+      >
+        v{version}
+        {(update.state === 'available' || update.state === 'failed') && <span className="dot" data-state={update.state} />}
+      </button>
+      {open && (
+        <aside className="card update" role={update.state === 'failed' ? 'alert' : 'status'}>
+          <span className={update.state === 'failed' ? 'bad' : ''}>{text}</span>
+          {(update.state === 'available' || update.state === 'updated') && <Notes version={update.version} />}
+          {update.state === 'available' && <UpdateButton />}
+          {update.state === 'failed' && (
+            <a href={`${HOME}/releases/latest`} target="_blank" rel="noopener noreferrer">
+              Download it
+            </a>
+          )}
+          <button type="button" className="icon" aria-label="Close" title="Close" onClick={close}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        </aside>
       )}
-      {update.state !== 'working' && (
-        <button type="button" className="icon" aria-label="Close" title="Close" onClick={() => setClosed(text)}>
-          <X size={16} aria-hidden="true" />
-        </button>
-      )}
-    </aside>
+    </div>
   );
 }
 
@@ -89,7 +137,7 @@ export function UpdateSettings({ version, update, settings }: { version: string;
               checked={settings.checkUpdates}
               onChange={(e) => void changeSettings({ checkUpdates: e.target.checked }).catch(() => {})}
             />
-            Look for a new version on GitHub once a day
+            Look for a new version on GitHub each time Tamra starts
           </label>
           <div className="start">
             {update.state === 'available' && <UpdateButton />}
