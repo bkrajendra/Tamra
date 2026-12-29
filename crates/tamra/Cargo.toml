@@ -1,6 +1,6 @@
 [package]
 name = "tamra"
-description = "Local viewer for KiCad projects"
+description = "Local viewer and AI editor for KiCad projects"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
