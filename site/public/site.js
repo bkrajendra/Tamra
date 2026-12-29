@@ -23,10 +23,6 @@
       if (size) size.textContent = megabytes(asset.size);
     });
     $('release-name').textContent = `Version ${version} is out`;
-    const date = new Date(release.published_at);
-    const day = Number.isNaN(date.getTime()) ? ''
-      : `, ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
-    $('release-line').textContent = `Version ${version}${day}. `;
     offerDownload();
   }
 
@@ -36,10 +32,10 @@
     try { return JSON.parse(localStorage.getItem('release')); } catch { return null; }
   }
   function keep(release) {
-    const { tag_name, published_at, assets } = release;
+    const { tag_name, assets } = release;
     const files = assets.map(({ name, size, browser_download_url }) => ({ name, size, browser_download_url }));
     try {
-      localStorage.setItem('release', JSON.stringify({ at: Date.now(), release: { tag_name, published_at, assets: files } }));
+      localStorage.setItem('release', JSON.stringify({ at: Date.now(), release: { tag_name, assets: files } }));
     } catch { /* private window */ }
   }
   async function loadRelease() {
