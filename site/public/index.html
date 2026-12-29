@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tamra: an AI-first editor for KiCad projects</title>
+<meta name="description" content="Tamra is a fast, local, AI-first editor for KiCad projects. Free and open source, for Windows, macOS and Linux.">
+<meta name="theme-color" content="#ffffff">
+<link rel="canonical" href="https://tamra.rajendrakhope.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://tamra.rajendrakhope.com/">
+<meta property="og:title" content="Tamra: an AI-first editor for KiCad projects">
+<meta property="og:description" content="See the schematic, the PCB and the board in 3D in your browser. Free and open source, for Windows, macOS and Linux.">
+<meta property="og:image" content="https://tamra.rajendrakhope.com/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-schematic" viewBox="0 0 24 24"><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M5 17c0-7 5-12 12-12"/></symbol>
+  <symbol id="i-pcb" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+  <symbol id="i-3d" viewBox="0 0 24 24"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 12l8.5-5M12 12v9.5"/></symbol>
+  <symbol id="i-pick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3.5v12M6.5 10.5 12 16l5.5-5.5M4.5 20.5h15"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <div class="wrap nav__in">
+    <a class="brand" href="/" aria-label="Tamra home"><img src="/logo.svg" alt="" width="32" height="32">Tamra</a>
+    <nav class="nav__links" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#chat">AI chat</a>
+      <a href="https://github.com/bkrajendra/Tamra/blob/main/docs/guide.md">User guide</a>
+      <a href="https://github.com/bkrajendra/Tamra">GitHub</a>
+    </nav>
+    <a class="btn btn--primary btn--sm" href="#download">Download</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="hero__bg" aria-hidden="true"></div>
+    <div class="wrap">
+      <a class="pill" href="https://github.com/bkrajendra/Tamra/releases/latest" id="release-pill"><i></i><span>Version <span data-version>0.1.2</span> is out<span data-until="0.2.0">, AI chat comes with 0.2.0</span></span></a>
+      <h1>Open your board. <span class="grad-text">Talk to it.</span></h1>
+      <p class="hero__sub">Tamra is a fast, local, AI-first editor for KiCad projects. See the schematic, the PCB and the board in 3D in your browser, and design with an assistant in the chat beside them.</p>
+      <div class="hero__ctas">
+        <a class="btn btn--primary" href="#download" id="main-download"><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg><span>Download Tamra</span></a>
+        <a class="btn btn--soft" href="https://github.com/bkrajendra/Tamra">Source on GitHub</a>
+      </div>
+      <p class="hero__note" id="main-note">Free and open source. Windows, macOS and Linux, under 11 MB.</p>
+    </div>
+
+    <div class="stage" id="stage">
+      <div class="window" id="window">
+        <div class="window__bar">
+          <span class="window__name"><img src="/logo.svg" alt="" width="22" height="22">thingsvu-node</span>
+          <div class="switch" role="tablist" aria-label="View of the board">
+            <button role="tab" id="tab-schematic" aria-controls="shot" aria-selected="false" tabindex="-1" data-shot="schematic" data-alt="The Ethernet sheet of a schematic in Tamra, with one chip picked and its properties beside it"><svg class="ico" aria-hidden="true"><use href="#i-schematic"/></svg><span>Schematic</span></button>
+            <button role="tab" id="tab-pcb" aria-controls="shot" aria-selected="false" tabindex="-1" data-shot="pcb" data-alt="The copper layers of the same board in Tamra, with the list of layers and the board's stackup"><svg class="ico" aria-hidden="true"><use href="#i-pcb"/></svg><span>PCB</span></button>
+            <button role="tab" id="tab-3d" aria-controls="shot" aria-selected="true" data-shot="3d" data-alt="The same board in Tamra in realistic 3D, with its connectors, chips and board properties"><svg class="ico" aria-hidden="true"><use href="#i-3d"/></svg><span>3D</span></button>
+          </div>
+        </div>
+        <div class="window__body" id="shot" role="tabpanel" aria-labelledby="tab-3d">
+          <img id="shot-img" src="/img/3d.webp" srcset="/img/3d-1100.webp 1100w, /img/3d.webp 2200w" sizes="(max-width: 760px) 900px, 1080px" width="2200" height="936" alt="The same board in Tamra in realistic 3D, with its connectors, chips and board properties" fetchpriority="high">
+        </div>
+      </div>
+      <p class="stage__note" data-until="0.2.0">The realistic 3D look in this picture comes with version 0.2.0.</p>
+    </div>
+  </section>
+
+  <section class="sec sec--soft" id="download">
+    <div class="wrap">
+      <div class="head head--c">
+        <h2>Download Tamra</h2>
+        <p>Version <span data-version>0.1.2</span><span id="release-date">, 28 December 2026</span>. Install it once, and Tamra offers each new version itself.</p>
+      </div>
+      <div class="os">
+        <article class="os__card" data-os="windows">
+          <h3>Windows</h3>
+          <p class="os__for">64-bit (x64)</p>
+          <a class="btn btn--primary" data-asset="windows-x64-setup.exe" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-windows-x64-setup.exe">Download installer <small data-size>5.5 MB</small></a>
+          <a class="os__alt" data-asset="windows-x64.zip" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-windows-x64.zip">Zip, runs without installing</a>
+          <p class="os__note">Tamra is not signed for Windows yet. At the first start choose “More info”, then “Run anyway”.</p>
+        </article>
+        <article class="os__card" data-os="macos">
+          <h3>macOS</h3>
+          <p class="os__for">Apple silicon and Intel</p>
+          <a class="btn btn--primary" data-asset="macos-universal.dmg" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-macos-universal.dmg">Download disk image <small data-size>10.1 MB</small></a>
+          <a class="os__alt" data-asset="macos-universal.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-macos-universal.tar.gz">Archive, runs without installing</a>
+          <p class="os__note">Signed and notarised by Apple. Open the image and drag Tamra to Applications.</p>
+        </article>
+        <article class="os__card" data-os="linux">
+          <h3>Linux</h3>
+          <p class="os__for">x64 and arm64, no sudo needed</p>
+          <div class="cmd"><code id="cmd">curl -fsSL https://github.com/bkrajendra/Tamra/releases/latest/download/install.sh | sh</code></div>
+          <button class="btn btn--primary" id="copy" type="button">Copy install command</button>
+          <p class="os__alts">Archives: <a data-asset="linux-x64.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-linux-x64.tar.gz">x64</a> <a data-asset="linux-arm64.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-linux-arm64.tar.gz">arm64</a></p>
+        </article>
+      </div>
+      <div class="need">
+        <h3>What else you need</h3>
+        <dl>
+          <div><dt>To look around</dt><dd>Nothing. Tamra comes with a sample board.</dd></div>
+          <div><dt>For your own projects</dt><dd><a href="https://www.kicad.org/download/">KiCad</a>. Version 11 is recommended; version 10 works in part.</dd></div>
+          <div><dt>To design by chat <span class="tag" data-until="0.2.0">from 0.2.0</span></dt><dd>KiCad 11, <code>kicad-ai-mcp</code>, which Tamra can install for you, and your own Claude Code or Codex account.</dd></div>
+        </dl>
+        <p class="need__more"><a href="https://github.com/bkrajendra/Tamra/releases/latest">Release notes and checksums</a> <a href="https://github.com/bkrajendra/Tamra/releases">Older versions</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="features">
+    <div class="wrap">
+      <div class="head">
+        <h2>The whole project, without opening KiCad’s windows.</h2>
+        <p>KiCad still does the drawing and the checking in the background. Looking at a project never changes its files.</p>
+      </div>
+      <div class="bento">
+        <article class="card card--wide reveal">
+          <div class="card__ico"><svg aria-hidden="true"><use href="#i-pick"/></svg></div>
+          <h3>Pick a part, find it everywhere</h3>
+          <p>Click a part, pin, track or net. Tamra shows what it is, highlights it on the layers you have on, and takes you to it on its sheet or on the PCB.</p>
+        </article>
+        <article class="card card--wide reveal">
+          <div class="card__ico"><svg aria-hidden="true"><use href="#i-check"/></svg></div>
+          <h3>KiCad’s own rule checks</h3>
+          <p>Run ERC and DRC from the side panel and pick a finding to go straight to the place. When the design changes, old results are marked out of date.</p>
+        </article>
+        <article class="card reveal">
+          <div class="card__ico"><svg aria-hidden="true"><use href="#i-live"/></svg></div>
+          <h3>Follows every save</h3>
+          <p>Save in KiCad and only the sheets and layers that changed are drawn again. Your view stays where it was.</p>
+        </article>
+        <article class="card reveal">
+          <div class="card__ico"><svg aria-hidden="true"><use href="#i-3d"/></svg></div>
+          <h3>The board in 3D</h3>
+          <p>Turn the assembled board, and hide parts, silkscreen, solder mask or copper to see what is underneath.</p>
+        </article>
+        <article class="card reveal">
+          <div class="card__ico"><svg aria-hidden="true"><use href="#i-lock"/></svg></div>
+          <h3>Stays on your machine</h3>
+          <p>One small program written in Rust. It listens on your computer only, behind a key that is new on every start.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec dark" id="chat">
+    <div class="wrap">
+      <div class="duo">
+        <div class="head">
+          <span class="tag" data-until="0.2.0">Coming in version 0.2.0</span>
+          <h2>It asks before it touches your design.</h2>
+          <p>Describe a board, or ask for one change. The assistant works out a plan, shows you exactly what it would do, and waits for you.</p>
+          <ul class="ticks">
+            <li><svg class="check" aria-hidden="true"><use href="#i-check"/></svg><div><b>You set how far it may go</b><span>Ask before every change, edit freely, or only look.</span></div></li>
+            <li><svg class="check" aria-hidden="true"><use href="#i-check"/></svg><div><b>You watch it work</b><span>Changes appear in the schematic and on the PCB before they are saved.</span></div></li>
+            <li><svg class="check" aria-hidden="true"><use href="#i-check"/></svg><div><b>You use your own account</b><span>Claude Code or Codex. Your messages, and what the assistant reads from the project, go to the company that makes it. Tamra never sees your password.</span></div></li>
+          </ul>
+        </div>
+        <figure class="approval">
+          <img src="/img/approval.webp" width="702" height="760" loading="lazy" alt="Tamra asks “Make this change?” and lists new values and part numbers for five resistors, with the buttons Deny and Allow once">
+          <figcaption>The approval card in Tamra’s chat</figcaption>
+        </figure>
+      </div>
+
+      <div class="stages">
+        <h3>From an idea to manufacturing files</h3>
+        <ol>
+          <li><b>Brief</b><span>You approve it</span></li>
+          <li><b>Parts</b><span>You approve them</span></li>
+          <li><b>Schematic</b><span>ERC finds no errors</span></li>
+          <li><b>Board</b><span>DRC finds no errors</span></li>
+          <li><b>Review</b><span>The whole design is checked</span></li>
+          <li><b>Files</b><span>Gerber, drill, parts list, placement</span></li>
+        </ol>
+        <p>An assistant makes mistakes, and passing the checks does not prove that a circuit works. Have an engineer review a design before you order it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="wrap">
+      <div class="cta__box">
+        <img src="/logo.svg" alt="" width="84" height="84" loading="lazy">
+        <h2>Try it on a board you know.</h2>
+        <p>No KiCad on this computer? Start with the sample board.</p>
+        <a class="btn btn--light" href="#download">Download Tamra</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer__in">
+    <div class="footer__brand">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28">Tamra</a>
+      <p><span lang="sa">ताम्र</span> means copper, the metal that carries every signal on a circuit board.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/bkrajendra/Tamra/blob/main/docs/guide.md">User guide</a></li>
+      <li><a href="https://github.com/bkrajendra/Tamra/issues">Report a problem</a></li>
+      <li><a href="https://github.com/bkrajendra/Tamra/blob/main/LICENSE">GPL-3.0-or-later</a></li>
+      <li><a href="https://thingsvu.com">ThingsVU</a></li>
+      <li><a href="https://rajendrakhope.com">Rajendra Khope</a></li>
+    </ul>
+  </div>
+  <p class="wrap footer__legal">KiCad, Windows, macOS and Linux are trademarks of their owners. Tamra is an independent project.</p>
+</footer>
+</body>
+</html>

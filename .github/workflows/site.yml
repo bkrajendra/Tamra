@@ -1,0 +1,48 @@
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  pull_request:
+    paths: ["site/**", ".github/workflows/site.yml"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: site-${{ github.ref }}
+
+jobs:
+  image:
+    name: Site image
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses SHA-256 objects, which older checkout versions cannot fetch.
+      - uses: actions/checkout@v7
+      - name: Read the image name from the deployment
+        id: image
+        run: |
+          image=$(sed -n 's/^ *image: *//p' site/k8s/tamra-site-app.yaml)
+          [[ $image =~ ^ghcr\.io/bkrajendra/tamra-site:[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+      - name: Build and try out
+        run: |
+          docker build --pull --label org.opencontainers.image.source=https://github.com/bkrajendra/Tamra -t "${{ steps.image.outputs.name }}" site
+          docker run -d --name site --read-only --tmpfs /tmp --cap-drop ALL -p 8080:8080 "${{ steps.image.outputs.name }}"
+          curl -fsS --retry 5 --retry-all-errors --retry-delay 1 http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/ | grep -q 'id="download"'
+      # A pull request from a fork has no right to push.
+      - name: Push
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # A published tag stays as it is, so that a restarted pod never gets other contents.
+          if docker manifest inspect "${{ steps.image.outputs.name }}" > /dev/null 2>&1; then
+            echo "::notice::${{ steps.image.outputs.name }} exists already. Raise the version to publish a change."
+          else
+            docker push "${{ steps.image.outputs.name }}"
+          fi
