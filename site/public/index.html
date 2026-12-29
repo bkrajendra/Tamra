@@ -49,14 +49,14 @@
   <section class="hero">
     <div class="hero__bg" aria-hidden="true"></div>
     <div class="wrap">
-      <a class="pill" href="https://github.com/bkrajendra/Tamra/releases/latest" id="release-pill"><i></i><span>Version <span data-version>0.1.2</span> is out<span data-until="0.2.0">, AI chat comes with 0.2.0</span></span></a>
+      <a class="pill" href="https://github.com/bkrajendra/Tamra/releases/latest" id="release-pill"><i></i><span id="release-name">Newest release on GitHub</span></a>
       <h1>Open your board. <span class="grad-text">Talk to it.</span></h1>
       <p class="hero__sub">Tamra is a fast, local, AI-first editor for KiCad projects. See the schematic, the PCB and the board in 3D in your browser, and design with an assistant in the chat beside them.</p>
       <div class="hero__ctas">
         <a class="btn btn--primary" href="#download" id="main-download"><svg class="ico" aria-hidden="true"><use href="#i-down"/></svg><span>Download Tamra</span></a>
         <a class="btn btn--soft" href="https://github.com/bkrajendra/Tamra">Source on GitHub</a>
       </div>
-      <p class="hero__note" id="main-note">Free and open source. Windows, macOS and Linux, under 11 MB.</p>
+      <p class="hero__note" id="main-note">Free and open source. Windows, macOS and Linux.</p>
     </div>
 
     <div class="stage" id="stage">
@@ -73,7 +73,6 @@
           <img id="shot-img" src="/img/3d.webp" srcset="/img/3d-1100.webp 1100w, /img/3d.webp 2200w" sizes="(max-width: 760px) 900px, 1080px" width="2200" height="936" alt="The same board in Tamra in realistic 3D, with its connectors, chips and board properties" fetchpriority="high">
         </div>
       </div>
-      <p class="stage__note" data-until="0.2.0">The realistic 3D look in this picture comes with version 0.2.0.</p>
     </div>
   </section>
 
@@ -81,21 +80,21 @@
     <div class="wrap">
       <div class="head head--c">
         <h2>Download Tamra</h2>
-        <p>Version <span data-version>0.1.2</span><span id="release-date">, 28 December 2026</span>. Install it once, and Tamra offers each new version itself.</p>
+        <p><span id="release-line"></span>Install it once, and Tamra offers each new version itself.</p>
       </div>
       <div class="os">
         <article class="os__card" data-os="windows">
           <h3>Windows</h3>
           <p class="os__for">64-bit (x64)</p>
-          <a class="btn btn--primary" data-asset="windows-x64-setup.exe" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-windows-x64-setup.exe">Download installer <small data-size>5.5 MB</small></a>
-          <a class="os__alt" data-asset="windows-x64.zip" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-windows-x64.zip">Zip, runs without installing</a>
+          <a class="btn btn--primary" data-asset="windows-x64-setup.exe" href="https://github.com/bkrajendra/Tamra/releases/latest">Download installer<small data-size></small></a>
+          <a class="os__alt" data-asset="windows-x64.zip" href="https://github.com/bkrajendra/Tamra/releases/latest">Zip, runs without installing</a>
           <p class="os__note">Tamra is not signed for Windows yet. At the first start choose “More info”, then “Run anyway”.</p>
         </article>
         <article class="os__card" data-os="macos">
           <h3>macOS</h3>
           <p class="os__for">Apple silicon and Intel</p>
-          <a class="btn btn--primary" data-asset="macos-universal.dmg" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-macos-universal.dmg">Download disk image <small data-size>10.1 MB</small></a>
-          <a class="os__alt" data-asset="macos-universal.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-macos-universal.tar.gz">Archive, runs without installing</a>
+          <a class="btn btn--primary" data-asset="macos-universal.dmg" href="https://github.com/bkrajendra/Tamra/releases/latest">Download disk image<small data-size></small></a>
+          <a class="os__alt" data-asset="macos-universal.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/latest">Archive, runs without installing</a>
           <p class="os__note">Signed and notarised by Apple. Open the image and drag Tamra to Applications.</p>
         </article>
         <article class="os__card" data-os="linux">
@@ -103,7 +102,7 @@
           <p class="os__for">x64 and arm64, no sudo needed</p>
           <div class="cmd"><code id="cmd">curl -fsSL https://github.com/bkrajendra/Tamra/releases/latest/download/install.sh | sh</code></div>
           <button class="btn btn--primary" id="copy" type="button">Copy install command</button>
-          <p class="os__alts">Archives: <a data-asset="linux-x64.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-linux-x64.tar.gz">x64</a> <a data-asset="linux-arm64.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/download/v0.1.2/tamra-v0.1.2-linux-arm64.tar.gz">arm64</a></p>
+          <p class="os__alts">Archives: <a data-asset="linux-x64.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/latest">x64</a> <a data-asset="linux-arm64.tar.gz" href="https://github.com/bkrajendra/Tamra/releases/latest">arm64</a></p>
         </article>
       </div>
       <div class="need">
@@ -111,7 +110,7 @@
         <dl>
           <div><dt>To look around</dt><dd>Nothing. Tamra comes with a sample board.</dd></div>
           <div><dt>For your own projects</dt><dd><a href="https://www.kicad.org/download/">KiCad</a>. Version 11 is recommended; version 10 works in part.</dd></div>
-          <div><dt>To design by chat <span class="tag" data-until="0.2.0">from 0.2.0</span></dt><dd>KiCad 11, <code>kicad-ai-mcp</code>, which Tamra can install for you, and your own Claude Code or Codex account.</dd></div>
+          <div><dt>To design by chat</dt><dd>KiCad 11, <code>kicad-ai-mcp</code>, which Tamra can install for you, and your own Claude Code or Codex account.</dd></div>
         </dl>
         <p class="need__more"><a href="https://github.com/bkrajendra/Tamra/releases/latest">Release notes and checksums</a> <a href="https://github.com/bkrajendra/Tamra/releases">Older versions</a></p>
       </div>
@@ -158,7 +157,6 @@
     <div class="wrap">
       <div class="duo">
         <div class="head">
-          <span class="tag" data-until="0.2.0">Coming in version 0.2.0</span>
           <h2>It asks before it touches your design.</h2>
           <p>Describe a board, or ask for one change. The assistant works out a plan, shows you exactly what it would do, and waits for you.</p>
           <ul class="ticks">
@@ -210,7 +208,6 @@
       <li><a href="https://github.com/bkrajendra/Tamra/blob/main/docs/guide.md">User guide</a></li>
       <li><a href="https://github.com/bkrajendra/Tamra/issues">Report a problem</a></li>
       <li><a href="https://github.com/bkrajendra/Tamra/blob/main/LICENSE">GPL-3.0-or-later</a></li>
-      <li><a href="https://thingsvu.com">ThingsVU</a></li>
       <li><a href="https://rajendrakhope.com">Rajendra Khope</a></li>
     </ul>
   </div>

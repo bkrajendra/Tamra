@@ -7,33 +7,53 @@
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   document.documentElement.classList.add('js');
 
-  // The page is complete without this: its own links name the release it was built for.
-  const parts = (version) => version.split('.').map(Number);
-  const atLeast = (version, wanted) => {
-    const [a, b] = [parts(version), parts(wanted)];
-    const i = a.findIndex((n, k) => n !== b[k]);
-    return i < 0 || a[i] > b[i];
-  };
+  // Everything about a release comes from GitHub. The page itself names no version:
+  // without an answer, its links lead to the newest release's page.
   const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 
   function showRelease(release) {
-    const version = /^v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
+    const version = /^v(\d+\.\d+\.\d+)$/.exec(release?.tag_name)?.[1];
     if (!version || !Array.isArray(release.assets)) return;
     const found = new Map(release.assets.map((asset) => [asset.name, asset]));
-    const links = [...document.querySelectorAll('[data-asset]')];
-    const assets = links.map((link) => found.get(`tamra-v${version}-${link.dataset.asset}`));
-    if (!assets.every((asset) => asset?.browser_download_url?.startsWith(FILES))) return;
-    links.forEach((link, i) => {
-      link.href = assets[i].browser_download_url;
+    all('[data-asset]', (link) => {
+      const asset = found.get(`tamra-v${version}-${link.dataset.asset}`);
+      if (!asset?.browser_download_url?.startsWith(FILES)) return;
+      link.href = asset.browser_download_url;
       const size = link.querySelector('[data-size]');
-      if (size) size.textContent = megabytes(assets[i].size);
+      if (size) size.textContent = megabytes(asset.size);
     });
-    all('[data-version]', (el) => { el.textContent = version; });
-    all('[data-until]', (el) => { el.hidden = atLeast(version, el.dataset.until); });
+    $('release-name').textContent = `Version ${version} is out`;
     const date = new Date(release.published_at);
-    $('release-date').textContent = Number.isNaN(date.getTime()) ? ''
+    const day = Number.isNaN(date.getTime()) ? ''
       : `, ${date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+    $('release-line').textContent = `Version ${version}${day}. `;
     offerDownload();
+  }
+
+  // GitHub answers 60 requests an hour from one address, so an answer is kept for ten minutes,
+  // and an older one is better than none.
+  function kept() {
+    try { return JSON.parse(localStorage.getItem('release')); } catch { return null; }
+  }
+  function keep(release) {
+    const { tag_name, published_at, assets } = release;
+    const files = assets.map(({ name, size, browser_download_url }) => ({ name, size, browser_download_url }));
+    try {
+      localStorage.setItem('release', JSON.stringify({ at: Date.now(), release: { tag_name, published_at, assets: files } }));
+    } catch { /* private window */ }
+  }
+  async function loadRelease() {
+    const last = kept();
+    if (last) showRelease(last.release);
+    const age = Date.now() - last?.at;
+    if (age >= 0 && age < 600000) return;
+    try {
+      const answer = await fetch(RELEASE, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!answer.ok) return;
+      const release = await answer.json();
+      showRelease(release);
+      keep(release);
+    } catch { /* the links work without it */ }
   }
 
   function system() {
@@ -62,10 +82,7 @@
     card.append(label);
     offerDownload();
   }
-  fetch(RELEASE, { headers: { Accept: 'application/vnd.github+json' } })
-    .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(`GitHub answered ${answer.status}`))))
-    .then(showRelease)
-    .catch(() => {});
+  loadRelease();
 
   // Views of the board
   const tabs = [...document.querySelectorAll('[data-shot]')];
