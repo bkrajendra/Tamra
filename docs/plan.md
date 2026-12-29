@@ -1,6 +1,6 @@
 # Tamra: plan to first useful release
 
-24 December 2026. Steps 1 to 3 are done. Step 4 is being built in parts. The product specification is [spec.md](spec.md).
+All four steps are done, and 0.1.0 was released on 26 December 2026. This page is kept as a record of that release, in which Tamra only showed designs. Editing with an AI assistant came with 0.2.0 and is described in [ai-workspace-spec.md](ai-workspace-spec.md). The product specification is [spec.md](spec.md).
 
 ## Goal
 
