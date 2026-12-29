@@ -35,7 +35,7 @@ use app::{Address, Place};
 use update::{Resume, Swapped, Updates};
 
 #[derive(Parser)]
-#[command(version, about = "Local viewer and AI editor for KiCad projects")]
+#[command(version, about = "Local, AI-first editor for KiCad projects")]
 struct Cli {
     /// Without one, Tamra runs in the background and shows its start page
     #[command(subcommand)]
