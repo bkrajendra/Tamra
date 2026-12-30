@@ -54,6 +54,7 @@ Write a table for each block: part, why, manufacturer's number, supplier's numbe
 
 - Get symbols and footprints that KiCad lacks with `lib_import_plan`, and compare their pins with the datasheet.
 - Draw one block at a time, with decoupling, pull-ups, protection and test points as the datasheets ask for. Give each part its value, footprint, manufacturer's number and supplier's number at once.
+- The page size and title block are the user's, who sets them in Tamra for all sheets. Do not change them with `sch_page_plan` unless asked. After adding a sheet, say that saving “Project settings” in the File menu gives it the project's page.
 - Use a sheet for each block if the design does not fit on one page that can be read well.
 - Run `sch_run_erc` and `sch_review`, and repair what they find. Do not hide a finding with a flag unless it is certain, and then say why.
 

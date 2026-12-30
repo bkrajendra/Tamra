@@ -4,9 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 use tamra_core::model::ProjectView;
+use tamra_kicad::pages;
 use tamra_kicad::starter::Starter;
 use tamra_kicad::Project;
 use tokio::sync::{watch, Mutex, Notify};
@@ -22,6 +24,9 @@ use crate::settings::{Kept, Settings};
 use crate::tools::{Tools, ToolsView};
 use crate::update::{self, Updates};
 use crate::watch::Watcher;
+
+/// How long a KiCad may take to close its files after its user has ended.
+const LET_GO: Duration = Duration::from_secs(3);
 
 pub struct Host {
     port: u16,
@@ -261,8 +266,15 @@ impl Host {
     }
 
     /// Makes the project `name` in `folder` and opens it. Gives the path of its file.
-    pub async fn create(&self, folder: PathBuf, name: String, wishes: Option<String>) -> Result<String, String> {
-        let making = tokio::task::spawn_blocking(move || Starter::create(&folder, name.trim(), wishes.as_deref()));
+    pub async fn create(
+        &self,
+        folder: PathBuf,
+        name: String,
+        wishes: Option<String>,
+        page: Option<pages::Wanted>,
+    ) -> Result<String, String> {
+        let making =
+            tokio::task::spawn_blocking(move || Starter::create(&folder, name.trim(), wishes.as_deref(), page));
         let made = making.await.map_err(|e| e.to_string())??;
         match self.open(made.dir()).await {
             Ok(path) => Ok(path),
@@ -271,6 +283,43 @@ impl Host {
                 Err(why)
             }
         }
+    }
+
+    /// Changes the page settings in the files of the open project. Whoever has the schematic open
+    /// would write the old ones again, so an assistant at rest is ended, which goes on when asked.
+    pub async fn change_pages(
+        &self,
+        open: Arc<Open>,
+        change: impl FnOnce(&Project) -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        // Neither opens nor closes a project meanwhile.
+        let _running = self.running.lock().await;
+        if !self.current().is_some_and(|now| Arc::ptr_eq(&now, &open)) {
+            return Err("Another project was opened meanwhile.".to_owned());
+        }
+        if self.agents.is_busy() {
+            return Err("The assistant is still working. Wait until it is done, or stop it.".to_owned());
+        }
+        let unsaved = self.agents.unsaved();
+        if !unsaved.is_empty() {
+            return Err(agent::not_saved(&unsaved));
+        }
+        if open.state.view().schematic.unsaved {
+            return Err("The schematic has changes that are not saved. Save them first.".to_owned());
+        }
+        if self.agents.status().is_some() {
+            self.agents.end().await;
+            // The KiCad that it used takes a moment to let go of the files.
+            let started = tokio::time::Instant::now();
+            while open.state.project().is_open_in_kicad() && started.elapsed() < LET_GO {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+        let project = open.state.project().clone();
+        let changing = tokio::task::spawn_blocking(move || change(&project));
+        changing.await.unwrap_or_else(|e| Err(e.to_string()))?;
+        open.state.files_changed();
+        Ok(())
     }
 
     pub async fn close(&self) {

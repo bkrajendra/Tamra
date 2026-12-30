@@ -52,6 +52,8 @@ export interface Sheet {
   page: string;
   depth: number;
   asset: string | null;
+  /** The same drawing with the page's frame and title block. */
+  framed?: string | null;
   viewBox: ViewBox | null;
 }
 
@@ -279,10 +281,71 @@ export async function readDetails<T>(id: string): Promise<T> {
 export const openProject = (path: string, stop = false) => send(stopping('open', stop), { path });
 
 /** Makes a project in a folder of its own in `folder`, and opens it. Gives the path of its file. */
-export async function makeProject(name: string, folder: string, wishes: string | null, stop = false): Promise<string> {
-  const response = await post(stopping('projects', stop), { name, folder, wishes });
+export async function makeProject(
+  name: string,
+  folder: string,
+  wishes: string | null,
+  page: WantedPages | null,
+  stop = false,
+): Promise<string> {
+  const response = await post(stopping('projects', stop), { name, folder, wishes, page });
   return ((await response.json()) as { path: string }).path;
 }
+
+// The shapes in crates/tamra-kicad/src/pages.rs.
+
+export interface PageSize {
+  /** As KiCad names it, or `User` for one with a width and height. */
+  size: string;
+  portrait: boolean;
+  widthMm: number | null;
+  heightMm: number | null;
+}
+
+/** The page and title block of a sheet, or what the project's sheets share. */
+export interface PageSettings {
+  paper: PageSize;
+  title: string;
+  date: string;
+  revision: string;
+  company: string;
+  /** Always nine. The first is comment 1. */
+  comments: string[];
+}
+
+export interface WantedPages {
+  settings: PageSettings;
+  template: string;
+}
+
+export interface SheetPage {
+  settings: PageSettings;
+  /** The fields that it has for itself. */
+  own: string[];
+  /** It should have the project's settings and does not. */
+  behind: boolean;
+}
+
+export interface Pages {
+  project: PageSettings;
+  template: string;
+  otherTemplate: string | null;
+  /** By sheet file. */
+  sheets: Record<string, SheetPage>;
+}
+
+export async function readPages(): Promise<Pages> {
+  const response = await fetch('/api/v1/pages');
+  if (!response.ok) throw new Error(await reason(response));
+  return (await response.json()) as Pages;
+}
+
+/** Changes the project's settings, and every sheet's that has none of its own. */
+export const savePages = (wanted: WantedPages) => send('pages', wanted);
+
+/** Changes one sheet file. What is not `own` becomes the project's. */
+export const saveSheetPage = (file: string, settings: PageSettings, own: string[]) =>
+  send('pages/sheet', { file, settings, own });
 
 /** `stop` also ends the turn of an agent, without which Tamra refuses. */
 const stopping = (what: string, stop: boolean) => (stop ? `${what}?stop=true` : what);

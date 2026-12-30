@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { About } from './About';
 import { changeSettings, closeProject, makeProject, openProject, quit, readRecent, readSample, type Project } from './api';
+import { saveFrame } from './controls';
 import { NewProject, type Wish } from './NewProject';
 import { OpenProject } from './OpenProject';
 import { Dialog } from './Dialog';
@@ -86,8 +87,10 @@ export function App() {
       )
       .finally(() => setOpening(false));
   };
-  const make = async ({ name, folder, prompt, wishes }: Wish, stop: boolean) => {
-    const path = await makeProject(name, folder, wishes, stop);
+  const make = async ({ name, folder, prompt, wishes, page }: Wish, stop: boolean) => {
+    // Whoever fills in a title block wants to see it.
+    if (page) saveFrame(true);
+    const path = await makeProject(name, folder, wishes, page, stop);
     setBegin(prompt ? { path, prompt } : null);
   };
   const ask = (window: 'open' | 'new') => {

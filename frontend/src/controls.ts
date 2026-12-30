@@ -29,6 +29,12 @@ const TOOLS_COOKIE = 'tamra_tools';
 export const savedToolsShown = () => readCookie(TOOLS_COOKIE) !== 'hidden';
 export const saveToolsShown = (shown: boolean) => writeCookie(TOOLS_COOKIE, shown ? 'shown' : 'hidden');
 
+const FRAME_COOKIE = 'tamra_frame';
+
+/** Whether sheets are shown with their frame and title block. */
+export const savedFrame = () => readCookie(FRAME_COOKIE) === 'shown';
+export const saveFrame = (shown: boolean) => writeCookie(FRAME_COOKIE, shown ? 'shown' : 'hidden');
+
 const FOLLOW_COOKIE = 'tamra_follow';
 
 /** Whether the view goes along to where the assistant works, without asking. */

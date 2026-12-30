@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-const EXTENSIONS: [&str; 4] = ["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_dru"];
+const EXTENSIONS: [&str; 5] = ["kicad_pro", "kicad_sch", "kicad_pcb", "kicad_dru", "kicad_wks"];
 /// Folders this far below the project's are not looked at.
 const DEPTH: usize = 12;
 

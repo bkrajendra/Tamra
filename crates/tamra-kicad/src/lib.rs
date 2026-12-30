@@ -6,6 +6,7 @@ pub mod checks;
 pub mod cli;
 pub mod export;
 pub mod nets;
+pub mod pages;
 pub mod project;
 pub mod scene;
 pub mod starter;

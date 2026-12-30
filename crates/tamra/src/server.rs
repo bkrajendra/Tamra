@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The browser's side: the embedded web interface and the API behind it. Only an agent changes a project,
-//! see `agent`.
+//! The browser's side: the embedded web interface and the API behind it. A design is only changed by an
+//! agent, see `agent`. The page settings of its sheets are changed here.
 //!
 //! The server listens on loopback, but any page open in the user's browser can send requests there.
 //! So the API needs a cookie that only the printed address hands out, and every request must name
@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use tamra_core::bridge::Document;
+use tamra_kicad::pages::{self, Pages};
 use tokio::sync::watch;
 
 use crate::agent;
@@ -94,6 +95,8 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/scene", post(make_scene))
         .route("/scene/{id}", get(scene))
         .route("/flow/{paper}", get(paper).post(approve))
+        .route("/pages", get(page_settings).post(change_pages))
+        .route("/pages/sheet", post(change_sheet_page))
         .route("/open", post(open))
         .route("/projects", post(create))
         .route("/close", post(close))
@@ -285,6 +288,32 @@ async fn approve(Current(open): Current, Path(paper): Path<Paper>, Json(given): 
     done(result)
 }
 
+/// Read from the files each time, since other programs change them too.
+async fn page_settings(Current(open): Current) -> Result<Json<Pages>, Response> {
+    let reading = tokio::task::spawn_blocking(move || open.state.project().pages());
+    let pages = reading.await.unwrap_or_else(|e| Err(e.to_string()));
+    pages.map(Json).map_err(refused)
+}
+
+async fn change_pages(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Json(wanted): Json<pages::Wanted>,
+) -> Response {
+    // Goes on when the page that asked is gone.
+    let changing = tokio::spawn(async move { host.change_pages(open, |p| p.set_pages(wanted)).await });
+    done(changing.await.unwrap_or_else(|e| Err(e.to_string())))
+}
+
+async fn change_sheet_page(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Json(wanted): Json<pages::WantedSheet>,
+) -> Response {
+    let changing = tokio::spawn(async move { host.change_pages(open, |p| p.set_sheet_page(wanted)).await });
+    done(changing.await.unwrap_or_else(|e| Err(e.to_string())))
+}
+
 /// How to end or replace what is open.
 #[derive(Deserialize)]
 struct Ending {
@@ -418,6 +447,8 @@ struct Wished {
     folder: PathBuf,
     /// What the user wants for it, in Markdown.
     wishes: Option<String>,
+    /// The page of its sheets. Without one they are as KiCad makes them.
+    page: Option<pages::Wanted>,
 }
 
 /// Makes a new project and opens it. Answers with the path that the open project then has.
@@ -430,7 +461,10 @@ async fn create(
     if wished.wishes.as_ref().is_some_and(|w| w.len() > LONGEST_WISHES) {
         return Err(refused("The details are too long.".to_owned()));
     }
-    let making = tokio::spawn(async move { host.create(wished.folder, wished.name, wished.wishes).await });
+    let making = tokio::spawn(async move {
+        host.create(wished.folder, wished.name, wished.wishes, wished.page)
+            .await
+    });
     let path = making.await.unwrap_or_else(|e| Err(e.to_string())).map_err(refused)?;
     Ok((StatusCode::CREATED, Json(json!({ "path": path }))).into_response())
 }
@@ -839,7 +873,11 @@ exit 0
         assert_eq!(saved["board"]["update"]["state"], "current");
         assert_eq!(asset(&saved, 0), asset(&moved, 0));
         let calls = std::fs::read_to_string(dir.path().join("calls")).unwrap();
-        assert_eq!(calls.matches("sch").count(), 1, "the schematic was drawn once");
+        assert_eq!(
+            calls.matches("sch").count(),
+            2,
+            "the schematic was drawn once without and once with frames"
+        );
         assert_eq!(calls.matches("pcb").count(), 3, "saving what is shown draws nothing");
         drawing.abort();
     }
@@ -895,7 +933,7 @@ exit 0
         assert_eq!(saved["board"]["items"][1]["asset"], first["board"]["items"][1]["asset"]);
         assert_eq!(saved["board"]["unsaved"], false);
         assert_eq!(saved["schematic"], first["schematic"]);
-        assert_eq!((calls().matches("sch").count(), calls().matches("pcb").count()), (1, 2));
+        assert_eq!((calls().matches("sch").count(), calls().matches("pcb").count()), (2, 2));
 
         let settings = project.join("mixer.kicad_pro");
         let whole = std::fs::read_to_string(&settings).unwrap();
@@ -904,7 +942,7 @@ exit 0
         assert_eq!(cut["schematic"]["update"]["state"], "stale");
         std::fs::write(&settings, whole).unwrap();
         until(&|v| v["board"]["update"]["state"] == "current" && v["schematic"]["update"]["state"] == "current").await;
-        assert_eq!(calls().lines().count(), 3, "nothing was drawn from the cut file");
+        assert_eq!(calls().lines().count(), 4, "nothing was drawn from the cut file");
         watching.abort();
         drawing.abort();
     }
@@ -1258,6 +1296,42 @@ for n in $names"#,
         }
         assert!(Arc::ptr_eq(&open, &host.current().unwrap()));
         host.close().await;
+    }
+
+    #[tokio::test]
+    async fn changes_the_page_of_the_open_project() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in std::fs::read_dir(fixture()).unwrap().flatten() {
+            std::fs::copy(file.path(), dir.path().join(file.file_name())).unwrap();
+        }
+        let s = opened(dir.path());
+        let page = ("cookie", "tamra_4100=secret");
+        let settings = json!({ "paper": { "size": "A3" }, "title": "Mixer" });
+        let wanted = json!({ "settings": settings, "template": "compact" });
+        let path = "/api/v1/pages";
+        assert_eq!(post(&s, path, &[], wanted.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(&s, path, &[page], wanted).await.0, StatusCode::NO_CONTENT);
+        let sheet = json!({ "file": "channel.kicad_sch", "settings": { "paper": { "size": "A5" } }, "own": ["paper"] });
+        assert_eq!(
+            post(&s, "/api/v1/pages/sheet", &[page], sheet).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (status, _, body) = get(&s, path, &[("host", HOST), page]).await;
+        assert_eq!(status, StatusCode::OK);
+        let pages: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(pages["template"], "compact");
+        assert_eq!(pages["sheets"]["mixer.kicad_sch"]["settings"]["paper"]["size"], "A3");
+        let channel = &pages["sheets"]["channel.kicad_sch"];
+        assert_eq!(
+            (&channel["settings"]["paper"]["size"], &channel["settings"]["title"]),
+            (&json!("A5"), &json!("Mixer"))
+        );
+        assert_eq!(channel["own"], json!(["paper"]));
+
+        let wrong = json!({ "settings": { "paper": { "size": "A9" } }, "template": "compact" });
+        let (status, answer) = post(&s, path, &[page], wrong).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(answer["error"].as_str().unwrap().contains("A9"));
     }
 
     #[tokio::test]

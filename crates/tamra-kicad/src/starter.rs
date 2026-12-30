@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use kicad_sexpr::sch::{empty_schematic, MIN_VERSION};
 use serde_json::json;
 
+use crate::pages::{self, Wanted};
+
 const BOARD: &str = include_str!("starter.kicad_pcb");
 const LONGEST_NAME: usize = 64;
 /// Where the user's wishes are kept. The guide of the agents names it too.
@@ -28,25 +30,31 @@ pub struct Starter {
 impl Starter {
     /// Makes the folder `name` in `parent` with the project of that name. What is there already
     /// stays as it is, and nothing is left behind when this fails. `wishes` is what the user wants for
-    /// this project, in Markdown, for whoever works on it. Blocks.
-    pub fn create(parent: &Path, name: &str, wishes: Option<&str>) -> Result<Self, String> {
+    /// this project, in Markdown, for whoever works on it. `page` is for all its sheets. Blocks.
+    pub fn create(parent: &Path, name: &str, wishes: Option<&str>, page: Option<Wanted>) -> Result<Self, String> {
         check_name(name)?;
         if !parent.is_absolute() || !parent.is_dir() {
             return Err(format!("{} is no folder.", parent.display()));
         }
+        let mut project = json!({ "meta": { "filename": format!("{name}.kicad_pro"), "version": 3 } });
+        let mut schematic = empty_schematic(MIN_VERSION, "10.0");
+        let more = match page {
+            Some(wanted) => pages::for_new(wanted, &mut schematic, &mut project)?,
+            None => vec![],
+        };
         let dir = parent.join(name);
         fs::create_dir(&dir).map_err(|e| match e.kind() {
             ErrorKind::AlreadyExists => format!("“{name}” exists already in this folder. Choose another name."),
             _ => format!("{} could not be made: {e}", dir.display()),
         })?;
         let mut made = Self { dir, files: vec![] };
-        let project = json!({ "meta": { "filename": format!("{name}.kicad_pro"), "version": 3 } });
         let mut contents = vec![
-            (format!("{name}.kicad_sch"), empty_schematic(MIN_VERSION, "10.0")),
+            (format!("{name}.kicad_sch"), schematic),
             (format!("{name}.kicad_pcb"), BOARD.to_owned()),
             (format!("{name}.kicad_pro"), format!("{project:#}\n")),
         ];
         contents.extend(wishes.map(|text| (WISHES.to_owned(), text.to_owned())));
+        contents.extend(more);
         for (file, text) in contents {
             let path = made.dir.join(file);
             if let Err(e) = made.write(&path, &text) {
@@ -76,7 +84,9 @@ impl Starter {
             let _ = fs::remove_file(file);
         }
         // Fails when something else is in it.
-        let _ = fs::remove_dir(self.dir.join(WISHES).parent().unwrap_or(&self.dir));
+        for folder in self.files.iter().filter_map(|f| f.parent()).filter(|f| *f != self.dir) {
+            let _ = fs::remove_dir(folder);
+        }
         let _ = fs::remove_dir(&self.dir);
     }
 }
@@ -119,7 +129,7 @@ mod tests {
     #[test]
     fn makes_a_project_that_opens() {
         let dir = tempfile::tempdir().unwrap();
-        let made = Starter::create(dir.path(), "Sensor Größe 1.2", None).unwrap();
+        let made = Starter::create(dir.path(), "Sensor Größe 1.2", None, None).unwrap();
         let project = Project::locate(made.dir()).unwrap();
         assert_eq!(project.name, "Sensor Größe 1.2");
         let loaded = project.load(&Default::default()).unwrap();
@@ -128,7 +138,7 @@ mod tests {
         assert!(layers.details.is_some());
         assert_eq!(layers.items.len(), 20);
         let ids = |starter: &Starter| fs::read_to_string(&starter.files[0]).unwrap();
-        let other = Starter::create(dir.path(), "other", None).unwrap();
+        let other = Starter::create(dir.path(), "other", None, None).unwrap();
         assert_ne!(ids(&made), ids(&other), "each schematic has an id of its own");
     }
 
@@ -142,24 +152,47 @@ mod tests {
             } else {
                 fs::write(&path, "mine").unwrap();
             }
-            assert!(Starter::create(dir.path(), taken, None)
+            assert!(Starter::create(dir.path(), taken, None, None)
                 .unwrap_err()
                 .contains("exists already"));
         }
         assert_eq!(fs::read_dir(dir.path().join("folder")).unwrap().count(), 0);
         assert_eq!(fs::read_to_string(dir.path().join("file")).unwrap(), "mine");
-        assert!(Starter::create(&dir.path().join("gone"), "a", None).is_err());
-        assert!(Starter::create(Path::new("."), "a", None).is_err());
+        assert!(Starter::create(&dir.path().join("gone"), "a", None, None).is_err());
+        assert!(Starter::create(Path::new("."), "a", None, None).is_err());
 
-        let made = Starter::create(dir.path(), "a", None).unwrap();
+        let made = Starter::create(dir.path(), "a", None, None).unwrap();
         fs::write(made.dir().join("notes.txt"), "mine").unwrap();
         made.remove();
         let left: Vec<_> = fs::read_dir(dir.path().join("a")).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "only what Tamra made is taken back");
-        let made = Starter::create(dir.path(), "b", Some("# Mine")).unwrap();
+        let made = Starter::create(dir.path(), "b", Some("# Mine"), None).unwrap();
         assert_eq!(fs::read_to_string(made.dir().join(WISHES)).unwrap(), "# Mine");
         made.remove();
         assert!(!dir.path().join("b").exists());
+    }
+
+    #[test]
+    fn gives_the_first_sheet_the_page_that_was_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = |size: &str| Wanted {
+            settings: serde_json::from_value(json!({ "paper": { "size": size }, "company": "Copper" })).unwrap(),
+            template: "signOff".to_owned(),
+        };
+        assert!(Starter::create(dir.path(), "a", None, Some(page("A9"))).is_err());
+        assert!(!dir.path().join("a").exists());
+        let made = Starter::create(dir.path(), "a", None, Some(page("A3"))).unwrap();
+        let pages = Project::locate(made.dir()).unwrap().pages().unwrap();
+        let pages = serde_json::to_value(pages).unwrap();
+        assert_eq!(pages["template"], "signOff");
+        let sheet = &pages["sheets"]["a.kicad_sch"];
+        assert_eq!(sheet["settings"], pages["project"]);
+        assert_eq!(
+            (&sheet["settings"]["paper"]["size"], &sheet["behind"]),
+            (&json!("A3"), &json!(false))
+        );
+        made.remove();
+        assert!(!dir.path().join("a").exists());
     }
 
     #[test]

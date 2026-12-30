@@ -91,6 +91,8 @@ pub struct SheetView {
     pub depth: usize,
     /// The drawing's asset id, once there is one.
     pub asset: Option<String>,
+    /// The same drawing with the page's frame and title block.
+    pub framed: Option<String>,
     /// Its left, top, width and height, in the millimetres that places are given in.
     pub view_box: Option<[f64; 4]>,
 }

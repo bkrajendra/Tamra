@@ -3237,3 +3237,157 @@ a.button {
 .marks.old {
   opacity: 0.4;
 }
+
+/* The page and title block of sheets */
+
+.page-settings {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.page-settings .page-form {
+  display: grid;
+  gap: 14px;
+  padding: 0 14px 10px;
+}
+
+.wishes > .page-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.page-form .field {
+  width: 100%;
+  min-width: 0;
+}
+
+.page-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.page-form ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+  list-style: disc;
+}
+
+.templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.templates legend {
+  padding: 0 0 4px;
+}
+
+.templates label {
+  position: relative;
+  align-content: end;
+  justify-items: center;
+  padding: 8px 6px 6px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.templates label:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.templates label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.templates input {
+  position: absolute;
+  opacity: 0;
+}
+
+/* Paper is white in either theme, with KiCad's own colour for the frame. */
+.page-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  background: #fff;
+  border: 1px solid var(--line);
+  fill: #840000;
+}
+
+.templates .page-preview {
+  width: 92px;
+  height: 66px;
+  max-height: none;
+}
+
+.templates span.page-preview {
+  display: grid;
+  place-items: center;
+  color: #5b5870;
+}
+
+.page-preview line,
+.page-preview rect {
+  fill: none;
+  stroke: #840000;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.page-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+}
+
+.page-columns > div,
+.page-columns details > div {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.page-columns summary {
+  padding-inline: 0;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.page-field {
+  display: grid;
+  gap: 4px;
+}
+
+.page-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.page-label .link {
+  padding: 0;
+}
+
+.page-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.page-actions {
+  padding: 0 14px 12px;
+}
+
+@media (max-width: 600px) {
+  .page-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

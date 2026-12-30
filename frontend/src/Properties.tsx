@@ -1,6 +1,7 @@
 import { Box, ChevronDown, Cpu, FileText, Funnel, Layers as LayersIcon, Search, Waypoints } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { makeScene, type BoardDetails, type Layer, type Part, type Project, type SchematicDetails, type Section, type Sheet } from './api';
+import { makeScene, type BoardDetails, type Layer, type Part, type Project, type SchematicDetails, type Section, type Sheet, type SheetPage } from './api';
+import { fieldNames } from './pages';
 import { mm, packageOf, partName, Rows } from './facts';
 import { MenuButton } from './Menu';
 import { isSelected, type Selection } from './selection';
@@ -185,9 +186,12 @@ interface SheetProps extends Picking {
   section: Section<Sheet>;
   sheet: Sheet | undefined;
   onSheet: (id: string) => void;
+  /** Its page settings, where they can be changed. */
+  page: SheetPage | null;
+  onPage: (file: string) => void;
 }
 
-export function SheetProperties({ read: { details, failed }, section, sheet, onSheet, ...picking }: SheetProps) {
+export function SheetProperties({ read: { details, failed }, section, sheet, onSheet, page, onPage, ...picking }: SheetProps) {
   const held = sheet && details?.sheets[sheet.id];
   const icon = <FileText size={18} aria-hidden="true" />;
   if (!sheet || !held) {
@@ -211,8 +215,17 @@ export function SheetProperties({ read: { details, failed }, section, sheet, onS
             ['File', sheet.file],
             ['Page', sheet.page],
             ['Paper', held.paper],
+            ['Own settings', page?.own.length ? fieldNames(page.own) : null],
           ]}
         />
+        {page && (
+          <div className="page-actions">
+            {page.behind && <p className="quiet">This sheet does not have the project's page settings yet.</p>}
+            <button type="button" className="button" onClick={() => onPage(sheet.file)}>
+              Page settings…
+            </button>
+          </div>
+        )}
       </Card>
       {below.length > 0 && (
         <Card title={`Sheets on this sheet (${below.length})`} icon={<LayersIcon size={18} aria-hidden="true" />} folded={false}>

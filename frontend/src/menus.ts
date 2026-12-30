@@ -42,6 +42,10 @@ interface Means {
   right: Part;
   tools: Part;
   grid: Part;
+  /** The frame and title block of the sheets. */
+  frame: Part;
+  /** Missing where the project cannot be changed. */
+  onProjectSettings: (() => void) | null;
   /** Whether the view goes along with the assistant, where there is a chat. */
   follow: Part | null;
   fullScreen: () => void;
@@ -66,7 +70,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
   return [
     {
       label: 'File',
-      items: [...projectItems(m.projects, m.path), '-', { label: 'Settings', run: m.projects.settings }, { label: 'Quit Tamra', run: m.projects.quit }],
+      items: [...projectItems(m.projects, m.path), '-', ...(m.onProjectSettings ? [{ label: 'Project settings…', run: m.onProjectSettings }] : []), { label: 'Settings', run: m.projects.settings }, { label: 'Quit Tamra', run: m.projects.quit }],
     },
     {
       label: 'View',
@@ -87,6 +91,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
         toggle('Side panel', m.right),
         toggle('Floating tools', m.tools),
         toggle('Grid', m.grid, { disabled: m.view !== 'schematic' }),
+        toggle('Page frame', m.frame, { disabled: m.view !== 'schematic' }),
         ...(m.follow ? [toggle('Follow the assistant', m.follow)] : []),
         '-',
         { heading: 'Theme' },

@@ -1,6 +1,9 @@
 import { useState } from 'react';
+import type { WantedPages } from './api';
 import { Dialog } from './Dialog';
 import { Folders } from './Folders';
+import { PageForm, TemplateChoice } from './PageForm';
+import { NEW_PAGE } from './pages';
 import { WISHES, wishesText, type Wishes } from './wishes';
 
 export interface Wish {
@@ -11,6 +14,8 @@ export interface Wish {
   prompt: string;
   /** What the user chose about it, for the assistant. */
   wishes: string | null;
+  /** The page of its sheets, if the user chose anything about it. */
+  page: WantedPages | null;
 }
 
 interface Props {
@@ -34,6 +39,8 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
   const [wishes, setWishes] = useState<Wishes>({});
+  const [page, setPage] = useState<WantedPages | null>(null);
+  const { settings, template } = page ?? NEW_PAGE;
   const [folder, setFolder] = useState<string | null>(null);
   const ready = name.trim() !== '' && folder !== null && !making;
   const chosen = WISHES.filter(({ id }) => wishes[id]?.trim()).length;
@@ -44,7 +51,7 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
         id="new-project"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) onMake({ name: name.trim(), folder, prompt: chat ? prompt.trim() : '', wishes: chat ? wishesText(name.trim(), wishes) : null });
+          if (ready) onMake({ name: name.trim(), folder, prompt: chat ? prompt.trim() : '', wishes: chat ? wishesText(name.trim(), wishes) : null, page });
         }}
       >
         <label>
@@ -116,6 +123,20 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
             </div>
           </details>
         )}
+        <details className="wishes">
+          <summary>
+            Page settings
+            {page && <span className="quiet-text"> (changed)</span>}
+          </summary>
+          <div className="page-form">
+            <TemplateChoice settings={settings} template={template} onTemplate={(next) => setPage({ settings, template: next })} />
+            <PageForm settings={settings} template={template} onSettings={(next) => setPage({ settings: next, template })} />
+            <small>
+              For all sheets of the schematic. Change them later with “Project settings” in the File menu, or for one sheet in its
+              properties.
+            </small>
+          </div>
+        </details>
         {chat && !canDesign && (
           <p>
             Without kicad-ai-mcp the assistant can only read and answer.{' '}

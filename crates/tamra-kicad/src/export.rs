@@ -15,25 +15,28 @@ use tamra_core::model::{LayerView, SheetView};
 /// How long one export may take.
 const LIMIT: Duration = Duration::from_secs(180);
 
-/// Draws every sheet of `root` into `out`. Returns one file per sheet, in the order given; `None`
-/// where KiCad wrote no file that is certainly that sheet's.
+/// Draws every sheet of `root` into `out`, with its frame and title block if `framed`. Returns one
+/// file per sheet, in the order given; `None` where KiCad wrote no file that is certainly that sheet's.
 pub async fn schematic_svg(
     install: &KicadInstall,
     root: &Path,
     sheets: &[SheetView],
+    framed: bool,
     out: &Path,
 ) -> Result<Vec<Option<PathBuf>>, String> {
-    let args: Vec<OsString> = vec![
+    let mut args: Vec<OsString> = vec![
         "sch".into(),
         "export".into(),
         "svg".into(),
-        "--exclude-drawing-sheet".into(),
         // The page's own background, so that the grid behind the drawing is seen.
         "--no-background-color".into(),
         "--output".into(),
         out.into(),
         root.into(),
     ];
+    if !framed {
+        args.insert(3, "--exclude-drawing-sheet".into());
+    }
     run(&install.cli, &args, LIMIT).await?;
     let stem = root.file_stem().unwrap_or_default().to_string_lossy();
     let names = sheets.iter().map(|s| sheet_file_name(&stem, &s.path)).collect();

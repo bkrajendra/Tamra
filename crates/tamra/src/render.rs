@@ -23,7 +23,7 @@ use crate::scene::{Made, Scenes};
 const CHECK: Duration = Duration::from_secs(5);
 
 /// The files that a schematic's drawings and nets depend on.
-const SCHEMATIC_FILES: [&str; 2] = ["kicad_sch", "kicad_pro"];
+const SCHEMATIC_FILES: [&str; 3] = ["kicad_sch", "kicad_pro", "kicad_wks"];
 /// The same for a board.
 const BOARD_FILES: [&str; 3] = ["kicad_pcb", "kicad_pro", "kicad_dru"];
 
@@ -77,11 +77,18 @@ struct Drawing {
 
 pub trait Item: Clone {
     fn set_drawing(&mut self, asset: String, view_box: Option<[f64; 4]>, color: Option<String>);
+
+    /// The same thing drawn with its frame, where there is such a drawing.
+    fn set_framed(&mut self, _asset: String) {}
 }
 
 impl Item for SheetView {
     fn set_drawing(&mut self, asset: String, view_box: Option<[f64; 4]>, _: Option<String>) {
         (self.asset, self.view_box) = (Some(asset), view_box);
+    }
+
+    fn set_framed(&mut self, asset: String) {
+        self.framed = Some(asset);
     }
 }
 
@@ -170,7 +177,8 @@ impl<T: Item> Slot<T> {
     }
 
     /// Brings the drawings up to date with `source`, if they are not. `export` writes them into the
-    /// folder it is given, and may complete the details; until it is done, the old ones stay.
+    /// folder it is given: one for each item, and then those with a frame, if any. It may complete the
+    /// details. Until it is done, the old drawings stay.
     async fn update<F>(&self, what: &str, source: Source<'_, T>, changed: &watch::Sender<u64>, export: F)
     where
         F: AsyncFnOnce(&[T], &mut Option<Details>, &Path) -> Result<Vec<Option<PathBuf>>, String>,
@@ -226,15 +234,20 @@ impl<T: Item> Slot<T> {
             what,
             export_ms,
             drawn = drawn.iter().flatten().count(),
-            of = items.len(),
+            of = drawn.len(),
             "exported"
         );
         let parts = details.as_ref().map_or(0, Details::parts);
         let details = details.as_ref().and_then(as_json);
-        let mut items = items.clone();
+        let (mut items, count) = (items.clone(), items.len());
         for (item, drawing) in items.iter_mut().zip(&drawn) {
             if let Some((id, drawing)) = drawing {
                 item.set_drawing(id.clone(), drawing.view_box, drawing.color.clone());
+            }
+        }
+        for (item, drawing) in items.iter_mut().zip(drawn.iter().skip(count)) {
+            if let Some((id, _)) = drawing {
+                item.set_framed(id.clone());
             }
         }
         let mut shown = self.0.write().unwrap();
@@ -348,6 +361,10 @@ impl State {
             board,
             live,
         }
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.project
     }
 
     /// The project's folder.
@@ -557,7 +574,16 @@ impl State {
                 if let Some(Details::Schematic(details)) = details {
                     nets::name(details, self.netlist.lock().unwrap().netlist.as_ref());
                 }
-                export::schematic_svg(install, &loaded.schematic_path(), sheets, out).await
+                let (root, frames) = (loaded.schematic_path(), out.join("frames"));
+                std::fs::create_dir(&frames).map_err(|e| format!("{}: {e}", frames.display()))?;
+                let (plain, framed) = tokio::join!(
+                    export::schematic_svg(install, &root, sheets, false, out),
+                    export::schematic_svg(install, &root, sheets, true, &frames),
+                );
+                let framed = framed
+                    .inspect_err(|error| tracing::warn!(error, "the sheets were not drawn with their frames"))
+                    .unwrap_or_default();
+                Ok([plain?, framed].concat())
             },
         );
         let board = self.board.update(
