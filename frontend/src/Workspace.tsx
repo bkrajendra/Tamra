@@ -23,7 +23,7 @@ import { BoardScene } from './BoardScene';
 import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
 import { Chat, savedChatWidth } from './Chat';
 import { Checks, FindingMarks, placesOf, verdict } from './Checks';
-import { savedFollows, savedToolsShown, saveFollows, saveToolsShown, type Controls, type Tool } from './controls';
+import { savedFollows, savedFrame, savedToolsShown, saveFollows, saveFrame, saveToolsShown, type Controls, type Tool } from './controls';
 import { mm } from './facts';
 import { boxOf, type Box } from './geometry';
 import { Header } from './Header';
@@ -34,6 +34,7 @@ import { backgroundFor, savedLook, saveLook, type Look } from './look';
 import { MenuBar } from './Menu';
 import { menusOf } from './menus';
 import { BoardOverlay, SheetOverlay } from './Overlay';
+import { PageWindow } from './PageWindow';
 import { BoardProperties, FIND_PART, SceneProperties, SheetProperties } from './Properties';
 import { RenderQuestion } from './RenderQuestion';
 import { SceneSettings } from './SceneSettings';
@@ -45,6 +46,7 @@ import { TabStrip } from './TabStrip';
 import { useAppearance, useDark } from './theme';
 import { LookMenu, Toolbar, ZoomBar } from './Toolbar';
 import { useDetails } from './useDetails';
+import { usePages } from './usePages';
 import { useRecheck } from './useRecheck';
 
 export type View = 'schematic' | 'board' | 'scene';
@@ -195,6 +197,15 @@ export function Workspace({
   const [toolsShown, setToolsShown] = useState(savedToolsShown);
   const [follows, setFollows] = useState(savedFollows);
   const [grid, setGrid] = useState(true);
+  const [frame, setFrame] = useState(savedFrame);
+  const showFrame = (shown: boolean) => {
+    saveFrame(shown);
+    setFrame(shown);
+  };
+  /** The window with page settings that is open: the project's, or those of a sheet file. */
+  const [paging, setPaging] = useState<{ file: string | null } | null>(null);
+  const canPage = !sample && schematic.status.state !== 'absent';
+  const pages = usePages(canPage ? schematic.snapshot : null);
   const [look, setLook] = useState(savedLook);
   const changeLook = (next: Look) => {
     saveLook(next);
@@ -244,7 +255,8 @@ export function Workspace({
     key = sheetKey(sheet.id);
     area = sheet.viewBox;
     label = `Sheet ${sheet.name}`;
-    if (sheet.asset) pictures = [{ id: sheet.id, src: assetUrl(sheet.asset), label }];
+    const drawing = (frame && sheet.framed) || sheet.asset;
+    if (drawing) pictures = [{ id: sheet.id, src: assetUrl(drawing), label }];
   } else if (view === 'board') {
     area = board.items.find((l) => l.asset)?.viewBox ?? null;
     pictures = bottomFirst(board.items).flatMap((l) =>
@@ -421,6 +433,8 @@ export function Workspace({
       },
     },
     grid: { shown: grid, set: setGrid },
+    frame: { shown: frame, set: showFrame },
+    onProjectSettings: canPage ? () => setPaging({ file: null }) : null,
     follow: chat ? { shown: follows, set: follow } : null,
     fullScreen,
     theme,
@@ -670,7 +684,15 @@ export function Workspace({
                   />
                 )}
                 {view === 'schematic' ? (
-                  <SheetProperties read={readSchematic} section={schematic} sheet={sheet} onSheet={goToSheet} {...picking} />
+                  <SheetProperties
+                    read={readSchematic}
+                    section={schematic}
+                    sheet={sheet}
+                    onSheet={goToSheet}
+                    page={(sheet && pages.read?.sheets[sheet.file]) ?? null}
+                    onPage={(file) => setPaging({ file })}
+                    {...picking}
+                  />
                 ) : (
                   <BoardProperties read={readBoard} section={board} {...picking}>
                     {view === 'scene' && <SceneProperties project={project} />}
@@ -730,6 +752,18 @@ export function Workspace({
       />
       {view === 'scene' && board.status.state !== 'absent' && look.quality === null && !askLater && (
         <RenderQuestion onChoose={(quality) => changeLook({ ...look, quality })} onClose={() => setAskLater(true)} />
+      )}
+      {paging && (
+        <PageWindow
+          file={paging.file}
+          sheets={schematic.items}
+          onClose={() => setPaging(null)}
+          onSaved={() => {
+            setPaging(null);
+            showFrame(true);
+            pages.again();
+          }}
+        />
       )}
       {help && <Shortcuts onClose={() => setHelp(false)} />}
     </div>

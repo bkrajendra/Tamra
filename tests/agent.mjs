@@ -45,6 +45,7 @@ async function untilGone(process_, limit) {
     assert.ok(Date.now() - started < limit, `${process_} was left behind`);
   }
 }
+const page = { settings: { paper: { size: 'A3' }, title: 'Mixer' }, template: 'compact' };
 let app = await start(built, project, env);
 try {
   const written = join(project, 'agent.txt');
@@ -90,6 +91,7 @@ try {
       assert.deepEqual([refused.status, refused.body.code], [409, 'turn-running'], what);
     }
     assert.equal((await app.ask('POST', 'update')).status, 422);
+    assert.match((await app.ask('POST', 'pages', page)).body.error, /still working/);
     assert.equal((await app.ask('POST', `agent/conversations/${id}/interrupt`)).status, 202);
     const rest = await follow(app, id, at, is('turn-finished'));
     assert.equal(rest.at(-1).data.result, 'interrupted');
@@ -236,6 +238,16 @@ try {
     const seen = await follow(app, id, at, is('turn-finished'));
     assert.equal(texts(seen), 'Again: there');
     at = last(seen);
+  });
+
+  await check('lets go of the schematic when its page is changed, and goes on after that', async () => {
+    assert.equal((await app.ask('POST', 'pages', page)).status, 204);
+    at = last(await follow(app, id, at, is('ended')));
+    const { sheets, template } = (await app.ask('GET', 'pages')).body;
+    assert.deepEqual([template, ...Object.values(sheets).map((s) => s.settings.paper.size)], ['compact', 'A3', 'A3']);
+    await prompt(app, id, 'there');
+    at = last(await follow(app, id, at, is('turn-finished')));
+    for (const added of ['.tamra', 'page-compact.kicad_wks']) rmSync(join(project, added), { recursive: true });
   });
 
   await check('leaves no program behind', async () => {

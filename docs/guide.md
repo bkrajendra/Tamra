@@ -74,6 +74,8 @@ The description is optional. "More options" has choices you may already have mad
 
 Tamra creates a new folder with an empty schematic and board, and never overwrites an existing project. KiCad 10 and 11 can both open the files. If an assistant is ready, your description is sent as the first message. Otherwise it waits in the message field until you have connected one.
 
+"Page settings" has the paper size, orientation, title block and template for the sheets of the schematic. See [Page settings and title block](#page-settings-and-title-block).
+
 You do not have to know the board size yet. The assistant proposes one once the parts are chosen, and asks you before it draws the outline.
 
 ## Design in the chat
@@ -146,6 +148,28 @@ All browser pages of one Tamra show the same project. To see two projects at onc
 The three icons at the top switch between schematic, PCB and 3D. The keys 1, 2 and 3 do the same. Drag to move, scroll to zoom, and press F to fit the drawing to the window.
 
 The left panel lists the sheets, the layers, or what is shown in 3D. The right panel has three tabs: "Details" for the title block, board figures and parts, "Checks" for ERC and DRC, and "Activity" for what an assistant did. Both panels can be hidden in the View menu. "Keyboard shortcuts" in the Help menu lists all keys.
+
+### Page settings and title block
+
+"Project settings" in the File menu has the page of all sheets: paper size, orientation, title, company, revision, issue date and comments. It also has the template, which is the frame and title block around the drawing:
+
+| Template | What it draws |
+| --- | --- |
+| KiCad standard | KiCad's own frame, with zones along the edge |
+| Compact | A frame and a single row with company, title, revision, date and sheet number |
+| Sign-off | A larger title block. Comments 1 to 3 become "Drawn by", "Checked by" and "Approved by" |
+| Frame only | A frame without a title block |
+| Blank | Nothing |
+
+A project with a template of its own keeps it until you choose another one.
+
+To give one sheet its own values, open it and press "Page settings" in its properties. What you change there stays when you change the project later, until you press "Use the project's". A value you set in KiCad counts as the sheet's own too. Sheets drawn from the same file share one page, and the template is always the same for all sheets, because KiCad has it that way. The page of the PCB is not changed.
+
+When a new sheet is added, its properties say that it does not have the project's settings yet. Save the project settings again to give them to it.
+
+Tamra writes these settings into the KiCad files, so KiCad shows the same page. It remembers what each sheet has for itself in `.tamra/pages.json`. Keep that file with the project. Close the schematic in KiCad before you save, and save or discard an assistant's changes first. Tamra refuses otherwise.
+
+"Page frame" in the View menu shows or hides the frame in Tamra. It is turned on when you save page settings.
 
 ### Pick parts and nets
 

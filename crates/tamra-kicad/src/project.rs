@@ -133,6 +133,7 @@ impl Project {
         }
         let mut files: BTreeSet<PathBuf> = ["kicad_pro", "kicad_dru"].iter().filter_map(|e| self.file(e)).collect();
         files.extend(board.clone());
+        files.extend(self.drawing_sheet_file());
         // Only the list of sheet files comes from the source; what they hold is read from the copy.
         let mut sheet_error = None;
         if let Some(root) = &schematic {
@@ -285,6 +286,7 @@ fn read_sheets(root: &Path) -> Result<Contents<SheetView>, String> {
             page: s.page.clone(),
             depth: s.ids.len().saturating_sub(1),
             asset: None,
+            framed: None,
             view_box: None,
         })
         .collect();
