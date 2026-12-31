@@ -14,7 +14,7 @@ use tamra_kicad::Project;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinSet;
 
-use crate::agent::{self, Manager, Use};
+use crate::agent::{self, Manager, Past, Use};
 use crate::bridge::{self, Bridge, Registered};
 use crate::flow::{self, Flow};
 use crate::folders::shown;
@@ -52,6 +52,7 @@ pub struct Open {
     path: String,
     pub state: Arc<State>,
     pub flow: Arc<Flow>,
+    pub past: Arc<Past>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
 }
@@ -160,6 +161,7 @@ impl Host {
             id: 1,
             path: String::new(),
             flow: Arc::new(Flow::with(state.dir(), "", None)),
+            past: Arc::new(Past::new(state.clone(), None)),
             state,
             bridge,
         })));
@@ -251,9 +253,11 @@ impl Host {
         let path = shown(&project.main_file());
         self.recent.add(&path);
         let id = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
+        let past = Arc::new(Past::new(state.clone(), bridge::state_dir().as_deref()));
         self.current.send_replace(Some(Arc::new(Open {
             id,
             path: path.clone(),
+            past,
             state,
             flow,
             bridge: bridge.clone(),

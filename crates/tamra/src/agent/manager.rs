@@ -15,11 +15,12 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::design::Design;
-use super::policy::{decide, Verdict};
+use super::past::{changed_files, Past};
+use super::policy::{decide, is_harmless, Verdict};
 use super::store::{now, Conversation, Hold, Log, Store};
 use super::{
-    providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Model, Provider, Server, Session,
-    Start, Tool, GUIDE,
+    providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Kind, Model, Provider, Server,
+    Session, Start, Tool, GUIDE,
 };
 use crate::folders::{home, shown};
 use crate::server::new_token;
@@ -336,6 +337,7 @@ impl Manager {
         id: &str,
         prompt: Prompt,
         servers: Vec<Server>,
+        past: Arc<Past>,
         discard: bool,
     ) -> Result<(), Refusal> {
         let mut live = self.live.lock().await;
@@ -387,6 +389,7 @@ impl Manager {
             problems: self.problems.clone(),
             turn: None,
             pending: vec![],
+            past,
             keep: None,
             _hold: hold,
         };
@@ -500,6 +503,10 @@ struct Turn {
     _use: Use,
     /// When the program is ended if it did not stop by then.
     stop_by: Option<Instant>,
+    /// The entry with the project as it was before this turn, or why there is none.
+    before: Option<Result<u64, String>>,
+    /// Something that can change the project was allowed.
+    is_changing: bool,
 }
 
 struct Pending {
@@ -520,6 +527,7 @@ struct Work {
     /// What waits for the user.
     pending: Vec<Pending>,
     design: Design,
+    past: Arc<Past>,
     /// Keeps Tamra from ending while something is not saved.
     keep: Option<Use>,
     /// Keeps other Tamras away.
@@ -549,10 +557,8 @@ impl Work {
         self.withdraw();
         if self.turn.is_some() {
             let stopped = reason.is_none();
-            self.finish(
-                if stopped { Finish::Interrupted } else { Finish::Failed },
-                reason.clone(),
-            );
+            let result = if stopped { Finish::Interrupted } else { Finish::Failed };
+            self.finish(result, reason.clone()).await;
         }
         let lost = self.design.unsaved();
         if !lost.is_empty() {
@@ -628,6 +634,8 @@ impl Work {
         self.turn = Some(Turn {
             _use: Use::new(&self.uses),
             stop_by: None,
+            before: None,
+            is_changing: false,
         });
         if self.conversation.title.is_empty() {
             let words = prompt.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -642,8 +650,9 @@ impl Work {
         self.tell(state);
     }
 
-    fn finish(&mut self, result: Finish, reason: Option<String>) {
+    async fn finish(&mut self, result: Finish, reason: Option<String>) {
         self.withdraw();
+        self.note_changes().await;
         let stopping = self.turn.take().is_some_and(|t| t.stop_by.is_some());
         // Some programs call a turn that was stopped a failed one.
         let result = if stopping { Finish::Interrupted } else { result };
@@ -658,6 +667,53 @@ impl Work {
         }
         drop(problems);
         self.log.add(Event::TurnFinished { result, reason });
+    }
+
+    /// Keeps the project as it is, unless this turn may have changed it already.
+    async fn keep_before(&mut self) {
+        let Some(turn) = self.turn.as_mut().filter(|t| !t.is_changing) else {
+            return;
+        };
+        let entry = turn.before.take().and_then(Result::ok);
+        let kept = self
+            .past
+            .begin(&self.conversation.id, entry, self.design.unseen())
+            .await;
+        if let (Err(_), Some(old)) = (&kept, entry) {
+            // It is about an earlier state than the one that this turn begins with.
+            self.past.forget(old).await;
+        }
+        turn.before = Some(kept);
+    }
+
+    /// Why the project cannot go back to before this turn.
+    fn no_way_back(&self) -> Option<&String> {
+        self.turn.as_ref()?.before.as_ref()?.as_ref().err()
+    }
+
+    async fn note_changes(&mut self) {
+        let Some(turn) = &mut self.turn else { return };
+        let Some(Ok(entry)) = turn.before.take() else { return };
+        if !turn.is_changing {
+            return self.past.forget(entry).await;
+        }
+        match self.past.finish(entry, self.design.unseen()).await {
+            Ok(None) => {}
+            Ok(Some(changed)) => {
+                let mut gaps = changed.before.gaps.clone();
+                gaps.extend(changed.after.iter().flat_map(|a| a.gaps.clone()));
+                gaps.sort();
+                gaps.dedup();
+                self.log.add(Event::Changed {
+                    entry,
+                    files: changed_files(&changed),
+                    gaps,
+                });
+            }
+            Err(why) => self.log.add(Event::Notice {
+                text: format!("Tamra could not keep what this turn changed: {why}"),
+            }),
+        }
     }
 
     fn keep(&self) {
@@ -705,7 +761,7 @@ impl Work {
         match event {
             Event::Ended { reason } => return Next::End(reason),
             // The manager's own.
-            Event::Prompt { .. } | Event::ApprovalSettled { .. } => {}
+            Event::Prompt { .. } | Event::ApprovalSettled { .. } | Event::Changed { .. } => {}
             Event::Started { ref native, .. } => {
                 if self.conversation.native.as_ref() != Some(native) {
                     self.conversation.native = Some(native.clone());
@@ -753,7 +809,7 @@ impl Work {
             }
             Event::TurnFinished { result, reason } => {
                 if self.turn.is_some() {
-                    self.finish(result, reason);
+                    self.finish(result, reason).await;
                     self.show();
                 }
             }
@@ -764,9 +820,17 @@ impl Work {
 
     async fn wanted(&mut self, request: String, tool: Tool, commands: &mpsc::Sender<Command>) -> Next {
         let stopping = self.turn.as_ref().is_none_or(|t| t.stop_by.is_some());
-        let answer = match decide(self.conversation.access, &self.design, &tool) {
+        let access = self.conversation.access;
+        let changes = !stopping && access != Access::Look && !is_harmless(&self.design, &tool);
+        if changes {
+            self.keep_before().await;
+        }
+        let answer = match decide(access, &self.design, &tool, self.no_way_back().is_none()) {
             _ if stopping => Answer::Deny("The user stopped the turn.".to_owned()),
-            Verdict::Run => Answer::Allow,
+            Verdict::Run => {
+                self.may_change(changes);
+                Answer::Allow
+            }
             Verdict::Refuse(why) => Answer::Deny(why.to_owned()),
             Verdict::Ask => {
                 self.pending.push(Pending {
@@ -776,12 +840,25 @@ impl Work {
                 let plan = self.design.plan(&tool).cloned();
                 let mut tool = shortened(tool);
                 tool.files.extend(self.design.file(&tool).map(Path::to_owned));
-                self.log.add(Event::ApprovalWanted { request, tool, plan });
+                // The web and the like change nothing here.
+                let no_way_back = self.no_way_back().filter(|_| tool.kind != Kind::Other).cloned();
+                self.log.add(Event::ApprovalWanted {
+                    request,
+                    tool,
+                    plan,
+                    no_way_back,
+                });
                 self.show();
                 return Next::On;
             }
         };
         send(commands, Command::Answer { request, answer }).await
+    }
+
+    fn may_change(&mut self, changes: bool) {
+        if let Some(turn) = &mut self.turn {
+            turn.is_changing |= changes;
+        }
     }
 
     /// Takes a request off the list. Tells whether it was there.
@@ -841,6 +918,11 @@ impl Work {
         commands: &mpsc::Sender<Command>,
         reply: Option<Reply>,
     ) -> Next {
+        if answer == Answer::Allow {
+            // Again, because the user may have changed something while the question waited.
+            self.keep_before().await;
+            self.may_change(true);
+        }
         self.log.add(Event::ApprovalSettled {
             request: request.clone(),
             allowed: answer == Answer::Allow,
@@ -914,6 +996,7 @@ fn shortened(mut tool: Tool) -> Tool {
 #[cfg(test)]
 mod tests {
     use serde_json::{json, Value};
+    use tamra_kicad::Project;
 
     use super::super::design::tests::call;
     use super::super::{BoxFuture, Kind, Readiness};
@@ -968,6 +1051,7 @@ mod tests {
         opened: mpsc::Receiver<(Option<String>, mpsc::Receiver<Command>, mpsc::Sender<Event>)>,
         id: String,
         uses: watch::Receiver<usize>,
+        past: Arc<Past>,
     }
 
     impl Stage {
@@ -978,13 +1062,21 @@ mod tests {
             let store = Store::at(Some(dir.path().join("state")));
             let manager = Manager::with(vec![Arc::new(Puppet(to))], store, uses.clone());
             let made = manager.create(dir.path(), "puppet", Access::Ask, None);
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/mixer");
+            let loaded = Project::locate(&fixture).unwrap().load(&Default::default()).unwrap();
+            let project = Project {
+                dir: dir.path().canonicalize().unwrap(),
+                name: "mixer".into(),
+            };
+            let state = Arc::new(crate::render::State::new(project, &loaded));
             let id = made.ok().unwrap().conversation.id;
             Self {
-                dir,
                 manager,
                 opened,
                 id,
                 uses: uses.subscribe(),
+                past: Arc::new(Past::new(state, Some(&dir.path().join("state")))),
+                dir,
             }
         }
 
@@ -994,7 +1086,7 @@ mod tests {
                 text: format!("do {id}"),
             };
             self.manager
-                .prompt(self.dir.path(), &self.id, prompt, vec![], false)
+                .prompt(self.dir.path(), &self.id, prompt, vec![], self.past.clone(), false)
                 .await
         }
 
@@ -1039,6 +1131,7 @@ mod tests {
                 input: Default::default(),
             },
             plan: None,
+            no_way_back: None,
         }
     }
 
@@ -1232,6 +1325,7 @@ mod tests {
             request: "r".into(),
             tool: call("sch_apply_plan", apply.clone()),
             plan: None,
+            no_way_back: None,
         };
         for event in before.into_iter().flatten().chain([wanted]) {
             tell.send(event).await.unwrap();
@@ -1260,7 +1354,11 @@ mod tests {
             id: "q".into(),
             text: "q".into(),
         };
-        let refused = stage.manager.prompt(&project, &other, prompt, vec![], false).await;
+        let past = stage.past.clone();
+        let refused = stage
+            .manager
+            .prompt(&project, &other, prompt, vec![], past, false)
+            .await;
         assert_eq!(refused.unwrap_err().code, "unsaved-work");
         let refused = stage.manager.delete(&project, &stage.id, false).await;
         assert_eq!(refused.unwrap_err().code, "unsaved-work");
@@ -1273,6 +1371,72 @@ mod tests {
             ["ended", "notice"]
         );
         assert_eq!(*stage.uses.borrow(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_is_kept_from_the_moment_the_user_allows_a_change() {
+        let mut stage = Stage::new();
+        let brief = stage.dir.path().join("docs/brief.md");
+        std::fs::create_dir(brief.parent().unwrap()).unwrap();
+        std::fs::write(&brief, "first").unwrap();
+        stage.prompt("p").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        told.recv().await.unwrap();
+        tell.send(shell("r")).await.unwrap();
+        stage.until(Some(State::Waiting)).await;
+        std::fs::write(&brief, "by the user").unwrap();
+        stage.answer("r", Answer::Allow).await.unwrap();
+        told.recv().await.unwrap();
+        std::fs::write(&brief, "by the agent").unwrap();
+        tell.send(done()).await.unwrap();
+        stage.until(Some(State::Ready)).await;
+
+        let log = stage.manager.log(stage.dir.path(), &stage.id).unwrap();
+        let events = log.after(0).unwrap().events;
+        let Event::Changed { entry, files, gaps } = &events[events.len() - 2].event else {
+            panic!("{events:?}")
+        };
+        assert_eq!(
+            (files.as_slice(), gaps.len()),
+            (["docs/brief.md".to_owned()].as_slice(), 0)
+        );
+        assert_eq!(
+            stage.past.held(*entry, "docs/brief.md"),
+            ["by the user", "by the agent"]
+        );
+
+        // Denied, while the user goes on working.
+        stage.prompt("q").await.unwrap();
+        told.recv().await.unwrap();
+        tell.send(shell("r2")).await.unwrap();
+        stage.until(Some(State::Waiting)).await;
+        std::fs::write(&brief, "by the user again").unwrap();
+        stage.answer("r2", Answer::Deny("no".into())).await.unwrap();
+        tell.send(done()).await.unwrap();
+        stage.until(Some(State::Ready)).await;
+        assert_eq!(stage.past.count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn says_when_there_is_no_way_back() {
+        let mut stage = Stage::new();
+        std::fs::write(stage.dir.path().join("state/history"), "in the way").unwrap();
+        stage.prompt("p").await.unwrap();
+        let (_, _told, tell) = stage.opened.recv().await.unwrap();
+        tell.send(shell("r")).await.unwrap();
+        stage.until(Some(State::Waiting)).await;
+        let log = stage.manager.log(stage.dir.path(), &stage.id).unwrap();
+        let last = log.after(0).unwrap().events.pop().unwrap();
+        assert!(
+            matches!(
+                &last.event,
+                Event::ApprovalWanted {
+                    no_way_back: Some(_),
+                    ..
+                }
+            ),
+            "{last:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -83,6 +83,21 @@ impl History {
         Ok(id)
     }
 
+    /// Replaces the state before a turn that has changed nothing so far.
+    pub fn begin_again(&self, id: u64, before: &Snapshot, gaps: Vec<String>) -> io::Result<()> {
+        let _alone = self.lock()?;
+        let mut entry = self.read(id)?;
+        entry.before = self.keep(before, gaps)?;
+        self.write(&entry)
+    }
+
+    /// Lets go of a turn that changed nothing.
+    pub fn forget(&self, id: u64) -> io::Result<()> {
+        let _alone = self.lock()?;
+        fs::remove_file(self.entry(id))?;
+        self.tidy()
+    }
+
     /// Keeps the state after the turn, and lets go of what is over the limits. `None` if the turn
     /// changed nothing, and then there is no entry any more.
     pub fn finish(&self, id: u64, after: &Snapshot, gaps: Vec<String>) -> io::Result<Option<Entry>> {
@@ -320,6 +335,17 @@ mod tests {
     fn a_turn_without_a_change_leaves_nothing() {
         let (_dir, history) = history(50, 1000);
         assert_eq!(turn(&history, "1", "1"), None);
+        assert_eq!((history.entries().len(), history.size()), (0, 0));
+    }
+
+    #[test]
+    fn a_turn_can_begin_again_or_be_forgotten() {
+        let (_dir, history) = history(50, 1000);
+        let id = history.begin("c", &snapshot(&[("a", "old")]), vec![]).unwrap();
+        history.begin_again(id, &snapshot(&[("a", "new")]), vec![]).unwrap();
+        let before = history.entries().remove(0).before;
+        assert_eq!(history.content(&before.files["a"]).unwrap(), b"new");
+        history.forget(id).unwrap();
         assert_eq!((history.entries().len(), history.size()), (0, 0));
     }
 

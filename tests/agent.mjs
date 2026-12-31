@@ -32,6 +32,7 @@ const create = async (app, access) => {
   assert.equal(made.status, 201, JSON.stringify(made));
   return made.body.id;
 };
+const seenChanges = (events) => events.filter(is('changed')).length;
 function runs(process_) {
   try {
     process.kill(process_, 0);
@@ -81,6 +82,19 @@ try {
     assert.equal(readFileSync(join(project, 'mixer.kicad_sch'), 'utf8'), sheet);
     at = last(rest);
     rmSync(written);
+  });
+
+  await check('keeps the project as it was before a turn', async () => {
+    assert.equal(seenChanges(await follow(app, id, 0, (e) => e.sequence === at)), 0, 'another file is no part of the design');
+    await prompt(app, id, 'note');
+    const asked = await follow(app, id, at, is('approval-wanted'));
+    assert.equal(asked.at(-1).data.noWayBack, undefined);
+    await app.ask('POST', `agent/conversations/${id}/approvals/${asked.at(-1).data.request}`, { allow: true });
+    const rest = await follow(app, id, last(asked), is('turn-finished'));
+    const { files, gaps } = rest.find(is('changed')).data;
+    assert.deepEqual([files, gaps], [['docs/decisions.md'], []]);
+    at = last(rest);
+    rmSync(join(project, 'docs'), { recursive: true });
   });
 
   await check('is not cut short, and stops when asked', async () => {
@@ -168,14 +182,12 @@ try {
     assert.equal((await app.ask('DELETE', `agent/conversations/${second}`)).status, 204);
   });
 
-  await check('edits alone, after a checkpoint', async () => {
+  await check('edits alone, because it can be taken back', async () => {
     const editing = await create(app, 'edit');
-    await prompt(app, editing, 'open plan apply checkpoint apply save write');
+    await prompt(app, editing, 'open plan apply save write');
     const seen = await follow(app, editing, 0, is('approval-wanted'));
     const finished = seen.filter(is('tool-finished')).map((e) => [e.data.call, e.data.ok]);
     assert.deepEqual(finished.slice(2), [
-      ['c-sch_apply_plan', false],
-      ['c-checkpoint_create', true],
       ['c-sch_apply_plan', true],
       ['c-sch_save', true],
     ]);

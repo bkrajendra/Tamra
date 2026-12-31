@@ -179,6 +179,13 @@ impl Live {
         }
     }
 
+    /// Why the unsaved changes of some documents are not known.
+    pub fn unknown(&self) -> Vec<String> {
+        let unsaved = self.unsaved.iter().flatten();
+        let whys = unsaved.filter_map(|o| o.content.as_ref().err());
+        whys.map(|why| format!("Unsaved changes are missing: {why}")).collect()
+    }
+
     /// Why a document's drawing may be out of date, however recently it was made.
     pub fn doubt(&self, document: Document) -> Option<String> {
         let overlay = self.unsaved[document as usize].as_ref()?;

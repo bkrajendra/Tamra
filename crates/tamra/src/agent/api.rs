@@ -161,7 +161,7 @@ async fn prompt(
         let servers = host.tools().servers();
         let project = open.state.dir();
         host.agents()
-            .prompt(project, &id, prompt, servers, losing.discard)
+            .prompt(project, &id, prompt, servers, open.past.clone(), losing.discard)
             .await
     })
     .await?;

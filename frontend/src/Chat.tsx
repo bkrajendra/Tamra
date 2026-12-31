@@ -53,7 +53,7 @@ const ACCESS: { id: Access; label: string; title: string }[] = [
   {
     id: 'edit',
     label: 'Edit the design',
-    title: 'Makes a checkpoint, then changes and saves the design without asking. Waits for you before anything else',
+    title: 'Changes and saves the design without asking, and keeps it as it was before. Waits for you before anything else',
   },
   { id: 'look', label: 'Only look', title: 'Can read and check the project, and change nothing' },
 ];
@@ -532,7 +532,7 @@ function One({ item, onAnswer }: { item: Item; onAnswer: ItemsProps['children'] 
       return <ToolLine {...item} />;
     case 'approval':
       return item.state === 'waiting' ? (
-        <Approval tool={item.tool} plan={item.plan} onAnswer={(allow, reason) => onAnswer(item.key.slice(1), allow, reason)} />
+        <Approval tool={item.tool} plan={item.plan} noWayBack={item.noWayBack} onAnswer={(allow, reason) => onAnswer(item.key.slice(1), allow, reason)} />
       ) : item.plan ? (
         <details className="settled">
           <summary>
@@ -624,10 +624,11 @@ function ToolLine({ tool, ok, output }: Extract<Item, { kind: 'tool' }>) {
 interface ApprovalProps {
   tool: Tool;
   plan: Plan | undefined;
+  noWayBack: string | undefined;
   onAnswer: (allow: boolean, reason?: string) => void;
 }
 
-function Approval({ tool, plan, onAnswer }: ApprovalProps) {
+function Approval({ tool, plan, noWayBack, onAnswer }: ApprovalProps) {
   const [reason, setReason] = useState('');
   const isMcp = typeof tool.kind === 'object';
   const question = questionOf(tool);
@@ -637,6 +638,7 @@ function Approval({ tool, plan, onAnswer }: ApprovalProps) {
     <div className="approval" role="group" aria-label="Waiting for you">
       <strong>{question.title}</strong>
       <p>{question.text}</p>
+      {noWayBack && <p className="bad">There is no way back from this: Tamra could not keep the project as it is now. {noWayBack}</p>}
       {isMcp && tool.name.endsWith('_apply_plan') && !plan && (
         <p className="bad">Tamra did not see what this plan changes. If you are not sure, deny it and ask for a new plan.</p>
       )}

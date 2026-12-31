@@ -8,6 +8,7 @@
 mod api;
 mod design;
 mod manager;
+mod past;
 mod policy;
 mod process;
 mod providers;
@@ -24,6 +25,7 @@ use tokio::sync::mpsc;
 pub use api::routes;
 pub use design::{is_inside, KICAD};
 pub use manager::{not_saved, Manager, Status, Use};
+pub use past::Past;
 pub use policy::PARTS;
 #[cfg(debug_assertions)]
 pub use providers::fake::program as fake_program;
@@ -125,7 +127,7 @@ pub enum Access {
     /// Ask the user before each change.
     #[default]
     Ask,
-    /// Change the design after a checkpoint, and ask before everything else.
+    /// Change the design once Tamra has kept it as it was, and ask before everything else.
     Edit,
 }
 
@@ -195,6 +197,9 @@ pub enum Event {
         /// What the tool would carry out. The manager adds it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plan: Option<Plan>,
+        /// Why the project cannot go back to before this turn. The manager adds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_way_back: Option<String>,
     },
     /// The program does not wait for the answer any more.
     ApprovalWithdrawn {
@@ -208,6 +213,14 @@ pub enum Event {
     },
     /// What a turn took. It comes before the turn's end, if the provider tells.
     Usage(Usage),
+    /// The turn changed files of the design. It comes before the turn's end. The manager adds it.
+    Changed {
+        /// Its entry in the project's history.
+        entry: u64,
+        files: Vec<String>,
+        /// What going back would not bring back.
+        gaps: Vec<String>,
+    },
     TurnFinished {
         result: Finish,
         reason: Option<String>,

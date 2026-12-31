@@ -18,7 +18,7 @@ export interface Provider {
   problem: string | null;
 }
 
-/** Read only, ask before each change, or change the design alone after a checkpoint. */
+/** Read only, ask before each change, or change the design alone once Tamra has kept it as it was. */
 export type Access = 'look' | 'ask' | 'edit';
 
 export type AgentState = 'starting' | 'ready' | 'working' | 'waiting' | 'ended';
@@ -92,10 +92,11 @@ export type AgentEvent =
   | { type: 'text'; data: { message: string; text: string } }
   | { type: 'tool-started'; data: { call: string; tool: Tool } }
   | { type: 'tool-finished'; data: { call: string; ok: boolean; output: string } }
-  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan } }
+  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan; noWayBack?: string } }
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
   | { type: 'usage'; data: Usage }
+  | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
   | { type: 'ended'; data: { reason: string | null } };
@@ -110,6 +111,8 @@ export type Item =
       key: string;
       tool: Tool;
       plan?: Plan;
+      /** Why the project cannot go back to before this turn. */
+      noWayBack?: string;
       state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn';
     }
   | { kind: 'note'; key: string; text: string; bad: boolean };
@@ -153,8 +156,8 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return { ...talk, items: change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i)) };
     }
     case 'approval-wanted': {
-      const { request, tool, plan } = event.data;
-      return add({ kind: 'approval', key: `r${request}`, tool, plan, state: 'waiting' });
+      const { request, tool, plan, noWayBack } = event.data;
+      return add({ kind: 'approval', key: `r${request}`, tool, plan, noWayBack, state: 'waiting' });
     }
     case 'approval-withdrawn':
     case 'approval-settled': {
@@ -176,6 +179,7 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return note(event.data.reason ?? 'This did not work.', true);
     case 'notice':
       return note(event.data.text);
+    case 'changed':
     case 'ended':
       return talk;
   }
