@@ -144,9 +144,10 @@ license: GPL-3.0-or-later
 ```
 
 - `stages`: `brief`, `parts`, `schematic`, `board`, `review`, `files`. They are the ones in `flow.rs`.
-- `words`: whole words in the user's message, without regard to case.
-- `when`: facts of the design that Tamra already knows. The first release has only `copperLayersAtLeast` and `hasBoard`.
-- `with`: skills that this one cannot do without. A circle makes all of them invalid.
+- `words`: whole words in the user's message, without regard to case. One may have parts: `usb-c` fits “USB C”.
+- `when`: facts of the design that Tamra already knows. The first release has only `copperLayersAtLeast` and `hasBoard`. They hold back what Tamra suggests by stage or words, and nothing that a person asked for.
+- An unknown key makes the package invalid here, because a condition that is not understood would be passed over.
+- `with`: skills that this one cannot do without. A circle makes all of them invalid. One that cannot be offered is noted as left out, and this one stays.
 - `conflicts`: skills that say the opposite.
 - `version`: for people. Tamra goes by the digest.
 
@@ -198,7 +199,9 @@ A record holds the id, the name, the description, the digest, the source folder,
 | `invalid` | Broken. The reason names the file, and the line where there is one |
 
 - It looks at the start, when a project opens, when the settings change, and before each turn if a folder has changed.
-- A package is read as a whole, checked, copied to the store and only then replaces the old record. A half-saved file leaves the old one in place.
+- A package is read as a whole, checked, copied to the store and only then replaces the old record. A half-saved file leaves the old one in place: the skill stays active with its last good text, and the fault is shown beside it. After a new start there is no such text, and the skill is invalid.
+- Only active skills are copied. The user reads one that waits from its folder, and the approval holds for the digest of what was read.
+- Two folders of the user may have a skill of the same name. The first one counts, Tamra's own folder before the added ones, and the other is invalid with a reason.
 - An invalid skill stays in the list with its reason and is never offered.
 
 **The store** is `skills-store/<digest>/` in Tamra's state folder, readable by the user only. The files are marked read-only. A digest that a conversation still refers to is kept. The others go after 30 days.
@@ -237,7 +240,7 @@ The assistant can also open any skill in the catalogue by itself. That is the se
 { "schema": 1, "wants": ["tamra/schematic-drawing", "project/house-style"], "off": [] }
 ```
 
-Tamra reads this file and never writes it. If a wanted skill is missing, switched off or not allowed, the chat asks before the first turn: "This project asks for ‘house-style’. Allow it, or go on without?" Going on is always possible and is noted in the conversation. A file in a download must not be able to lock the user out.
+Tamra reads this file and never writes it. `off` are skills that Tamra should not suggest in this project. The user can still attach one. If a wanted skill is missing, switched off or not allowed, the chat asks before the first turn: "This project asks for ‘house-style’. Allow it, or go on without?" Going on is always possible and is noted in the conversation. A file in a download must not be able to lock the user out.
 
 ## 10. Handing over
 
@@ -379,7 +382,7 @@ Opening a project must not wait for skills. Looking through 100 packages of usua
 
 ## 17. New dependency
 
-Front matter is YAML, which Tamra does not read today. Before the first step, choose a crate that is maintained, has a licence listed in `about.toml`, refuses double keys, and does not resolve tags. Only the block between the two `---` lines goes to it, at most 8 KB. If none fits, a small reader for flat keys and folded text is enough for this format.
+Front matter is YAML, which Tamra does not read today. The crate is `serde-saphyr`: it is maintained, has a licence listed in `about.toml`, refuses double keys at any depth, names the line of a fault, and can be told to refuse tags it does not know. Only the block between the two `---` lines goes to it, at most 8 KB.
 
 `tamra.json` and `.tamra/skills.json` need nothing new.
 
