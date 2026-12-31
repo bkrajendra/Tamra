@@ -21,7 +21,7 @@ pub struct Input<'a> {
     pub facts: Facts,
     /// What the user attached to this message.
     pub attached: &'a [Id],
-    /// The skills of the role that works on the stage.
+    /// The skills of the role that works on the stage, the most important one first.
     pub role: &'a [Id],
     /// The user lets Tamra suggest skills by itself.
     pub suggest: bool,
@@ -33,6 +33,20 @@ pub struct Facts {
     pub copper_layers: Option<u32>,
     pub has_board: bool,
 }
+
+/// Nobody asks for anything.
+#[cfg(test)]
+pub const NOTHING: Input = Input {
+    stage: None,
+    message: "",
+    facts: Facts {
+        copper_layers: None,
+        has_board: false,
+    },
+    attached: &[],
+    role: &[],
+    suggest: true,
+};
 
 /// Why a skill was chosen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,10 +171,8 @@ pub fn choose(found: &Found, input: &Input) -> Choice {
         }
     }
     if input.suggest {
-        let mut role: Vec<&Id> = input.role.iter().collect();
-        role.sort();
         let stage = input.stage.map(stage_name).unwrap_or_default();
-        for id in role {
+        for id in input.role {
             match usable(found, id) {
                 Ok(package) if !holds(package.hints.when, input.facts) => {}
                 Ok(_) if off_here(id) => list.leave_out(id, LeftOut::OffHere),
@@ -295,7 +307,7 @@ fn contains(all: &[String], part: &[String]) -> bool {
 }
 
 /// As the stages are called in the window.
-fn stage_name(stage: flow::Id) -> &'static str {
+pub fn stage_name(stage: flow::Id) -> &'static str {
     match stage {
         flow::Id::Brief => "Brief",
         flow::Id::Parts => "Parts",
@@ -307,7 +319,7 @@ fn stage_name(stage: flow::Id) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn id(text: &str) -> Id {
@@ -340,7 +352,7 @@ mod tests {
         }
     }
 
-    fn worded(name: &str, stages: &[flow::Id], words: &[&str]) -> Skill {
+    pub fn worded(name: &str, stages: &[flow::Id], words: &[&str]) -> Skill {
         let hints = Hints {
             stages: stages.to_vec(),
             words: words.iter().map(|w| (*w).to_owned()).collect(),
@@ -377,18 +389,6 @@ mod tests {
             ..Found::default()
         }
     }
-
-    const NOTHING: Input = Input {
-        stage: None,
-        message: "",
-        facts: Facts {
-            copper_layers: None,
-            has_board: false,
-        },
-        attached: &[],
-        role: &[],
-        suggest: true,
-    };
 
     fn offered(choice: &Choice) -> Vec<String> {
         let line = |e: &Entry<Because>| format!("{}: {}", e.id, e.reason);
