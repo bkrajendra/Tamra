@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::super::super::{Answer, Command, Event, Finish, Kind, Model, Spent, Tool, Usage};
-use super::super::talk::{is_within, number, text, Out, Translator};
+use super::super::super::{Answer, Command, Event, Finish, Kind, Limit, Model, Spent, Tool, Usage};
+use super::super::talk::{is_within, number, percent, text, Out, Translator};
 
 /// The first version that was tried, and the first that may differ.
 const TESTED: std::ops::Range<[u32; 3]> = [0, 180, 0]..[0, 190, 0];
@@ -44,6 +44,8 @@ pub struct Reader {
     usage: Usage,
     /// All tokens of the conversation, as told last.
     total: u64,
+    /// The limits as they were told last, by name.
+    limits: HashMap<String, Limit>,
 }
 
 struct Asked {
@@ -77,6 +79,7 @@ impl Reader {
             streamed: HashSet::new(),
             usage: nothing_used(),
             total: 0,
+            limits: HashMap::new(),
         };
         let started = reader.started();
         reader.first.push(started);
@@ -156,6 +159,7 @@ impl Reader {
                 self.used(&params["tokenUsage"]);
                 vec![]
             }
+            "account/rateLimits/updated" => self.limited(&params["rateLimits"]).into_iter().collect(),
             "turn/completed" => {
                 // Codex lets a command go on after its turn, also after a stop.
                 let clean = json!({ "threadId": self.thread });
@@ -178,6 +182,35 @@ impl Reader {
             _ => vec![],
         };
         events.into_iter().map(Out::Event).collect()
+    }
+
+    /// Comes with every answer. What Codex leaves out has not changed.
+    fn limited(&mut self, told: &Value) -> Option<Event> {
+        let reached = !told["rateLimitReachedType"].is_null();
+        let of = told["limitName"].as_str().map(|name| format!("{name}: "));
+        let windows = ["primary", "secondary"].map(|key| &told[key]);
+        let limits = windows
+            .into_iter()
+            .filter(|w| w["usedPercent"].is_number())
+            .map(|window| {
+                let name = match window["windowDurationMins"].as_u64() {
+                    Some(10_080) => "Weekly limit".to_owned(),
+                    Some(minutes) if minutes % 1440 == 0 => format!("{}-day limit", minutes / 1440),
+                    Some(minutes) => format!("{}-hour limit", minutes.div_ceil(60)),
+                    None => "Limit".to_owned(),
+                };
+                let used = percent(window["usedPercent"].as_f64().unwrap_or_default());
+                Limit {
+                    name: format!("{}{name}", of.as_deref().unwrap_or_default()),
+                    used: Some(used),
+                    resets_at: window["resetsAt"].as_u64(),
+                    reached: reached && used == 100,
+                }
+            });
+        let changed: Vec<Limit> = limits
+            .filter(|limit| self.limits.insert(limit.name.clone(), limit.clone()).as_ref() != Some(limit))
+            .collect();
+        (!changed.is_empty()).then_some(Event::Limits(changed))
     }
 
     /// Codex numbers its requests from the start in every program.
@@ -902,6 +935,31 @@ mod tests {
         assert!(reader.read(message("item/started")).is_empty());
         let out = reader.read(message("item/completed"));
         assert!(matches!(&out[..], [Out::Event(Event::Compacted)]), "{out:?}");
+    }
+
+    #[test]
+    fn tells_the_limits_of_the_plan_when_they_change() {
+        let mut reader = reader();
+        let mut limits = |primary: u64, reached: Value| {
+            let window = |used: u64, minutes: u64| json!({ "usedPercent": used, "windowDurationMins": minutes, "resetsAt": 1_798_750_800 });
+            let told = json!({
+                "limitId": "codex", "limitName": null, "rateLimitReachedType": reached,
+                "primary": window(primary, 300), "secondary": window(12, 10_080),
+            });
+            let told = json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": told } });
+            let words = |l: &Limit| format!("{} {:?} {}", l.name, l.used.unwrap(), l.reached);
+            match &reader.read(told)[..] {
+                [] => vec![],
+                [Out::Event(Event::Limits(limits))] => limits.iter().map(words).collect(),
+                _ => panic!(),
+            }
+        };
+        assert_eq!(
+            limits(40, Value::Null),
+            ["5-hour limit 40 false", "Weekly limit 12 false"]
+        );
+        assert_eq!(limits(40, Value::Null), Vec::<String>::new());
+        assert_eq!(limits(100, json!("rate_limit_reached")), ["5-hour limit 100 true"]);
     }
 
     #[test]

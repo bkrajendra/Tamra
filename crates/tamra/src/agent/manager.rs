@@ -711,6 +711,8 @@ impl Work {
         let stopping = self.turn.take().is_some_and(|t| t.stop_by.is_some());
         // Some programs call a turn that was stopped a failed one.
         let result = if stopping { Finish::Interrupted } else { result };
+        // The user knows why, and what the program says about it is for its makers.
+        let reason = reason.filter(|_| result != Finish::Interrupted);
         let mut problems = self.problems.lock().unwrap();
         match (result, &reason) {
             (Finish::Done, _) => drop(problems.remove(&self.conversation.provider)),
@@ -884,7 +886,7 @@ impl Work {
                 self.hand_over_again();
                 self.log.add(event);
             }
-            Event::Usage(_) | Event::Notice { .. } => self.log.add(event),
+            Event::Usage(_) | Event::Limits(_) | Event::Notice { .. } => self.log.add(event),
         }
         Next::On
     }

@@ -220,6 +220,8 @@ pub enum Event {
     Compacted,
     /// What a turn took. It comes before the turn's end, if the provider tells.
     Usage(Usage),
+    /// How much of the user's plan is used. Only the limits that the provider told now.
+    Limits(Vec<Limit>),
     /// The turn changed files of the design. It comes before the turn's end. The manager adds it.
     Changed {
         /// Its entry in the project's history.
@@ -246,6 +248,20 @@ pub enum Event {
     Ended {
         reason: Option<String>,
     },
+}
+
+/// A limit of the user's plan, which counts over some time and then starts again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    /// E.g. `5-hour limit`.
+    pub name: String,
+    /// In whole percent, if the provider tells.
+    pub used: Option<u8>,
+    /// When it starts again, in seconds since 1970.
+    pub resets_at: Option<u64>,
+    /// Nothing more is answered until then.
+    pub reached: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

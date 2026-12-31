@@ -117,6 +117,17 @@ export interface Skills {
   leftOut: LeftOutSkill[];
 }
 
+/** A limit of the user's plan, as the provider told it last. */
+export interface Limit {
+  name: string;
+  /** In percent, if the provider tells. */
+  used: number | null;
+  /** In seconds since 1970. */
+  resetsAt: number | null;
+  /** Nothing more is answered until then. */
+  reached: boolean;
+}
+
 export type AgentEvent =
   | { type: 'started'; data: { native: string; model: string | null; account: string | null } }
   | { type: 'prompt'; data: { id: string; text: string } }
@@ -130,6 +141,7 @@ export type AgentEvent =
   /** The program made the conversation shorter by itself. */
   | { type: 'compacted' }
   | { type: 'usage'; data: Usage }
+  | { type: 'limits'; data: Limit[] }
   | { type: 'went-back'; data: { turns: number; again: boolean } }
   | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
@@ -164,9 +176,13 @@ export interface Talk {
   /** From the last program that said so. */
   model: string | null;
   account: string | null;
+  /** Of the user's plan. */
+  limits: Limit[];
+  /** The limit that the last turn ended at. */
+  endedAt: Limit | null;
 }
 
-export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null };
+export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null, limits: [], endedAt: null };
 
 const change = (items: Item[], key: string, next: (item: Item) => Item) =>
   items.map((item) => (item.key === key ? next(item) : item));
@@ -193,7 +209,7 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
     case 'started':
       return { ...talk, model: event.data.model, account: event.data.account };
     case 'prompt':
-      return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time });
+      return { ...add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time }), endedAt: null };
     case 'skills':
       return add({ kind: 'skills', key: `s${sequence}`, read: [], ...event.data });
     case 'text': {
@@ -232,10 +248,14 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return note('The assistant made this conversation shorter for itself, because it had become long.');
     case 'usage':
       return { ...talk, turns: [...talk.turns, { ...event.data, time }] };
+    case 'limits': {
+      const told = new Set(event.data.map((l) => l.name));
+      return { ...talk, limits: [...talk.limits.filter((l) => !told.has(l.name)), ...event.data] };
+    }
     case 'turn-finished':
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
-      return note(event.data.reason ?? 'This did not work.', true);
+      return { ...note(event.data.reason ?? 'This did not work.', true), endedAt: talk.limits.find((l) => l.reached) ?? null };
     case 'went-back':
       return add({ kind: 'went', key: `w${sequence}`, ...event.data });
     case 'notice':

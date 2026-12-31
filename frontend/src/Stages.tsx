@@ -61,10 +61,12 @@ interface Props {
   /** The stage that is open, which is also what messages are about. */
   open: Stage['id'] | null;
   onOpen: (stage: Stage['id'] | null) => void;
+  /** What speaks against something long now. */
+  warning: string | null;
 }
 
 /** The way from a brief to manufacturing files, and how far the project is. */
-export function Stages({ flow, canAsk, onAsk, open, onOpen }: Props) {
+export function Stages({ flow, canAsk, onAsk, open, onOpen, warning }: Props) {
   const [reading, setReading] = useState<Paper | null>(null);
   const stage = flow.stages.find((s) => s.id === open);
   return (
@@ -88,6 +90,7 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen }: Props) {
           {stage.id === 'files' && <p>An engineer has to review the design before you order it.</p>}
           {flow.missing && (stage.id === 'schematic' || stage.id === 'board') && <p className="warn">{flow.missing}</p>}
           {stage.fab && <Fab of={stage.fab} />}
+          {warning && <p className="warn">{warning}</p>}
           <div className="buttons">
             <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} />
           </div>

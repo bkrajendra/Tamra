@@ -3446,6 +3446,15 @@ a.button {
   font-size: 12px;
 }
 
+.go-on {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
 .ask .who {
   flex: 1;
   min-width: 0;

@@ -44,6 +44,7 @@ import { MenuButton, type MenuItem } from './Menu';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
 import { inputOf, nameOf, placeOf, questionOf } from './questions';
+import { fullest, GoOn, limitWords, warningOf } from './Limits';
 import { MissingSkills, NO_SKILLS, SkillsChip, SkillsLine, usePreview } from './Skills';
 import { Stages } from './Stages';
 import { Unsaved } from './Unsaved';
@@ -287,7 +288,8 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
   const level = ACCESS.find((a) => a.id === chosen.access);
 
   const with_ = providers?.find((p) => p.id === work);
-  const who = [with_?.name, talk.account ?? with_?.account].filter(Boolean).join(' · ');
+  const limit = fullest(talk.limits);
+  const who = [with_?.name, talk.account ?? with_?.account, limit && limitWords(limit)].filter(Boolean).join(' · ');
   const usable = provider !== undefined || current !== null;
   return (
     <section className="card chat" aria-label="Chat">
@@ -336,7 +338,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       </div>
 
       {tab === 'usage' && <UsagePanel talk={talk} />}
-      {tab === 'chat' && flow && <Stages flow={flow} open={stage} onOpen={setStage} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
+      {tab === 'chat' && flow && <Stages flow={flow} open={stage} onOpen={setStage} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} warning={warningOf(limit)} />}
 
       {tab === 'chat' && (
         <Items key={current} items={talk.items} past={past} busy={status !== null && status.state !== 'ready'} onBack={back} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
@@ -403,6 +405,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
           </button>
         </p>
       )}
+      {talk.endedAt && <GoOn key={talk.endedAt.resetsAt} limit={talk.endedAt} disabled={busy} onGoOn={() => void send('Go on.')} />}
       {dialog}
       {missing && <MissingSkills reasons={missing.reasons} onAnswer={missing.answer} onSettings={onSettings} />}
       {losing && <Unsaved files={unsaved} onAnswer={losing} />}
@@ -429,7 +432,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
           <ChevronDown size={12} aria-hidden="true" />
         </MenuButton>
         <span className="who" title={who}>
-          {who}
+          {limit ? `${limit.name}: ${limit.reached ? 'reached' : `${limit.used}%`}` : who}
         </span>
       </Prompt>
     </section>

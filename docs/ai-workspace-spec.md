@@ -279,6 +279,7 @@ An ended conversation can be resumed if the provider can.
 | `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
+| `limits` | How much of the user's plan is used: name, percentage, when it starts again, and whether it is reached. Only the limits that the provider told, and only when they change. None for an API key |
 | `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
 | `notice` | A warning for the user, such as an untested version |
 | `ended` | The program stopped, and why |

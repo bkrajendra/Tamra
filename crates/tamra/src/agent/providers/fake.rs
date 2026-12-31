@@ -8,15 +8,15 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc as threads;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::super::process::{Line, Program};
 use super::super::{
-    Answer, BoxFuture, Command, Detected, Event, Finish, Info, Kind, Model, Provider, Readiness, Session, Spent, Start,
-    Tool, Usage, KICAD, WAITING,
+    Answer, BoxFuture, Command, Detected, Event, Finish, Info, Kind, Limit, Model, Provider, Readiness, Session, Spent,
+    Start, Tool, Usage, KICAD, WAITING,
 };
 
 pub struct Fake;
@@ -191,6 +191,21 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
                 }
                 "checkpoint" => use_kicad(&orders, "checkpoint_create", json!({ "session": "s" }), json!({})),
                 "save" => use_kicad(&orders, "sch_save", json!({ "session": "s" }), json!({})),
+                // The plan's limit, at a word such as `limit=85`.
+                word if word.starts_with("limit=") => {
+                    let used = word[6..].parse().unwrap();
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+                    say(&Event::Limits(vec![Limit {
+                        name: "5-hour limit".to_owned(),
+                        used: Some(used),
+                        resets_at: Some(now + 3600),
+                        reached: used == 100,
+                    }]));
+                    if used == 100 {
+                        result = Finish::Failed;
+                    }
+                    false
+                }
                 "model" => {
                     text(model.as_deref().unwrap_or("default"));
                     false
