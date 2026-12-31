@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 
-export async function start(built, project, env) {
-  const tamra = spawn(built, ['serve', project], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+export async function start(built, project, env, more = []) {
+  const tamra = spawn(built, ['serve', project, ...more], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   const ended = new Promise((done) => tamra.on('exit', done));
   let log = '';
   const { origin, port, searchParams } = await new Promise((done, failed) => {

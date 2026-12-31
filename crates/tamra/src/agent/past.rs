@@ -10,7 +10,9 @@ use tamra_core::back::{active, differing, BackError, Recovered, Went};
 use tamra_core::history::{Entry, History, Limits, Seen};
 use tamra_core::Snapshot;
 use tamra_kicad::{Project, Unsaved};
+use tokio::sync::Mutex;
 
+use super::compared::{files_of, Compared, Drawings};
 use crate::render::{short_hash, State};
 
 /// Besides the files that KiCad knows.
@@ -26,13 +28,19 @@ pub struct Past {
     state: Arc<State>,
     /// `None` when there is no folder to keep it in.
     history: Option<Arc<History>>,
+    /// The entry that was looked at last.
+    compared: Mutex<Option<(u64, Arc<Compared>)>>,
 }
 
 impl Past {
     /// `kept` is the folder that Tamra keeps files for itself in.
     pub fn new(state: Arc<State>, kept: Option<&Path>) -> Self {
         let history = history_of(state.project(), kept).map(Arc::new);
-        Self { state, history }
+        Self {
+            state,
+            history,
+            compared: Mutex::default(),
+        }
     }
 
     /// Notes the project as it is before the first change of a turn. `again` is the entry of this
@@ -103,9 +111,53 @@ impl Past {
         let Some(history) = self.history.clone() else {
             return Ok(());
         };
+        *self.compared.lock().await = None;
         let clearing = tokio::task::spawn_blocking(move || history.clear());
         let cleared = clearing.await.map_err(|e| e.to_string())?;
         cleared.map_err(|e| e.to_string())
+    }
+
+    /// The project before and after an entry. `None` if there is no such entry, or its turn still runs.
+    pub async fn compared(&self, id: u64) -> Result<Option<Arc<Compared>>, String> {
+        let Some(history) = self.history.clone() else {
+            return Ok(None);
+        };
+        // Held meanwhile, so that a second question waits for the same answer.
+        let mut last = self.compared.lock().await;
+        if let Some((_, compared)) = last.as_ref().filter(|(known, _)| *known == id) {
+            return Ok(Some(compared.clone()));
+        }
+        let reading = tokio::task::spawn_blocking(move || {
+            let entry = history.entries().into_iter().find(|e| e.id == id);
+            entry.map_or(Ok(None), |e| files_of(&e, |hash| history.content(hash)))
+        });
+        let files = reading.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        let Some(files) = files else { return Ok(None) };
+        let name = &self.state.project().name;
+        let compared = Arc::new(Compared::new(name, files, self.state.kicad()).await?);
+        *last = Some((id, compared.clone()));
+        Ok(Some(compared))
+    }
+
+    /// Has KiCad draw the project before and after an entry.
+    pub async fn drawings(&self, id: u64) -> Result<Option<Drawings>, String> {
+        let install = self
+            .state
+            .kicad()
+            .ok_or("KiCad is needed for the drawings, and was not found.")?;
+        match self.compared(id).await? {
+            Some(compared) => Ok(Some(compared.drawings(install).await)),
+            None => Ok(None),
+        }
+    }
+
+    /// One of the drawings of the entry that was looked at last.
+    pub async fn asset(&self, id: u64, asset: &str) -> Option<io::Result<Vec<u8>>> {
+        let compared = {
+            let last = self.compared.lock().await;
+            last.as_ref().filter(|(known, _)| *known == id)?.1.clone()
+        };
+        compared.asset(asset).await
     }
 
     /// What there is to go back to.

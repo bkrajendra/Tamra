@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { WantedPages } from './api';
 import { Dialog } from './Dialog';
+import { FabChoice } from './FabChoice';
 import { Folders } from './Folders';
 import { PageForm, TemplateChoice } from './PageForm';
 import { NEW_PAGE } from './pages';
@@ -16,6 +17,8 @@ export interface Wish {
   wishes: string | null;
   /** The page of its sheets, if the user chose anything about it. */
   page: WantedPages | null;
+  /** The id of the fab profile, if one was chosen. */
+  fab: string | null;
 }
 
 interface Props {
@@ -40,6 +43,7 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
   const [prompt, setPrompt] = useState('');
   const [wishes, setWishes] = useState<Wishes>({});
   const [page, setPage] = useState<WantedPages | null>(null);
+  const [fab, setFab] = useState('');
   const { settings, template } = page ?? NEW_PAGE;
   const [folder, setFolder] = useState<string | null>(null);
   const ready = name.trim() !== '' && folder !== null && !making;
@@ -51,7 +55,7 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
         id="new-project"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) onMake({ name: name.trim(), folder, prompt: chat ? prompt.trim() : '', wishes: chat ? wishesText(name.trim(), wishes) : null, page });
+          if (ready) onMake({ name: name.trim(), folder, prompt: chat ? prompt.trim() : '', wishes: chat ? wishesText(name.trim(), wishes) : null, page, fab: fab || null });
         }}
       >
         <label>
@@ -123,6 +127,16 @@ export function NewProject({ start, problem, making, chat, canDesign, onSettings
             </div>
           </details>
         )}
+        <details className="wishes">
+          <summary>
+            Fab
+            {fab && <span className="quiet-text"> (chosen)</span>}
+          </summary>
+          <div className="page-form">
+            <FabChoice value={fab} onChoose={setFab} />
+            <small>The project keeps the limits of this fab. Change it later with “Project settings” in the File menu.</small>
+          </div>
+        </details>
         <details className="wishes">
           <summary>
             Page settings

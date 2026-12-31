@@ -6,6 +6,7 @@ mod agent;
 mod app;
 mod bridge;
 mod checks;
+mod fabs;
 mod fetch;
 mod flow;
 mod folders;

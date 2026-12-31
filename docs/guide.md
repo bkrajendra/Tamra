@@ -76,6 +76,8 @@ Tamra creates a new folder with an empty schematic and board, and never overwrit
 
 "Page settings" has the paper size, orientation, title block and template for the sheets of the schematic. See [Page settings and title block](#page-settings-and-title-block).
 
+"Fab" has the board houses whose limits Tamra knows. See [Choose a fab](#choose-a-fab).
+
 You do not have to know the board size yet. The assistant proposes one once the parts are chosen, and asks you before it draws the outline.
 
 ## Design in the chat
@@ -187,6 +189,23 @@ When a new sheet is added, its properties say that it does not have the project'
 Tamra writes these settings into the KiCad files, so KiCad shows the same page. It remembers what each sheet has for itself in `.tamra/pages.json`. Keep that file with the project. Close the schematic in KiCad before you save, and save or discard an assistant's changes first. Tamra refuses otherwise.
 
 "Page frame" in the View menu shows or hides the frame in Tamra. It is turned on when you save page settings.
+
+### Choose a fab
+
+Choose the board house in "New project", or later with "Project settings" in the File menu. Tamra comes with profiles for JLCPCB and PCB Power, each for 2 and 4 layers. "Limits" lists what the fab can make, when that was checked, and the page it is from. "Ask the fab about" lists what the page leaves open.
+
+Compare the limits with the fab's page before you order, because a fab can change them at any time. After 180 days Tamra reminds you of that.
+
+The project keeps a copy of the profile in `.tamra/fab.json`, so an update of Tamra does not change the limits of a finished design. Keep that file with the project.
+
+For another fab or service, copy such a file, change its `id`, its names, the values and their sources, and put it in this folder:
+
+| System | Folder |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\Tamra\fabs` |
+| macOS and Linux | `~/.local/state/tamra/fabs` |
+
+It is in the list the next time you open one of the two windows. If something is wrong with the file, the window says what.
 
 ### Pick parts and nets
 

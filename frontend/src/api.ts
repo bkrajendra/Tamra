@@ -286,9 +286,10 @@ export async function makeProject(
   folder: string,
   wishes: string | null,
   page: WantedPages | null,
+  fab: string | null,
   stop = false,
 ): Promise<string> {
-  const response = await post(stopping('projects', stop), { name, folder, wishes, page });
+  const response = await post(stopping('projects', stop), { name, folder, wishes, page, fab });
   return ((await response.json()) as { path: string }).path;
 }
 
@@ -346,6 +347,43 @@ export const savePages = (wanted: WantedPages) => send('pages', wanted);
 /** Changes one sheet file. What is not `own` becomes the project's. */
 export const saveSheetPage = (file: string, settings: PageSettings, own: string[]) =>
   send('pages/sheet', { file, settings, own });
+
+// The shapes in crates/tamra-core/src/fab.rs, as they are in the files.
+
+export interface FabProfile {
+  id: string;
+  fab: string;
+  service: string;
+  checked: string;
+  layers: number;
+  limits: Record<string, { min: number; advised?: number; source: string; worked_out?: string; note?: string }>;
+  board_size?: { min?: [number, number]; max: [number, number]; note?: string };
+  board_thickness?: { offered?: number[]; min?: number; max?: number; note?: string };
+  open?: { what: string; why: string }[];
+  /** Checked so long ago that the fab may have changed its limits. */
+  old: boolean;
+}
+
+export interface Fabs {
+  profiles: FabProfile[];
+  /** Files of the user that are no profile, and why. */
+  problems: string[];
+  folder: string | null;
+}
+
+export const readFabs = () => read<Fabs>('fabs');
+
+/** The profile that the open project keeps. */
+export const readFab = () => read<FabProfile | null>('fab');
+
+/** Gives the open project the profile of this id, or none. */
+export const saveFab = (id: string | null) => send('fab', { id });
+
+async function read<T>(what: string): Promise<T> {
+  const response = await fetch(`/api/v1/${what}`);
+  if (!response.ok) throw new Error(await reason(response));
+  return (await response.json()) as T;
+}
 
 /** `stop` also ends the turn of an agent, without which Tamra refuses. */
 const stopping = (what: string, stop: boolean) => (stop ? `${what}?stop=true` : what);

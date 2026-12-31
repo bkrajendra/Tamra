@@ -23,7 +23,7 @@ impl Details {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct SchematicDetails {
     /// The names that [`Pin::net`] and the like point into.
     pub nets: Vec<String>,
@@ -61,7 +61,7 @@ pub struct Label {
     pub at_mm: [f64; 2],
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardDetails {
     /// Width and height of the outline.

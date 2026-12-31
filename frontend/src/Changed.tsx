@@ -1,6 +1,7 @@
 import { History as Clock, Redo2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { clearHistory, goBack, readHistory, Refused, type Item, type Kept, type Past } from './agent';
+import { Compare } from './Compare';
 import { Dialog } from './Dialog';
 import { fileName } from './questions';
 
@@ -53,6 +54,7 @@ interface Props {
 /** What a turn changed, with the way back. */
 export function Changed({ item, past, busy, onBack }: Props) {
   const own = past.find((e) => e.id === item.entry);
+  const [shown, setShown] = useState(false);
   const last = past.at(-1);
   const later = past.filter((e) => e.active && e.id > item.entry && e.takesBack.length === 0).length;
   // One button brings back all that went together, at the oldest of them.
@@ -73,6 +75,12 @@ export function Changed({ item, past, busy, onBack }: Props) {
           <p key={gap}>Undo does not bring back everything. {gap}</p>
         ))}
       </details>
+      {own && (
+        <button type="button" className="plain" title="Lists what changed, and draws it before and after" onClick={() => setShown(true)}>
+          Show
+        </button>
+      )}
+      {shown && <Compare entry={item.entry} onClose={() => setShown(false)} />}
       {own?.active && (
         <button
           type="button"

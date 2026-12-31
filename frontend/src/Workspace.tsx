@@ -758,8 +758,9 @@ export function Workspace({
           file={paging.file}
           sheets={schematic.items}
           onClose={() => setPaging(null)}
-          onSaved={() => {
+          onSaved={(paged) => {
             setPaging(null);
+            if (!paged) return;
             showFrame(true);
             pages.again();
           }}
