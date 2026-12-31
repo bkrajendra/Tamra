@@ -156,6 +156,7 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
         for word in prompt.split_whitespace() {
             let interrupted = match word {
                 "write" => ask(&orders, Kind::Write, "Write", "agent.txt"),
+                "note" => ask(&orders, Kind::Write, "Write", "docs/decisions.md"),
                 "design" => ask(&orders, Kind::Write, "Write", "a.kicad_sch"),
                 "list" => use_kicad(&orders, "sch_list_symbols", json!({}), json!({})),
                 // Its KiCad holds the design in memory, as the real one of kicad-ai-mcp does.
@@ -253,7 +254,11 @@ fn ask(orders: &threads::Receiver<Value>, kind: Kind, name: &str, file: &str) ->
         input: json!({ "content": "written" }),
     };
     use_tool(orders, tool, || {
-        std::fs::write(Path::new(file), "written").unwrap();
+        let file = Path::new(file);
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(file, "written").unwrap();
         "done".to_owned()
     })
 }
@@ -282,6 +287,7 @@ fn use_tool(orders: &threads::Receiver<Value>, tool: Tool, work: impl FnOnce() -
         request: request.clone(),
         tool,
         plan: None,
+        no_way_back: None,
     });
     while let Ok(order) = orders.recv() {
         if order["interrupt"] == true {

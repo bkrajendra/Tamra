@@ -322,6 +322,21 @@ impl Log {
         events.any(|(e, _)| matches!(&e.event, Event::Prompt { id, .. } if id == wanted))
     }
 
+    /// How the user went back since the last prompt: the number of turns, and whether they came back.
+    pub fn went_back(&self) -> Vec<(usize, bool)> {
+        let inner = self.inner.lock().unwrap();
+        let events = inner.events.iter().rev().map(|(e, _)| &e.event);
+        let since = events.take_while(|e| !matches!(e, Event::Prompt { .. }));
+        let mut went: Vec<_> = since
+            .filter_map(|e| match e {
+                Event::WentBack { turns, again } => Some((*turns, *again)),
+                _ => None,
+            })
+            .collect();
+        went.reverse();
+        went
+    }
+
     fn is_in_a_turn(&self) -> bool {
         let inner = self.inner.lock().unwrap();
         let mut events = inner.events.iter().rev();

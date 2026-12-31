@@ -18,7 +18,7 @@ export interface Provider {
   problem: string | null;
 }
 
-/** Read only, ask before each change, or change the design alone after a checkpoint. */
+/** Read only, ask before each change, or change the design alone once Tamra has kept it as it was. */
 export type Access = 'look' | 'ask' | 'edit';
 
 export type AgentState = 'starting' | 'ready' | 'working' | 'waiting' | 'ended';
@@ -92,10 +92,12 @@ export type AgentEvent =
   | { type: 'text'; data: { message: string; text: string } }
   | { type: 'tool-started'; data: { call: string; tool: Tool } }
   | { type: 'tool-finished'; data: { call: string; ok: boolean; output: string } }
-  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan } }
+  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan; noWayBack?: string } }
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
   | { type: 'usage'; data: Usage }
+  | { type: 'went-back'; data: { turns: number; again: boolean } }
+  | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
   | { type: 'ended'; data: { reason: string | null } };
@@ -110,8 +112,13 @@ export type Item =
       key: string;
       tool: Tool;
       plan?: Plan;
+      /** Why the project cannot go back to before this turn. */
+      noWayBack?: string;
       state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn';
     }
+  | { kind: 'changed'; key: string; entry: number; files: string[]; gaps: string[] }
+  /** The user undid turns, or brought them back. */
+  | { kind: 'went'; key: string; turns: number; again: boolean }
   | { kind: 'note'; key: string; text: string; bad: boolean };
 
 export interface Talk {
@@ -153,8 +160,8 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return { ...talk, items: change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i)) };
     }
     case 'approval-wanted': {
-      const { request, tool, plan } = event.data;
-      return add({ kind: 'approval', key: `r${request}`, tool, plan, state: 'waiting' });
+      const { request, tool, plan, noWayBack } = event.data;
+      return add({ kind: 'approval', key: `r${request}`, tool, plan, noWayBack, state: 'waiting' });
     }
     case 'approval-withdrawn':
     case 'approval-settled': {
@@ -174,8 +181,12 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
       return note(event.data.reason ?? 'This did not work.', true);
+    case 'went-back':
+      return add({ kind: 'went', key: `w${sequence}`, ...event.data });
     case 'notice':
       return note(event.data.text);
+    case 'changed':
+      return add({ kind: 'changed', key: `h${sequence}`, ...event.data });
     case 'ended':
       return talk;
   }
@@ -229,4 +240,27 @@ export const sendPrompt = (id: string, prompt: string, text: string, discard = f
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });
+/** What the project held before and after a turn. */
+export interface Kept {
+  id: number;
+  at: number;
+  conversation: string;
+  files: string[];
+  /** It was not undone. */
+  active: boolean;
+  /** Not empty if it is an undo itself. Going back to before it is "redo". */
+  takesBack: number[];
+}
+
+export interface Past {
+  /** The oldest first. */
+  entries: Kept[];
+  bytes: number;
+}
+
+export const readHistory = () => ask<Past>('GET', 'history');
+export const clearHistory = () => ask<void>('DELETE', 'history');
+/** `discard` loses what the assistant has not saved, `anyway` undoes what others changed since. */
+export const goBack = (entry: number, agreed: { discard?: boolean; anyway?: boolean }) =>
+  ask<void>('POST', `history/${entry}/back`, agreed);
 export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;

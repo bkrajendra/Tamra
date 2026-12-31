@@ -19,6 +19,8 @@ pub struct Kept {
     pub files: Vec<SourceFile>,
     /// What belongs to the design and is not among the files, in words for the user.
     pub gaps: Vec<String>,
+    /// Other files of KiCad below the project's folder, relative to it.
+    pub others: Vec<PathBuf>,
 }
 
 impl Project {
@@ -40,7 +42,8 @@ impl Project {
                 // A broken schematic is just when a way back is needed.
                 Err(why) => {
                     gaps.push(format!("Not all sheets could be found: {why}"));
-                    sheets_below(&self.dir, DEEPEST, &mut found);
+                    let sheets = below(&self.dir, DEEPEST).into_iter().filter(|p| has(p, "kicad_sch"));
+                    found.extend(sheets);
                 }
             }
         }
@@ -92,10 +95,20 @@ impl Project {
                 _ => gaps.push(format!("{} is not inside the project's folder", path.display())),
             }
         }
+        let all = below(&self.dir, DEEPEST);
+        let names = all.iter().filter_map(|path| path.strip_prefix(&self.dir).ok());
         Kept {
+            others: names.filter(|n| !files.contains_key(*n)).map(Path::to_owned).collect(),
             files: files.into_values().collect(),
             gaps,
         }
+    }
+
+    /// The document that a KiCad has open, if there is one.
+    pub fn held_by_kicad(&self) -> Option<String> {
+        let names = ["kicad_sch", "kicad_pcb", "kicad_pro"].map(|e| self.path(e));
+        let held = names.into_iter().find(|file| pages::lock_of(file).exists())?;
+        Some(held.file_name()?.to_string_lossy().into_owned())
     }
 
     /// Adds a library of the project: a file with symbols, or a folder with footprints.
@@ -135,17 +148,20 @@ fn has(path: &Path, extension: &str) -> bool {
     path.extension().is_some_and(|e| e == extension)
 }
 
-/// Every sheet file in `dir`, except in hidden folders and behind links.
-fn sheets_below(dir: &Path, deepest: u32, found: &mut BTreeSet<PathBuf>) {
+/// Every file of KiCad in `dir`, except in hidden folders and behind links.
+fn below(dir: &Path, deepest: u32) -> Vec<PathBuf> {
+    let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(kind) = entry.file_type() else { continue };
         let path = entry.path();
-        if kind.is_file() && has(&path, "kicad_sch") {
-            found.insert(path);
+        let is_kicads = |e: &std::ffi::OsStr| e.to_string_lossy().starts_with("kicad_");
+        if kind.is_file() && path.extension().is_some_and(is_kicads) {
+            found.push(path);
         } else if kind.is_dir() && deepest > 0 && !entry.file_name().to_string_lossy().starts_with('.') {
-            sheets_below(&path, deepest - 1, found);
+            found.extend(below(&path, deepest - 1));
         }
     }
+    found
 }
 
 #[cfg(test)]
@@ -217,6 +233,7 @@ mod tests {
                 "sym-lib-table",
             ]
         );
+        assert_eq!(kept.others, [Path::new("sheets").join("unused.kicad_sch")]);
         // The table is the user's, without the paths that KiCad needs in a copy.
         assert!(kept.files.iter().all(|f| f.content.is_none()));
     }
