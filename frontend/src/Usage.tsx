@@ -1,4 +1,5 @@
 import type { Item, Spent, Talk } from './agent';
+import { PlanLimits } from './Limits';
 
 const count = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const exact = new Intl.NumberFormat('en');
@@ -54,18 +55,19 @@ function toolsIn(items: Item[]) {
 
 /** What a conversation took: calls of models, tokens and tools. */
 export function UsagePanel({ talk }: { talk: Talk }) {
-  const { turns, items } = talk;
+  const { turns, items, limits } = talk;
   const models = byModel(turns.flatMap((t) => t.models));
   const cost = costOf(models);
   const tools = toolsIn(items);
   const latest = turns.at(-1);
   const window_ = latest && Math.max(0, ...latest.models.map((m) => m.window ?? 0));
   const answers = items.flatMap((i) => (i.kind === 'approval' ? [i.state] : []));
-  if (turns.length === 0 && tools.length === 0) {
+  if (turns.length === 0 && tools.length === 0 && limits.length === 0) {
     return <p className="hello">Nothing to count yet. The numbers come after the first answer.</p>;
   }
   return (
     <div className="scroll usage" tabIndex={0} aria-label="Usage">
+      <PlanLimits limits={limits} />
       {turns.length === 0 && <p className="quiet-text">The tokens of this conversation were not recorded.</p>}
       {turns.length > 0 && (
         <>

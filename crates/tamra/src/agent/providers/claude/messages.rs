@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::super::super::{Answer, Command, Event, Finish, Kind, Model, Spent, Tool, Usage};
-use super::super::talk::{is_within, number, text, Out, Translator};
+use super::super::super::{Answer, Command, Event, Finish, Kind, Limit, Model, Spent, Tool, Usage};
+use super::super::talk::{is_within, number, percent, text, Out, Translator};
 
 /// The first version that was tried, and the first that may differ. Claude Code updates itself every
 /// few days, so a notice about each new one would only be noise.
@@ -29,6 +29,8 @@ pub struct Reader {
     inputs: HashMap<String, Value>,
     interrupts: u32,
     models: u32,
+    /// The limits as they were told last, by name.
+    limits: HashMap<String, Limit>,
 }
 
 impl Translator for Reader {
@@ -86,7 +88,8 @@ impl Translator for Reader {
             }
             "result" => self.usage(&message).into_iter().chain([finished(&message)]).collect(),
             "control_response" => not_changed(&message["response"]).into_iter().collect(),
-            "system" | "rate_limit_event" => vec![],
+            "rate_limit_event" => self.limit(&message["rate_limit_info"]).into_iter().collect(),
+            "system" => vec![],
             kind => {
                 tracing::info!(kind, "a message of Claude Code was skipped");
                 vec![]
@@ -170,6 +173,28 @@ impl Reader {
         events.collect()
     }
 
+    /// Claude Code tells one limit at a time, and only for a plan. It repeats itself.
+    fn limit(&mut self, info: &Value) -> Option<Event> {
+        let name = match text(info, "rateLimitType") {
+            "" => return None,
+            "five_hour" => "5-hour limit".to_owned(),
+            "seven_day" | "seven_day_overage_included" => "Weekly limit".to_owned(),
+            "seven_day_opus" => "Weekly limit for Opus".to_owned(),
+            "seven_day_sonnet" => "Weekly limit for Sonnet".to_owned(),
+            "overage" => "Extra usage".to_owned(),
+            other => format!("Limit {}", other.replace('_', " ")),
+        };
+        let limit = Limit {
+            used: info["utilization"].as_f64().map(|part| percent(part * 100.0)),
+            resets_at: info["resetsAt"].as_u64(),
+            // With extra usage, answers go on after the plan's own limit.
+            reached: info["status"] == "rejected" && info["isUsingOverage"] != true,
+            name,
+        };
+        let known = self.limits.insert(limit.name.clone(), limit.clone());
+        (known.as_ref() != Some(&limit)).then(|| Event::Limits(vec![limit]))
+    }
+
     fn usage(&mut self, message: &Value) -> Option<Event> {
         let total = message["modelUsage"].as_object()?;
         let turn = message["model_usage_since_last_result"].as_object();
@@ -202,6 +227,23 @@ impl Reader {
         })
     }
 
+    /// Claude Code keeps long results of its tools, such as a datasheet it fetched, in a folder of the
+    /// conversation, and reads them from there. The user allowed the tool itself already.
+    fn is_own_result(&self, tool: &Tool) -> bool {
+        let Some(native) = self.native.as_deref().filter(|n| !n.is_empty()) else {
+            return false;
+        };
+        let is_own = |file: &PathBuf| {
+            // Follows links, so that nothing else can look like it.
+            let Ok(file) = file.canonicalize() else { return false };
+            let mut above = file.ancestors().skip(1).filter_map(|dir| dir.file_name());
+            file.is_file()
+                && above.next().is_some_and(|n| n == "tool-results")
+                && above.next().is_some_and(|n| n == native)
+        };
+        tool.name == "Read" && !tool.files.is_empty() && tool.files.iter().all(is_own)
+    }
+
     fn asked(&mut self, message: &Value) -> Vec<Out> {
         let request = text(message, "request_id").to_owned();
         let asked = &message["request"];
@@ -215,6 +257,14 @@ impl Reader {
         }
         self.inputs.insert(request.clone(), asked["input"].clone());
         let tool = tool(text(asked, "tool_name"), &asked["input"]);
+        if self.is_own_result(&tool) {
+            let answer = Answer::Allow;
+            return self
+                .order(Command::Answer { request, answer })
+                .into_iter()
+                .map(Out::Reply)
+                .collect();
+        }
         vec![Out::Event(Event::ApprovalWanted {
             request,
             tool,
@@ -319,11 +369,17 @@ fn finished(message: &Value) -> Event {
     }
     let said = text(message, "result");
     let errors = message["errors"].as_array().into_iter().flatten();
-    let errors: Vec<_> = errors.filter_map(Value::as_str).collect();
+    // Notes for whoever looks for a fault in Claude Code itself.
+    let errors = errors
+        .filter_map(Value::as_str)
+        .filter(|e| !e.starts_with("[ede_diagnostic]"));
+    let errors: Vec<_> = errors.collect();
     let reason = if message["startup_failure_reason"] == "resume_target_not_found" {
         "Claude Code does not have this conversation any more. Start a new one.".to_owned()
     } else if message["api_error"] == "no_credential" {
         "Claude Code is not signed in. Sign in under Settings, then ask again.".to_owned()
+    } else if said.is_empty() && errors.is_empty() {
+        "Claude Code ended the turn without a reason.".to_owned()
     } else if said.is_empty() {
         errors.join("\n")
     } else {
@@ -559,5 +615,78 @@ mod tests {
     fn knows_the_versions_it_was_made_for() {
         assert!(is_tested("2.1.337") && is_tested("2.1.400"));
         assert!(!is_tested("2.2.0") && !is_tested("2.0.400") && !is_tested(""));
+    }
+
+    #[test]
+    fn tells_a_limit_of_the_plan_once() {
+        let told = |status: &str, more: &str| {
+            format!(
+                r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"{status}","resetsAt":1798750800,"rateLimitType":"five_hour"{more}}}}}"#
+            )
+        };
+        let mut reader = Reader::default();
+        let mut limit = |line: &str| match &read(&mut reader, line)[..] {
+            [] => None,
+            [Out::Event(Event::Limits(limits))] => Some(limits[0].clone()),
+            _ => panic!(),
+        };
+        let expected = |used, reached| Limit {
+            name: "5-hour limit".into(),
+            used,
+            resets_at: Some(1_798_750_800),
+            reached,
+        };
+        assert_eq!(limit(&told("allowed", "")), Some(expected(None, false)));
+        assert_eq!(limit(&told("allowed", "")), None);
+        assert_eq!(
+            limit(&told("allowed_warning", r#","utilization":0.815"#)),
+            Some(expected(Some(82), false))
+        );
+        assert_eq!(
+            limit(&told("rejected", r#","utilization":1.02"#)),
+            Some(expected(Some(100), true))
+        );
+        let paid = r#","utilization":1.02,"isUsingOverage":true"#;
+        assert_eq!(limit(&told("rejected", paid)), Some(expected(Some(100), false)));
+        assert_eq!(
+            limit(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_what_its_own_tools_kept_without_a_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let results = dir.path().join("native-1/tool-results");
+        std::fs::create_dir_all(&results).unwrap();
+        let own = results.join("webfetch-1-a.pdf");
+        std::fs::write(&own, "").unwrap();
+        let other = dir.path().join("other-1/tool-results/a.pdf");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, "").unwrap();
+        let mut reader = Reader {
+            native: Some("native-1".into()),
+            ..Reader::default()
+        };
+        let mut ask = |tool: &str, file: &Path| {
+            let input = json!({ "file_path": file });
+            let request = json!({ "subtype": "can_use_tool", "tool_name": tool, "input": input });
+            let out = reader.read(json!({ "type": "control_request", "request_id": "r", "request": request }));
+            matches!(&out[..], [Out::Reply(reply)] if reply["response"]["response"]["behavior"] == "allow")
+        };
+        assert!(ask("Read", &own));
+        assert!(!ask("Edit", &own));
+        assert!(!ask("Read", &other));
+        assert!(!ask("Read", &results.join("../../secret")));
+        assert!(!ask("Read", &results.join("missing.pdf")));
+    }
+
+    #[test]
+    fn a_diagnostic_is_no_reason() {
+        let result = json!({ "type": "result", "is_error": true, "errors": ["[ede_diagnostic] result_type=user"] });
+        let Event::TurnFinished { reason, .. } = finished(&result) else {
+            panic!()
+        };
+        assert_eq!(reason.unwrap(), "Claude Code ended the turn without a reason.");
     }
 }

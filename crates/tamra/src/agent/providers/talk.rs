@@ -71,6 +71,11 @@ pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// A share as whole percent.
+pub fn percent(share: f64) -> u8 {
+    share.clamp(0.0, 100.0).round() as u8
+}
+
 pub fn number(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or_default()
 }
