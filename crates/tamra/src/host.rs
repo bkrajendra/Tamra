@@ -95,6 +95,8 @@ pub struct HostView {
     update: update::View,
     /// The conversation whose agent runs.
     agent: Option<agent::Status>,
+    /// The review that runs beside it.
+    review: Option<agent::Status>,
     open: Option<OpenView>,
 }
 
@@ -115,6 +117,7 @@ impl HostView {
             settings: host.settings.now(),
             update: host.updates.view(),
             agent: host.agents.status(),
+            review: host.agents.review_status(),
             open: open.map(|o| {
                 let project = o.state.view();
                 OpenView {
@@ -481,6 +484,32 @@ impl Host {
             Err(why @ BackError::Changed(_)) => refuse("changed-since", why.to_string()),
             Err(why @ BackError::Failed(_)) => refuse("start-failed", why.to_string()),
         }
+    }
+
+    /// Has an assistant review a copy of the open project, as it is saved.
+    pub async fn review(
+        &self,
+        open: Arc<Open>,
+        provider: &str,
+        model: Option<String>,
+    ) -> Result<agent::ConversationView, Refusal> {
+        let _running = self.running.lock().await;
+        if !self.current().is_some_and(|now| Arc::ptr_eq(&now, &open)) {
+            return refuse("other-project", "Another project was opened meanwhile.");
+        }
+        let project = open.state.view();
+        if project.schematic.unsaved || project.board.unsaved {
+            return refuse(
+                "unsaved-work",
+                "The design has changes that are not saved. Save them first, because a review is about the saved files.",
+            );
+        }
+        let copy = open.past.copy().await;
+        let copy = copy.or_else(|why| refuse("start-failed", format!("The design could not be copied: {why}")))?;
+        let servers = self.tools.servers();
+        self.agents
+            .review(open.state.dir(), provider, model, copy, servers, open.past.clone())
+            .await
     }
 
     /// Lets go of all that the open project could go back to.

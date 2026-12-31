@@ -16,6 +16,8 @@ pub enum Verdict {
 }
 
 const ONLY_LOOKS: &str = "This conversation may only look at the project.";
+const ONLY_REVIEWS: &str =
+    "A review only reads the copy of the design in this folder. Say what is wrong instead of changing it.";
 const AS_TEXT: &str = "KiCad files are not edited as text. Use the tools of kicad-ai-mcp.";
 const SAVE_FIRST: &str =
     "Save the schematic and the board first (sch_save, pcb_save), because this is about the saved files.";
@@ -122,9 +124,16 @@ pub fn decide(access: Access, design: &Design, tool: &Tool, is_kept: bool) -> Ve
     match access {
         _ if is_harmless(design, tool) => Verdict::Run,
         Access::Look => Verdict::Refuse(ONLY_LOOKS),
+        Access::Review if is_web(tool) => Verdict::Ask,
+        Access::Review => Verdict::Refuse(ONLY_REVIEWS),
         Access::Edit if tool.kind == Kind::Mcp(KICAD.to_owned()) => edit(design, tool, is_kept),
         Access::Ask | Access::Edit => Verdict::Ask,
     }
+}
+
+/// By the names of Claude Code. Codex has no web here.
+fn is_web(tool: &Tool) -> bool {
+    tool.kind == Kind::Other && ["WebFetch", "WebSearch"].contains(&tool.name.as_str())
 }
 
 /// Whether a call changes nothing.
@@ -232,6 +241,38 @@ mod tests {
             assert_eq!(of(Access::Ask, kind.clone(), name), Verdict::Ask, "{name}");
             assert_eq!(of(Access::Edit, kind.clone(), name), Verdict::Ask, "{name}");
             assert_eq!(of(Access::Look, kind, name), Verdict::Refuse(ONLY_LOOKS), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_review_reads_its_copy_and_asks_for_the_web() {
+        let (copy, original) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for dir in [&copy, &original] {
+            std::fs::write(dir.path().join("a.kicad_sch"), "").unwrap();
+        }
+        let design = Design::new(copy.path().to_owned());
+        let of = |tool: &Tool| decide(Access::Review, &design, tool, true);
+        let open = |dir: &tempfile::TempDir, create: bool| {
+            let file = dir.path().join("a.kicad_sch");
+            call("session_open", json!({ "schematic_path": file, "create": create }))
+        };
+        assert_eq!(of(&open(&copy, false)), Verdict::Run);
+        assert_eq!(of(&open(&original, false)), Verdict::Refuse(ONLY_REVIEWS));
+        assert_eq!(of(&open(&copy, true)), Verdict::Refuse(ONLY_REVIEWS));
+        let read = |dir: &tempfile::TempDir| tool(Kind::Read, "Read", Some(&dir.path().join("a.kicad_sch")));
+        assert_eq!(of(&read(&copy)), Verdict::Run);
+        assert_eq!(of(&read(&original)), Verdict::Refuse(ONLY_REVIEWS));
+        for name in ["WebFetch", "WebSearch"] {
+            assert_eq!(of(&tool(Kind::Other, name, None)), Verdict::Ask);
+        }
+        let paper = copy.path().join("notes.md");
+        for refused in [
+            call("sch_apply_plan", json!({})),
+            tool(Kind::Write, "Write", Some(&paper)),
+            tool(Kind::Shell, "Bash", None),
+            tool(Kind::Other, "Unheard", None),
+        ] {
+            assert_eq!(of(&refused), Verdict::Refuse(ONLY_REVIEWS), "{}", refused.name);
         }
     }
 

@@ -85,6 +85,14 @@ impl Past {
         worked.map_err(|e| e.to_string())
     }
 
+    /// A copy of the design as it is saved, with its papers, and what is missing in it.
+    pub async fn copy(&self) -> Result<(Snapshot, Vec<String>), String> {
+        let project = self.state.project().clone();
+        let copying = tokio::task::spawn_blocking(move || look(&project, &Unsaved::default()));
+        let seen = copying.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        Ok((seen.snapshot, seen.gaps))
+    }
+
     /// Puts the files back to what they were before an entry. Nothing may work on the project.
     pub async fn go_back(&self, id: u64, anyway: bool) -> Result<Went, BackError> {
         let history = self.history.clone().ok_or(BackError::Gone)?;

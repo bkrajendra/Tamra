@@ -220,11 +220,12 @@ async fn project(Current(open): Current) -> Response {
 /// What is open and which tools there are, now and after every change, as server-sent events.
 async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
     let mut opened = host.changes();
-    let (tools, settings, news, agent) = (
+    let (tools, settings, news, agent, review) = (
         host.tools().changes(),
         host.settings().changes(),
         host.updates().changes(),
         host.agents().changes(),
+        host.agents().review_changes(),
     );
     opened.mark_changed();
     let events = futures_util::stream::unfold(
@@ -235,26 +236,29 @@ async fn updates(Shared(host): Shared<Arc<Host>>) -> Response {
             settings,
             news,
             agent,
+            review,
             None::<watch::Receiver<u64>>,
         ),
-        |(page, mut opened, mut tools, mut settings, mut news, mut agent, mut changes)| async move {
+        |(page, mut opened, mut tools, mut settings, mut news, mut agent, mut review, mut changes)| async move {
             tokio::select! {
                 other = opened.changed() => other.ok()?,
                 other = tools.changed() => other.ok()?,
                 other = settings.changed() => other.ok()?,
                 other = news.changed() => other.ok()?,
                 other = agent.changed() => other.ok()?,
+                other = review.changed() => other.ok()?,
                 () = changed(changes.as_mut()) => {}
             }
             tools.mark_unchanged();
             settings.mark_unchanged();
             news.mark_unchanged();
             agent.mark_unchanged();
+            review.mark_unchanged();
             let open = opened.borrow_and_update().clone();
             // Marked as seen before the view is made, so that a change in between is sent next.
             changes = open.as_ref().map(|o| o.state.changes());
             let event = SseEvent::default().json_data(HostView::of(&page.host, open.as_deref()));
-            Some((event, (page, opened, tools, settings, news, agent, changes)))
+            Some((event, (page, opened, tools, settings, news, agent, review, changes)))
         },
     );
     Sse::new(events).keep_alive(KeepAlive::default()).into_response()

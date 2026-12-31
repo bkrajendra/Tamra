@@ -34,15 +34,8 @@ pub struct Claude;
 const READING: &[&str] = &["Read", "Glob", "Grep", "ToolSearch"];
 /// The others that it gets. It has more, such as agents that work in the background, which would go
 /// on after a turn.
-const CHANGING: &[&str] = &[
-    "Bash",
-    "PowerShell",
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "WebFetch",
-    "WebSearch",
-];
+const CHANGING: &[&str] = &["Bash", "PowerShell", "Edit", "Write", "NotebookEdit"];
+const WEB: &[&str] = &["WebFetch", "WebSearch"];
 
 /// How Tamra talks with it, whatever about.
 const TALK: &[&str] = &[
@@ -168,7 +161,8 @@ fn written(text: &str) -> std::io::Result<TempPath> {
 fn arguments(start: &Start, guide: &Path) -> Vec<OsString> {
     let tools = match start.access {
         Access::Look => READING.to_vec(),
-        Access::Ask | Access::Edit => [READING, CHANGING].concat(),
+        Access::Review => [READING, WEB].concat(),
+        Access::Ask | Access::Edit => [READING, CHANGING, WEB].concat(),
     };
     // Asks for all of them, also for those that the user's own settings allow. Tamra answers.
     let servers = start.servers.iter().map(|s| format!("mcp__{}", s.name));
@@ -193,9 +187,9 @@ fn arguments(start: &Start, guide: &Path) -> Vec<OsString> {
 fn servers_of(servers: &[Server]) -> Value {
     let servers = servers.iter().map(|server| {
         let at = match &server.at {
-            At::Program { path, env } => {
+            At::Program { path, args, env } => {
                 let env: serde_json::Map<_, _> = env.iter().map(|(k, v)| ((*k).to_owned(), json!(v))).collect();
-                json!({ "command": path.to_string_lossy(), "env": env })
+                json!({ "command": path.to_string_lossy(), "args": args, "env": env })
             }
             At::Address(url) => json!({ "type": "http", "url": url }),
         };
@@ -254,6 +248,7 @@ mod tests {
                     name: "kicad-ai-mcp",
                     at: At::Program {
                         path: "/bin/k".into(),
+                        args: &["--quiet"],
                         env: &[("SHOWN", "on")],
                     },
                 },
@@ -281,7 +276,12 @@ mod tests {
         let servers: Value = serde_json::from_str(&value(&look, "--mcp-config")).unwrap();
         assert_eq!(servers["mcpServers"]["kicad-ai-mcp"]["command"], "/bin/k");
         assert_eq!(servers["mcpServers"]["kicad-ai-mcp"]["env"]["SHOWN"], "on");
+        assert_eq!(servers["mcpServers"]["kicad-ai-mcp"]["args"][0], "--quiet");
         assert_eq!(servers["mcpServers"]["pcbparts"]["type"], "http");
+        assert_eq!(
+            value(&of(Access::Review), "--tools"),
+            "Read,Glob,Grep,ToolSearch,WebFetch,WebSearch"
+        );
 
         let ask = of(Access::Ask);
         let settings: Value = serde_json::from_str(&value(&ask, "--settings")).unwrap();

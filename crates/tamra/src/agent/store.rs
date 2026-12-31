@@ -38,6 +38,9 @@ pub struct Conversation {
     pub used: u64,
     #[serde(default, skip_serializing_if = "Told::is_empty")]
     pub skills: Told,
+    /// Only for a review: which state of the design it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -479,6 +482,7 @@ mod tests {
             created: 1,
             used,
             skills: Told::default(),
+            reviewed: None,
         };
         for c in [of("a1", "/p", 1), of("a2", "/p", 3), of("a3", "/q", 2)] {
             store.put(&c).unwrap();
