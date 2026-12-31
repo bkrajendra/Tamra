@@ -14,17 +14,6 @@ On 29 December 2026 Tamra 0.2.0 took the reference prompt (ESP32-C3, USB-C, SHT4
 
 ThingsVU Node V1.0 was made by JLCPCB from the files in its `fab` folder, and the generated placement file worked there unchanged. So the files themselves are proven. A new design that goes from brief to files in one run is not.
 
-### 1.1 The last two stages
-
-On 1 January 2027 a copy of that design went from the review to the files, with `ToolSearch` allowed as in section 6.1. It took two prompts, 28 calls, about four minutes and $1.39 at list price. The conversation had read 45,700 tokens after the review and 101,900 at the end.
-
-- **The files are complete.** Gerbers, drill files, parts list and placement file agree with the board, and KiCad's own DRC and ERC have no errors. Nobody has ordered them, and the rotations need a look in the fab's preview.
-- **The review found a real fault.** The sensor's keep-out was misplaced as well. Once it was right, two nets ran through it. The assistant moved the tracks after the user chose that.
-- **The antenna keep-out was not found by any check.** It lay outside the board, and `pcb_footprint_update_plan` said that the module matches its library. DRC of the tool only said that the module's library is missing, though it is in the project. KiCad's DRC in the project folder does find it there and reports a difference, so the tool probably checks a copy without the project's libraries. The keep-out was put back by changing to a copy of the footprint and back, and then tried with a track across it.
-- **A repaired footprint is still reported** as different from its library, by KiCad too. So that warning cannot tell a misplaced keep-out from a harmless difference. `kicad-ai-mcp` should compare the place of keep-outs itself and offer the repair.
-- **Accepted findings expire** when their nets change, which is right. The user then has to accept the same three again, with a reason in the chat. A button beside the finding would do.
-- **Tamra marks the files as done while the review is "candidate".** The two stages do not know of each other. Task 3.7 should show that.
-
 | What went wrong or was missing | What it costs an engineer | Answered in |
 | --- | --- | --- |
 | Overlapping texts, decoupling capacitors drawn far from their chips | A schematic that nobody can review | Skills |
@@ -35,6 +24,17 @@ On 1 January 2027 a copy of that design went from the review to the files, with 
 | Nobody except the author checked the design | The same misreading of a datasheet twice | Section 8 |
 | About 99,500 tokens of context in the first turn | Allowance spent before any design work | Section 6 |
 | Datasheet PDFs could not be read | Pins and limits from memory | Section 9 |
+
+### 1.1 The last two stages
+
+On 1 January 2027 a copy of the design of 29 December went from the review to the files, with `ToolSearch` allowed as in section 6.1. It took two prompts, 28 calls, about four minutes and $1.39 at list price. The conversation had read 45,700 tokens after the review and 101,900 at the end.
+
+- **The files are complete.** Gerbers, drill files, parts list and placement file agree with the board, and KiCad's own DRC and ERC have no errors. Nobody has ordered them, and the rotations need a look in the fab's preview.
+- **The review found a real fault.** The sensor's keep-out was misplaced as well. Once it was right, two nets ran through it. The assistant explained both ways out, and moved the tracks when told to.
+- **The antenna keep-out was not found by any check.** It lay outside the board, and `pcb_footprint_update_plan` said that the module matches its library. DRC of the tool only said that the module's library is missing, though it is in the project. KiCad's DRC in the project folder does find it there and reports a difference, so the tool probably checks a copy without the project's libraries. The keep-out was put back by changing to a copy of the footprint and back, and then tried with a track across it.
+- **A repaired footprint is still reported** as different from its library, by KiCad too. So that warning cannot tell a misplaced keep-out from a harmless difference. `kicad-ai-mcp` should compare the place of keep-outs itself and offer the repair.
+- **Accepted findings expire** when their nets change, which is right. The user then has to accept the same three again, with a reason in the chat. A button beside the finding would do.
+- **Tamra marks the files as done while the review is "candidate".** The two stages do not know of each other. Task 3.7 should show that.
 
 ## 2. What is in the release
 
