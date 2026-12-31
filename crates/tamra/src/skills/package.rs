@@ -497,7 +497,7 @@ fn hints(id: &Id, text: &str) -> Result<(Option<String>, Hints), Problem> {
     Ok((file.version, hints))
 }
 
-fn stage(name: &str) -> Option<flow::Id> {
+pub fn stage(name: &str) -> Option<flow::Id> {
     Some(match name {
         "brief" => flow::Id::Brief,
         "parts" => flow::Id::Parts,
