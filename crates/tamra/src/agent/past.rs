@@ -13,6 +13,7 @@ use tamra_kicad::{Project, Unsaved};
 use tokio::sync::Mutex;
 
 use super::compared::{files_of, Compared, Drawings};
+use super::findings::Names;
 use crate::render::{short_hash, State};
 
 /// Besides the files that KiCad knows.
@@ -91,6 +92,16 @@ impl Past {
         let copying = tokio::task::spawn_blocking(move || look(&project, &Unsaved::default()));
         let seen = copying.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
         Ok((seen.snapshot, seen.gaps))
+    }
+
+    /// The names of the parts, pins and nets in a copy of the project.
+    pub async fn names(&self, copy: &Path) -> Result<Names, String> {
+        let project = Project {
+            dir: copy.canonicalize().map_err(|e| e.to_string())?,
+            name: self.state.project().name.clone(),
+        };
+        let (_, loaded) = State::of_the_past(project, self.state.kicad()).await?;
+        Ok(Names::of(&loaded))
     }
 
     /// Puts the files back to what they were before an entry. Nothing may work on the project.

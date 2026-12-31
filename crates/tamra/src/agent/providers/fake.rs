@@ -220,6 +220,12 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
                         || use_kicad(&orders, "sch_apply_plan", json!({}), json!({}))
                         || ask(&orders, Kind::Write, "Write", "agent.txt")
                         || use_tool(&orders, page, || "a page".to_owned())
+                        || {
+                            let of = |title: &str, part: &str| json!({ "severity": "must", "title": title, "places": [{ "part": part }] });
+                            let found = json!({ "findings": [of("Real", "R1"), of("Made up", "U99")], "notChecked": ["The rest"] });
+                            text(&format!("\n```findings\n{found}\n```\n"));
+                            false
+                        }
                 }
                 "model" => {
                     text(model.as_deref().unwrap_or("default"));

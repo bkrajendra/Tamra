@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::design::Design;
+use super::findings;
 use super::past::{changed_files, Past};
 use super::policy::{decide, is_harmless, Verdict};
 use super::store::{now, Conversation, Hold, Log, Store};
@@ -39,6 +40,8 @@ const END_LIMIT: Duration = Duration::from_secs(20);
 /// The most that is kept and shown of one text in a tool's input or output.
 const LONGEST_TEXT: usize = 32 * 1024;
 const TITLE: usize = 60;
+/// The most of a review's answer in which findings are looked for, in bytes.
+const LONGEST_REVIEW: usize = 4 * 1024 * 1024;
 /// What makes a design another one, so that a review is not about it any more.
 const DESIGN: &[&str] = &["kicad_sch", "kicad_pcb", "kicad_pro", "kicad_dru"];
 /// The most of an error that is kept for a report, in characters.
@@ -345,10 +348,13 @@ impl Manager {
             return refuse("start-failed", ONLY_REVIEWS);
         }
         let conversation = self.new_conversation(project, provider, access, model)?;
-        match self.store.put(&conversation) {
-            Ok(()) => Ok(self.view(conversation)),
-            Err(error) => refuse("start-failed", format!("The conversation could not be kept: {error}")),
-        }
+        self.put(&conversation)?;
+        Ok(self.view(conversation))
+    }
+
+    fn put(&self, conversation: &Conversation) -> Result<(), Refusal> {
+        let kept = self.store.put(conversation);
+        kept.or_else(|e| refuse("start-failed", format!("The conversation could not be kept: {e}")))
     }
 
     fn new_conversation(
@@ -468,6 +474,7 @@ impl Manager {
         let mut conversation = self.new_conversation(project, provider, Access::Review, model)?;
         conversation.title = "Review".to_owned();
         conversation.reviewed = Some(copy.hash(DESIGN));
+        self.put(&conversation)?;
         let prompt = Prompt {
             id: conversation.id.clone(),
             text: "Review the design in this folder.".to_owned(),
@@ -538,7 +545,8 @@ impl Manager {
             pending: vec![],
             past,
             keep: None,
-            _copy: copy,
+            copy,
+            said: String::new(),
             _hold: hold,
         };
         // Before the answer, so that the next request already finds the turn.
@@ -706,7 +714,9 @@ struct Work {
     /// Keeps Tamra from ending while something is not saved.
     keep: Option<Use>,
     /// The files that a review works on. They go when its program is gone.
-    _copy: Option<Snapshot>,
+    copy: Option<Snapshot>,
+    /// What the reviewer said, with its findings somewhere in it.
+    said: String,
     /// Keeps other Tamras away.
     _hold: Hold,
 }
@@ -848,6 +858,9 @@ impl Work {
         let result = if stopping { Finish::Interrupted } else { result };
         // The user knows why, and what the program says about it is for its makers.
         let reason = reason.filter(|_| result != Finish::Interrupted);
+        if result == Finish::Done {
+            self.note_findings().await;
+        }
         let mut problems = self.problems.lock().unwrap();
         match (result, &reason) {
             (Finish::Done, _) => drop(problems.remove(&self.conversation.provider)),
@@ -919,6 +932,25 @@ impl Work {
         }
     }
 
+    /// Reads what a review found, and leaves out what is not in the design.
+    async fn note_findings(&mut self) {
+        let Some(copy) = &self.copy else { return };
+        let mut found = match findings::read(&self.said) {
+            Ok(found) => found,
+            Err(why) => {
+                let text = format!("Tamra could not read a list of findings in the answer: {why}");
+                return self.log.add(Event::Notice { text });
+            }
+        };
+        match self.past.names(copy.dir()).await {
+            Ok(names) => names.check(&mut found),
+            Err(why) => self.log.add(Event::Notice {
+                text: format!("Tamra could not check that what the findings name is in the design: {why}"),
+            }),
+        }
+        self.log.add(Event::Findings(found));
+    }
+
     fn keep(&self) {
         if let Err(error) = self.store.put(&self.conversation) {
             tracing::warn!(%error, "could not keep what a conversation is about");
@@ -965,7 +997,7 @@ impl Work {
             Event::Ended { reason } => return Next::End(reason),
             // The manager's own.
             Event::Prompt { .. } | Event::Skills(_) | Event::ApprovalSettled { .. } => {}
-            Event::Changed { .. } | Event::WentBack { .. } => {}
+            Event::Changed { .. } | Event::WentBack { .. } | Event::Findings(_) => {}
             Event::Started { ref native, .. } => {
                 if self.conversation.native.as_ref() != Some(native) {
                     self.conversation.native = Some(native.clone());
@@ -984,6 +1016,9 @@ impl Work {
                             break;
                         }
                     }
+                }
+                if self.copy.is_some() && self.said.len() < LONGEST_REVIEW {
+                    self.said.push_str(&text);
                 }
                 self.log.add(Event::Text { message, text });
                 if let Some(next) = other {

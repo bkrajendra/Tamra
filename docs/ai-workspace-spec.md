@@ -279,6 +279,7 @@ An ended conversation can be resumed if the provider can.
 | `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
+| `findings` | After a review: what it found, with severity, places, evidence and a way to check, what it did not look at, and what Tamra left out |
 | `limits` | How much of the user's plan is used: name, percentage, when it starts again, and whether it is reached. Only the limits that the provider told, and only when they change. None for an API key |
 | `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
 | `notice` | A warning for the user, such as an untested version |
@@ -351,6 +352,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 - A tool that Tamra does not know asks, and "Look" denies it.
 - **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--read-only`.
 - A review runs beside the conversation at rest, whose program keeps what it has open. One runs at a time, no turn starts meanwhile, and none starts during a turn or while something is not saved. It has one turn. Then its program ends and the copy is deleted.
+- The reviewer writes its findings as JSON into its answer, in a block `findings`. Tamra compares the parts, pins and nets they name with the copy, and leaves out a finding if none of its places is there. It says which ones.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
 - The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.
 

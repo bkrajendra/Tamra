@@ -8,6 +8,7 @@
 mod api;
 mod compared;
 mod design;
+mod findings;
 mod manager;
 mod past;
 mod policy;
@@ -26,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::skills::offer::Attached;
 pub use api::routes;
 pub use design::{is_inside, KICAD};
+use findings::Findings;
 pub use manager::{not_saved, refuse, ConversationView, Manager, Refusal, Status, Use};
 pub use past::Past;
 pub use policy::PARTS;
@@ -242,6 +244,8 @@ pub enum Event {
         /// What going back would not bring back.
         gaps: Vec<String>,
     },
+    /// What a review found. It comes before the turn's end. The manager adds it.
+    Findings(Findings),
     /// The user went back to before turns of this conversation, or took that back. The manager adds
     /// it.
     WentBack {
