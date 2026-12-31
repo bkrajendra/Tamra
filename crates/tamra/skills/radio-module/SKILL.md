@@ -25,9 +25,10 @@ A module comes with a tuned antenna. The board, the case and everything near it 
 
 ## Keep-out: check it again after each move
 
-The keep-out has to move with the module. In versions of `kicad-ai-mcp` up to 0.25.0 it could stay behind when a module was moved, and DRC did not notice. So:
+The keep-out has to move with the module. In versions of `kicad-ai-mcp` up to 0.25.0 it could stay behind when a module was moved. Boards from that time still have it in the wrong place, no check finds it, and `pcb_footprint_update_plan` does not repair it. So:
 
 - After each step that moves the module, read the footprint again, with `pcb_get_footprint` and `detail: full`, and `pcb_mechanical_info` for the areas. Compare the place of the area with that of the antenna.
+- If it is in the wrong place, change the footprint to a copy of itself under another name and back, which loads the area anew. Then check that no track or pour is in it now.
 - After each pour, look at a picture with `pcb_render` from above and from below. The area around the antenna has to be bare on both sides.
 
 ## Around it
