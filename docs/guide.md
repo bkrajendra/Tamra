@@ -146,7 +146,7 @@ The strip above the chat shows six stages. Press one to see how far it is and wh
 | Brief | The assistant asks what is missing and writes down the requirements | You read and approve it |
 | Parts | It chooses the parts and writes a list | You read and approve it |
 | Schematic | It draws the circuit one block at a time | ERC finds no errors |
-| Board | It places and routes the board | DRC finds no errors and every net is routed |
+| Board | It places and routes the board | DRC finds no errors and every net is routed. If you chose a fab, the board's rules also have to be as strict as its limits |
 | Review | `kicad-ai-mcp` reviews the whole design | The review calls the design ready |
 | Files | It makes the Gerber and drill files, the parts list and the placement file | The files are in the project's `fab` folder and newer than the design |
 
@@ -195,6 +195,8 @@ Tamra writes these settings into the KiCad files, so KiCad shows the same page. 
 Choose the board house in "New project", or later with "Project settings" in the File menu. Tamra comes with profiles for JLCPCB and PCB Power, each for 2 and 4 layers. "Limits" lists what the fab can make, when that was checked, and the page it is from. "Ask the fab about" lists what the page leaves open.
 
 Compare the limits with the fab's page before you order, because a fab can change them at any time. After 180 days Tamra reminds you of that.
+
+The Board stage compares the board's rules with these limits. If a rule is looser, the stage says which one and does not turn green. Press "Ask for the fab's rules" there, and the assistant plans the change for you to approve. Rules that are stricter stay as they are. "Not checked by DRC" lists what you have to compare yourself, and what the fab has not confirmed.
 
 The project keeps a copy of the profile in `.tamra/fab.json`, so an update of Tamra does not change the limits of a finished design. Keep that file with the project.
 

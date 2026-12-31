@@ -87,6 +87,7 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen }: Props) {
           <p role="status">{stage.why}</p>
           {stage.id === 'files' && <p>An engineer has to review the design before you order it.</p>}
           {flow.missing && (stage.id === 'schematic' || stage.id === 'board') && <p className="warn">{flow.missing}</p>}
+          {stage.fab && <Fab of={stage.fab} />}
           <div className="buttons">
             <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} />
           </div>
@@ -112,7 +113,30 @@ interface ActionsProps extends Pick<Props, 'canAsk' | 'onAsk'> {
   onRead: (paper: Paper) => void;
 }
 
-function Actions({ stage: { id, state }, canAsk, onAsk, onRead }: ActionsProps) {
+function Fab({ of: { name, old, looser, unchecked, open } }: { of: NonNullable<Stage['fab']> }) {
+  return (
+    <>
+      {looser.length > 0 && (
+        <>
+          <p>To make the board with {name}, these rules have to change:</p>
+          <ul>
+            {looser.map((why) => (
+              <li key={why}>{why}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {old && <p>The fab may have changed its limits since they were checked.</p>}
+      <details>
+        <summary>Not checked by DRC</summary>
+        {unchecked.length > 0 && <p>Compare these yourself, in “Project settings” under “Limits”: {unchecked.join(', ')}.</p>}
+        {open.length > 0 && <p>Not confirmed, so ask the fab: {open.join(', ').toLowerCase()}.</p>}
+      </details>
+    </>
+  );
+}
+
+function Actions({ stage: { id, state, fab }, canAsk, onAsk, onRead }: ActionsProps) {
   const [problem, setProblem] = useState<string | null>(null);
   const { asks } = ABOUT[id];
   const ask = (label: string, prompt: string) => (
@@ -137,8 +161,9 @@ function Actions({ stage: { id, state }, canAsk, onAsk, onRead }: ActionsProps) 
         <button type="button" className="button" disabled={state === 'running'} onClick={() => void check()}>
           Run {name}
         </button>
-        {state === 'open' && ask(asks.label, asks.prompt)}
-        {state === 'bad' && ask('Ask for repairs', `Repair what ${name} finds in the ${id}.`)}
+        {state === 'open' && ask(asks.label, fab?.ask ? `${asks.prompt}\n\n${fab.ask}` : asks.prompt)}
+        {state === 'bad' && !fab?.passed && ask('Ask for repairs', `Repair what ${name} finds in the ${id}.`)}
+        {state !== 'open' && fab?.ask && ask('Ask for the fab’s rules', `${fab.ask}\nThen run DRC and tell me what it finds.`)}
       </>
     );
   }

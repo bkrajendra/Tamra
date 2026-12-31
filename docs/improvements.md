@@ -225,7 +225,12 @@ The first profiles are JLCPCB with 2 and 4 layers, from its [capabilities page](
 
 The user picks the fab in "New project" or "Project settings". At the start of the Board stage the assistant turns the profile into a `pcb_rules_plan`, which the user approves like any other change. From then on KiCad's own DRC checks the limits.
 
-The Board stage shows "DRC with JLCPCB, 2 layers, limits of 31 Dec 2026", or "DRC with the project's own rules". If the rules in the project are looser than the profile, it says which.
+The Board stage says whose limits DRC used: those of the fab, with the date they were checked, or the project's own. If the rules in the project are looser than the profile, it says which, and does not turn green until they are changed. It also names the limits that DRC cannot check, and those that the fab's page leaves open as not confirmed.
+
+- The plan only makes rules stricter. A rule that is stricter than the fab's stays.
+- Limits that are only for plated pad holes or between SMD pads become custom rules, so that vias and tracks may stay smaller.
+- KiCad only warns about holes that are too close to each other. With a fab it is an error.
+- The assistant gets numbers and Tamra's own words. A profile's texts reach it only if Tamra ships that profile.
 
 ### 7.3 Files that belong to the board
 
