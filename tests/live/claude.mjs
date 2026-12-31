@@ -12,6 +12,9 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { check, follow, is, last, start, texts } from '../tamra.mjs';
 
+/** The tools whose descriptions the model was given without asking for them. */
+const described = [];
+
 if (process.argv[2] === '--mcp') await playServer();
 else await tryOut(resolve(process.argv[2]));
 
@@ -40,7 +43,8 @@ async function playModel(request, response) {
   if (request.method !== 'POST' || !request.url.startsWith('/v1/messages?') && request.url !== '/v1/messages') {
     return response.writeHead(404).end('{}');
   }
-  const { model, messages } = JSON.parse(text);
+  const { model, messages, tools = [] } = JSON.parse(text);
+  described.push(...tools.filter((t) => !t.defer_loading).map((t) => t.name));
   const { content } = messages.filter((m) => m.role === 'user').at(-1);
   const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
   const said = parts.flatMap((p) => (p.type === 'text' ? p.text.split('\n') : []));
@@ -147,6 +151,9 @@ async function tryOut(built) {
       assert.equal(texts(seen), 'All done.');
       assert.match(seen.find(is('started')).data.account, /API key/);
       assert.equal(existsSync(join(work, 'hooked')), false, 'the project ran a command');
+      // They would be most of what each conversation starts with.
+      assert.ok(described.includes('ToolSearch'));
+      assert.deepEqual(described.filter((name) => name.startsWith('mcp__')), []);
     });
 
     await check('asks before a change, whatever the user allowed elsewhere', async () => {
@@ -177,6 +184,7 @@ async function tryOut(built) {
       for (const [tool, input, ok] of [
         ['Read', { file_path: written }, true],
         ['mcp__kicad-ai-mcp__sch_list_symbols', {}, true],
+        ['ToolSearch', { query: 'select:mcp__kicad-ai-mcp__sch_list_symbols', max_results: 1 }, true],
         ['Write', { file_path: sheet, content: 'x' }, false],
       ]) {
         const seen = await turn(use(tool, input));
