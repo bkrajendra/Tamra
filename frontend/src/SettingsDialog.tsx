@@ -1,5 +1,6 @@
 import type { Host } from './api';
 import { AppearanceSettings } from './AppearanceSettings';
+import { HistorySettings } from './Changed';
 import { Dialog } from './Dialog';
 import { ChatSettings } from './Providers';
 import { ToolList } from './ToolList';
@@ -20,6 +21,12 @@ export function SettingsDialog({ host, onClose }: Props) {
         <ToolList tools={host.tools} settings={host.settings} />
         <h3>Chat</h3>
         <ChatSettings host={host} />
+        {host.open && (
+          <>
+            <h3>Undo</h3>
+            <HistorySettings />
+          </>
+        )}
         <h3>Updates</h3>
         <UpdateSettings version={host.version} update={host.update} settings={host.settings} />
       </div>

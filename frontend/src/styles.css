@@ -1391,7 +1391,7 @@ input.switch {
   transition: background 0.15s;
 }
 
-.switch::before {
+input.switch::before {
   content: '';
   position: absolute;
   inset: 2px auto auto 2px;
@@ -1403,15 +1403,15 @@ input.switch {
   transition: translate 0.15s ease;
 }
 
-.switch:checked {
+input.switch:checked {
   background: var(--main);
 }
 
-.switch:checked::before {
+input.switch:checked::before {
   translate: 14px;
 }
 
-.switch:focus-visible {
+input.switch:focus-visible {
   outline-offset: 2px;
 }
 
@@ -2387,7 +2387,7 @@ a.button {
 
   .floating,
   .reveal,
-  .switch::before,
+  input.switch::before,
   .views::before {
     transition: none;
   }
@@ -2457,7 +2457,7 @@ a.button {
   text-overflow: ellipsis;
 }
 
-.switch {
+.chat .switch {
   display: flex;
   flex: none;
   padding: 2px;
@@ -2466,12 +2466,12 @@ a.button {
   border-radius: 8px;
 }
 
-.switch button {
+.chat .switch button {
   min-height: 28px;
   padding: 0 10px;
 }
 
-.switch button[aria-selected='true'] {
+.chat .switch button[aria-selected='true'] {
   background: var(--panel);
   box-shadow: var(--shadow);
   font-weight: 550;
@@ -2966,6 +2966,16 @@ a.button {
   color: var(--warn);
 }
 
+.tool-line .skills,
+.tool-line .skills ~ p {
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .approval {
   display: grid;
   gap: 8px;
@@ -3051,6 +3061,65 @@ a.button {
 
 .unsaved span {
   flex: 1;
+}
+
+.changed {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+
+.changed details {
+  flex: 1;
+  min-width: 0;
+}
+
+.changed.undone summary {
+  color: var(--quiet);
+}
+
+.changed ul,
+.changed p {
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.changed summary {
+  padding: 0;
+  cursor: pointer;
+}
+
+.changed button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+}
+
+.history {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.history p {
+  flex: 1;
+  margin: 0;
+}
+
+.history p.bad {
+  flex-basis: 100%;
+  color: var(--bad);
 }
 
 .path,

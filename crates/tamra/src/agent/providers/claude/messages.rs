@@ -71,6 +71,7 @@ impl Translator for Reader {
     fn read(&mut self, message: Value) -> Vec<Out> {
         let events = match text(&message, "type") {
             "system" if text(&message, "subtype") == "init" => self.started(&message),
+            "system" if text(&message, "subtype") == "compact_boundary" => vec![Event::Compacted],
             "stream_event" => self.streamed(&message["event"]).into_iter().collect(),
             "assistant" => self.said(&message),
             "user" => results(&message["message"]["content"]),
@@ -218,6 +219,7 @@ impl Reader {
             request,
             tool,
             plan: None,
+            no_way_back: None,
         })]
     }
 }
@@ -369,6 +371,12 @@ mod tests {
             }
         }
         told.into_iter().map(|(_, text)| text).collect()
+    }
+
+    #[test]
+    fn tells_when_the_conversation_was_shortened() {
+        let line = r#"{"type":"system","subtype":"compact_boundary","session_id":"s"}"#;
+        assert_eq!(told(&read(&mut Reader::default(), line)), ["Compacted"]);
     }
 
     #[test]

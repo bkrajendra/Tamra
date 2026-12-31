@@ -169,7 +169,7 @@ The Agent Client Protocol (ACP) is the likely third adapter, after 0.2.0. Severa
 - Tamra runs the program that the user installed, unmodified. It does not use the Agent SDK, which needs Node.js or Python and starts the same program.
 - It starts closed: `--setting-sources user` and `--strict-mcp-config`, with only the servers that Tamra names. Without these, `claude -p` runs hooks from the project folder's `.claude/settings.json` without a question, so a downloaded KiCad project could run code.
 - The user's own settings still load, because sign-in and proxies can depend on them. They may allow tools without asking. Tamra therefore passes `--settings` with `ask` rules for every tool that the agent gets, also those that read, and for its MCP servers. Such a rule wins over the user's `allow`, which `tests/live/claude.mjs` checks for a file write, the shell, a read outside the project and an MCP tool.
-- `--tools` names the tools it gets: only those that read for "Look", and the shell, file writes and the web for "Ask". Those that go on after a turn, such as agents in the background, are left out. So is the tool that asks the user questions, until Tamra can show them. The agent asks in its answer instead.
+- `--tools` names the tools it gets: only those that read for "Look", with the one that looks up the descriptions of other tools, and the shell, file writes and the web for "Ask". Those that go on after a turn, such as agents in the background, are left out. So is the tool that asks the user questions, until Tamra can show them. The agent asks in its answer instead.
 - Without rules, Claude Code asks for every tool of `kicad-ai-mcp`, also those that only read. Tamra answers by its access table, as for Codex.
 - A program started from the Dock or a desktop icon does not get the user's full search path. `fetch::command` already adds `~/.local/bin`, where Claude Code was found on the Mac.
 - Approvals come over `--permission-prompt-tool stdio`. The command reference describes that flag with an MCP tool as its value. If `stdio` goes away, Tamra offers such a tool itself.
@@ -272,7 +272,11 @@ An ended conversation can be resumed if the provider can.
 | `prompt` | What the user asked, with the page's id for it |
 | `text` | A piece of an answer |
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
-| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one |
+| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one, and the reason if there is no way back |
+| `skills` | What Tamra put before the prompt about [skills](skill-system-spec.md), word for word, with the reason, file and digest of each. It comes after `prompt`, and only if there is something new |
+| `compacted` | The program made the conversation shorter by itself |
+| `changed` | The turn changed files of the design: their names, the entry in the project's history, and what going back would not bring back. It comes before `turn-finished` |
+| `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
 | `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
@@ -299,6 +303,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
+| GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
+| POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 
@@ -315,7 +321,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 ### 10.1 Who writes to a project
 
-- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file.
+- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file. After a click by the user it also changes the page settings, and puts the files of the design back to what they were before a turn.
 - **The agent's tools** make every later change, under the access level that the user chose.
 - **The viewer** stays read-only: opening, drawing and checking a project changes nothing in it.
 
@@ -325,16 +331,18 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | --- | --- | --- | --- |
 | Read the project, run checks, make a plan | Runs | Runs | Runs |
 | Open or close a document of the project | Runs | Runs | Runs |
-| Make a checkpoint | Denied | Asks | Runs |
-| Apply a plan, save, set a field | Denied | Asks | Runs, after a checkpoint |
+| Make a checkpoint in the project (`checkpoint_create`) | Denied | Asks | Runs |
+| Apply a plan, save, set a field | Denied | Asks | Runs, once Tamra has kept the project as it was |
 | Restore a checkpoint, discard unsaved work, accept a finding | Denied | Asks | Asks |
 | Write other files in the project | Denied | Asks | Asks |
 | Edit `.kicad_*` files as text | Denied | Denied | Denied |
 | Shell commands | Denied | Asks | Asks |
 
 - "Edit" is chosen for one conversation and never remembered: the next one asks again.
-- In "Edit", each turn needs its own checkpoint of the project before its first change. Without one Tamra refuses the change and tells the agent to make one. `pcb_apply_plan` can also make its own.
-- "Edit" still asks about what a checkpoint does not promise to take back: a plan for another sheet than the root, a plan that Tamra did not see, and a document outside the project.
+- Before the first change of a turn, in "Ask" and in "Edit", Tamra keeps the files of the design in its own state folder: every sheet, the board, rules, libraries of the project and the papers. The answer to the agent waits for it. After the turn Tamra keeps them again. This needs no click, because nothing in the project changes. In "Ask" it is done when the user agrees, so that what the user changed while the question waited is not taken for the agent's.
+- If Tamra cannot keep them, "Edit" refuses the change, and in "Ask" the card says that there is no way back.
+- "Edit" still asks about a plan that Tamra did not see and a document outside the project.
+- A turn that ran nothing but reading, or changed no file of the design, leaves nothing behind.
 - A tool that Tamra does not know asks, and "Look" denies it.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
 - The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.

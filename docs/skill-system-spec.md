@@ -1,6 +1,6 @@
 # Tamra skill system
 
-**Status:** approved on 31 December 2026, not built yet
+**Status:** approved on 31 December 2026. Steps S0 to S2 of section 19 are built
 **Target:** Tamra 0.3.0
 **For:** people who maintain Tamra, add providers or write engineering skills
 **Origin:** Rajendra's specification of December 2026, checked against the code of Tamra 0.2.0. Section 22 lists what was changed and why.
@@ -260,11 +260,11 @@ The workspace spec has the rule that Tamra adds nothing to a prompt that the use
 
 It is sent when the stage, the list or a digest is new. Otherwise it is left out, because the assistant has read them already.
 
-After a program has shortened a long conversation by itself, skills may be gone from its context. If the provider reports that, the attachment is sent again with the next message.
+After a program has shortened a long conversation by itself, skills may be gone from its context. If the provider reports that, the attachment is sent again with the next message. The same goes for a turn that failed or was stopped, because the assistant may not have got as far as reading.
 
 ### 10.3 Reading
 
-`policy.rs` gets one more case: reading a file inside `skills-store/<digest>/` of a digest that was offered in this conversation runs without a question, at every access level. Reading any other digest asks as before.
+`policy.rs` gets one more case: reading a file inside `skills-store/<digest>/` of a digest that was offered in this conversation runs without a question, at every access level. Offered are the skills of the catalogue as well as those of an attachment, and a conversation that is taken up again may also read the older texts that it was given. Reading any other digest asks as before.
 
 Tried on 31 December 2026 on Linux with played models, with a read-only file in a folder of the store:
 

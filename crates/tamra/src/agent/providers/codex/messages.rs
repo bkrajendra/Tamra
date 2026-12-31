@@ -269,6 +269,7 @@ impl Reader {
             request,
             tool,
             plan: None,
+            no_way_back: None,
         })]
     }
 
@@ -281,6 +282,9 @@ impl Reader {
 
     fn item_completed(&mut self, item: &Value) -> Vec<Event> {
         let id = text(item, "id").to_owned();
+        if text(item, "type") == "contextCompaction" {
+            return vec![Event::Compacted];
+        }
         if text(item, "type") == "agentMessage" {
             let text = text(item, "text").to_owned();
             let is_new = !self.streamed.remove(&id) && !text.is_empty();
@@ -888,6 +892,16 @@ mod tests {
         assert!(reader
             .read(told("item/completed", "item", item("completed")))
             .is_empty());
+    }
+
+    #[test]
+    fn tells_when_the_conversation_was_shortened() {
+        let item = json!({ "type": "contextCompaction", "id": "i" });
+        let message = |method: &str| json!({ "method": method, "params": { "threadId": "t", "item": item.clone() } });
+        let mut reader = reader();
+        assert!(reader.read(message("item/started")).is_empty());
+        let out = reader.read(message("item/completed"));
+        assert!(matches!(&out[..], [Out::Event(Event::Compacted)]), "{out:?}");
     }
 
     #[test]

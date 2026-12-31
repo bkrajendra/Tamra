@@ -18,7 +18,7 @@ export interface Provider {
   problem: string | null;
 }
 
-/** Read only, ask before each change, or change the design alone after a checkpoint. */
+/** Read only, ask before each change, or change the design alone once Tamra has kept it as it was. */
 export type Access = 'look' | 'ask' | 'edit';
 
 export type AgentState = 'starting' | 'ready' | 'working' | 'waiting' | 'ended';
@@ -86,16 +86,48 @@ export interface Plan {
   cut: boolean;
 }
 
+/** Why a skill was suggested, and what that is about. */
+type Because =
+  | { why: 'attached' | 'project' }
+  /** A stage, a word of the message, or the id of another skill. */
+  | { why: 'stage' | 'word' | 'neededBy'; what: string };
+
+export type OfferedSkill = Because & {
+  id: string;
+  /** What the assistant reads. */
+  file: string;
+  digest: string;
+  version: string | null;
+};
+
+export interface LeftOutSkill {
+  id: string;
+  why: 'missing' | 'off' | 'waiting' | 'invalid' | 'noCopy' | 'offHere' | 'contradicts' | 'tooMuch';
+  what?: string;
+}
+
+export interface Skills {
+  /** Exactly what the assistant got. */
+  text: string;
+  offered: OfferedSkill[];
+  leftOut: LeftOutSkill[];
+}
+
 export type AgentEvent =
   | { type: 'started'; data: { native: string; model: string | null; account: string | null } }
   | { type: 'prompt'; data: { id: string; text: string } }
+  | { type: 'skills'; data: Skills }
   | { type: 'text'; data: { message: string; text: string } }
   | { type: 'tool-started'; data: { call: string; tool: Tool } }
   | { type: 'tool-finished'; data: { call: string; ok: boolean; output: string } }
-  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan } }
+  | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan; noWayBack?: string } }
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
+  /** The program made the conversation shorter by itself. */
+  | { type: 'compacted' }
   | { type: 'usage'; data: Usage }
+  | { type: 'went-back'; data: { turns: number; again: boolean } }
+  | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
   | { type: 'ended'; data: { reason: string | null } };
@@ -103,6 +135,8 @@ export type AgentEvent =
 /** One thing in the conversation as it is shown. */
 export type Item =
   | { kind: 'prompt'; key: string; text: string; time: number }
+  /** `read` has the files of those that the assistant opened since. */
+  | ({ kind: 'skills'; key: string; read: string[] } & Skills)
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tool'; key: string; tool: Tool; ok: boolean | null; output: string }
   | {
@@ -110,8 +144,13 @@ export type Item =
       key: string;
       tool: Tool;
       plan?: Plan;
+      /** Why the project cannot go back to before this turn. */
+      noWayBack?: string;
       state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn';
     }
+  | { kind: 'changed'; key: string; entry: number; files: string[]; gaps: string[] }
+  /** The user undid turns, or brought them back. */
+  | { kind: 'went'; key: string; turns: number; again: boolean }
   | { kind: 'note'; key: string; text: string; bad: boolean };
 
 export interface Talk {
@@ -128,6 +167,19 @@ export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: 
 const change = (items: Item[], key: string, next: (item: Item) => Item) =>
   items.map((item) => (item.key === key ? next(item) : item));
 
+/** As programs write the same path differently on Windows. */
+const plain = (path: string) => path.replaceAll('\\', '/').toLowerCase();
+
+/** Notes which skills were opened. Nothing tells whether the assistant went by them. */
+const withRead = (items: Item[], { kind, files }: Tool) =>
+  kind !== 'read'
+    ? items
+    : items.map((item) => {
+        if (item.kind !== 'skills') return item;
+        const opened = item.offered.filter((s) => !item.read.includes(s.file) && files.some((f) => plain(f) === plain(s.file)));
+        return opened.length === 0 ? item : { ...item, read: [...item.read, ...opened.map((s) => s.file)] };
+      });
+
 /** The conversation after one more event. */
 export function after(talk: Talk, sequence: number, time: number, event: AgentEvent): Talk {
   const { items } = talk;
@@ -138,6 +190,8 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return { ...talk, model: event.data.model, account: event.data.account };
     case 'prompt':
       return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time });
+    case 'skills':
+      return add({ kind: 'skills', key: `s${sequence}`, read: [], ...event.data });
     case 'text': {
       const last = items.at(-1);
       const key = `m${event.data.message}`;
@@ -150,11 +204,13 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return add({ kind: 'tool', key: `c${event.data.call}`, tool: event.data.tool, ok: null, output: '' });
     case 'tool-finished': {
       const { call, ok, output } = event.data;
-      return { ...talk, items: change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i)) };
+      const used = items.findLast((i) => i.key === `c${call}`);
+      const next = change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i));
+      return { ...talk, items: ok && used?.kind === 'tool' ? withRead(next, used.tool) : next };
     }
     case 'approval-wanted': {
-      const { request, tool, plan } = event.data;
-      return add({ kind: 'approval', key: `r${request}`, tool, plan, state: 'waiting' });
+      const { request, tool, plan, noWayBack } = event.data;
+      return add({ kind: 'approval', key: `r${request}`, tool, plan, noWayBack, state: 'waiting' });
     }
     case 'approval-withdrawn':
     case 'approval-settled': {
@@ -168,14 +224,20 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
               : 'denied';
       return { ...talk, items: change(items, `r${event.data.request}`, (i) => (i.kind === 'approval' ? { ...i, state } : i)) };
     }
+    case 'compacted':
+      return note('The assistant made this conversation shorter for itself, because it had become long.');
     case 'usage':
       return { ...talk, turns: [...talk.turns, { ...event.data, time }] };
     case 'turn-finished':
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
       return note(event.data.reason ?? 'This did not work.', true);
+    case 'went-back':
+      return add({ kind: 'went', key: `w${sequence}`, ...event.data });
     case 'notice':
       return note(event.data.text);
+    case 'changed':
+      return add({ kind: 'changed', key: `h${sequence}`, ...event.data });
     case 'ended':
       return talk;
   }
@@ -229,4 +291,27 @@ export const sendPrompt = (id: string, prompt: string, text: string, discard = f
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });
+/** What the project held before and after a turn. */
+export interface Kept {
+  id: number;
+  at: number;
+  conversation: string;
+  files: string[];
+  /** It was not undone. */
+  active: boolean;
+  /** Not empty if it is an undo itself. Going back to before it is "redo". */
+  takesBack: number[];
+}
+
+export interface Past {
+  /** The oldest first. */
+  entries: Kept[];
+  bytes: number;
+}
+
+export const readHistory = () => ask<Past>('GET', 'history');
+export const clearHistory = () => ask<void>('DELETE', 'history');
+/** `discard` loses what the assistant has not saved, `anyway` undoes what others changed since. */
+export const goBack = (entry: number, agreed: { discard?: boolean; anyway?: boolean }) =>
+  ask<void>('POST', `history/${entry}/back`, agreed);
 export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;

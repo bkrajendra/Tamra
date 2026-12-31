@@ -19,8 +19,8 @@ const ONLY_LOOKS: &str = "This conversation may only look at the project.";
 const AS_TEXT: &str = "KiCad files are not edited as text. Use the tools of kicad-ai-mcp.";
 const SAVE_FIRST: &str =
     "Save the schematic and the board first (sch_save, pcb_save), because this is about the saved files.";
-const CHECKPOINT_FIRST: &str =
-    "Make a checkpoint of the project first (checkpoint_create) and wait for it. Then try this again.";
+const NO_WAY_BACK: &str =
+    "Tamra could not keep the project as it is now, so this change could not be undone. Tell the user, who can choose \"Ask\" to allow it.";
 
 /// The tools of `kicad-ai-mcp` 0.25.0 that change neither the design nor a file of the project.
 /// A plan only describes a change. A tool that is not here asks.
@@ -108,8 +108,8 @@ const READING: &[&str] = &[
 ];
 
 /// Decides for an agent that works on `design`. It is no sandbox: a program that does not ask is
-/// not stopped here.
-pub fn decide(access: Access, design: &Design, tool: &Tool) -> Verdict {
+/// not stopped here. `is_kept` tells whether Tamra can bring back the project as it is now.
+pub fn decide(access: Access, design: &Design, tool: &Tool, is_kept: bool) -> Verdict {
     if tool.kind == Kind::Write && tool.files.iter().any(|file| is_design(file)) {
         return Verdict::Refuse(AS_TEXT);
     }
@@ -119,17 +119,23 @@ pub fn decide(access: Access, design: &Design, tool: &Tool) -> Verdict {
     if tool.kind == Kind::Mcp(KICAD.to_owned()) && about_files && !design.unsaved().is_empty() {
         return Verdict::Refuse(SAVE_FIRST);
     }
-    let harmless = match &tool.kind {
-        Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| is_inside(design.dir(), file)),
+    match access {
+        _ if is_harmless(design, tool) => Verdict::Run,
+        Access::Look => Verdict::Refuse(ONLY_LOOKS),
+        Access::Edit if tool.kind == Kind::Mcp(KICAD.to_owned()) => edit(design, tool, is_kept),
+        Access::Ask | Access::Edit => Verdict::Ask,
+    }
+}
+
+/// Whether a call changes nothing.
+pub fn is_harmless(design: &Design, tool: &Tool) -> bool {
+    match &tool.kind {
+        Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| design.may_read(file)),
         Kind::Mcp(server) if server == KICAD => only_reads(design, tool),
         Kind::Mcp(server) => server == PARTS,
-        Kind::Write | Kind::Shell | Kind::Other => false,
-    };
-    match access {
-        _ if harmless => Verdict::Run,
-        Access::Look => Verdict::Refuse(ONLY_LOOKS),
-        Access::Edit if tool.kind == Kind::Mcp(KICAD.to_owned()) => edit(design, tool),
-        Access::Ask | Access::Edit => Verdict::Ask,
+        // Claude Code looks up what its tools are for. Each of them is still decided about by itself.
+        Kind::Other => tool.name == "ToolSearch",
+        Kind::Write | Kind::Shell => false,
     }
 }
 
@@ -148,8 +154,8 @@ fn only_reads(design: &Design, tool: &Tool) -> bool {
     }
 }
 
-/// What the agent may change by itself is what a checkpoint of this project can take back.
-fn edit(design: &Design, tool: &Tool) -> Verdict {
+/// What the agent may change by itself is what Tamra can take back.
+fn edit(design: &Design, tool: &Tool, is_kept: bool) -> Verdict {
     let on_ours = design.file(tool).is_some_and(|file| is_inside(design.dir(), file));
     match tool.name.as_str() {
         "checkpoint_create" if on_ours => Verdict::Run,
@@ -162,12 +168,12 @@ fn edit(design: &Design, tool: &Tool) -> Verdict {
                 Verdict::Ask
             }
         }
-        "sch_apply_plan" | "pcb_apply_plan" if !design.fits_checkpoint(tool) => Verdict::Ask,
+        "sch_apply_plan" | "pcb_apply_plan" if design.plan(tool).is_none() => Verdict::Ask,
         "sch_apply_plan" | "pcb_apply_plan" | "sch_set_field" | "sch_save" | "pcb_save" if on_ours => {
-            if design.is_kept(tool) {
+            if is_kept {
                 Verdict::Run
             } else {
-                Verdict::Refuse(CHECKPOINT_FIRST)
+                Verdict::Refuse(NO_WAY_BACK)
             }
         }
         _ => Verdict::Ask,
@@ -202,11 +208,12 @@ mod tests {
     fn reading_runs_changing_asks_and_an_unknown_tool_is_no_reading() {
         let dir = tempfile::tempdir().unwrap();
         let design = Design::new(dir.path().to_owned());
-        let of = |access, kind, name: &str| decide(access, &design, &tool(kind, name, None));
+        let of = |access, kind, name: &str| decide(access, &design, &tool(kind, name, None), true);
         let kicad = || Kind::Mcp(KICAD.into());
         for access in [Access::Look, Access::Ask, Access::Edit] {
             assert_eq!(of(access, kicad(), "sch_list_symbols"), Verdict::Run);
             assert_eq!(of(access, kicad(), "sch_wire_plan"), Verdict::Run);
+            assert_eq!(of(access, Kind::Other, "ToolSearch"), Verdict::Run);
         }
         let changing = [
             (kicad(), "sch_apply_plan"),
@@ -218,6 +225,7 @@ mod tests {
             (Kind::Mcp("other".into()), "sch_list_symbols"),
             (Kind::Shell, "Bash"),
             (Kind::Other, "Unheard"),
+            (Kind::Mcp("other".into()), "ToolSearch"),
             (Kind::Read, "without a file"),
         ];
         for (kind, name) in changing {
@@ -234,12 +242,18 @@ mod tests {
         let review = |record: bool| call("design_readiness", json!({ "session_id": "s", "record": record }));
         let package = call("pcb_fab_package", json!({ "session": "b" }));
         design.open("s", &dir.path().join("a.kicad_sch"));
-        assert_eq!(decide(Access::Ask, &design, &review(true)), Verdict::Run);
-        assert_eq!(decide(Access::Ask, &design, &package), Verdict::Ask);
+        assert_eq!(decide(Access::Ask, &design, &review(true), true), Verdict::Run);
+        assert_eq!(decide(Access::Ask, &design, &package, true), Verdict::Ask);
         design.did("sch_apply_plan", json!({ "session": "s" }), json!({}));
-        assert_eq!(decide(Access::Ask, &design, &review(false)), Verdict::Run);
-        assert_eq!(decide(Access::Ask, &design, &review(true)), Verdict::Refuse(SAVE_FIRST));
-        assert_eq!(decide(Access::Edit, &design, &package), Verdict::Refuse(SAVE_FIRST));
+        assert_eq!(decide(Access::Ask, &design, &review(false), true), Verdict::Run);
+        assert_eq!(
+            decide(Access::Ask, &design, &review(true), true),
+            Verdict::Refuse(SAVE_FIRST)
+        );
+        assert_eq!(
+            decide(Access::Edit, &design, &package, true),
+            Verdict::Refuse(SAVE_FIRST)
+        );
     }
 
     #[test]
@@ -250,7 +264,7 @@ mod tests {
         std::fs::write(project.join("notes.md"), "").unwrap();
         std::fs::write(dir.path().join("secret"), "").unwrap();
         let design = Design::new(project.clone());
-        let of = |kind, file: &Path| decide(Access::Edit, &design, &tool(kind, "t", Some(file)));
+        let of = |kind, file: &Path| decide(Access::Edit, &design, &tool(kind, "t", Some(file)), true);
         assert_eq!(of(Kind::Read, Path::new("notes.md")), Verdict::Run);
         assert_eq!(of(Kind::Read, &project.join("notes.md")), Verdict::Run);
         assert_eq!(of(Kind::Read, Path::new("../secret")), Verdict::Ask);
@@ -283,7 +297,7 @@ mod tests {
     fn opens_what_is_in_the_project_and_discards_nothing() {
         let (_dir, ours, theirs) = projects();
         let design = Design::new(ours.clone());
-        let of = |name: &str, input| decide(Access::Look, &design, &call(name, input));
+        let of = |name: &str, input| decide(Access::Look, &design, &call(name, input), true);
         let no = Verdict::Refuse(ONLY_LOOKS);
         let (own, other) = (ours.join("a.kicad_sch"), theirs.join("a.kicad_sch"));
         assert_eq!(of("session_open", json!({ "schematic_path": own })), Verdict::Run);
@@ -295,54 +309,33 @@ mod tests {
     }
 
     #[test]
-    fn edits_alone_only_what_a_checkpoint_of_this_turn_holds() {
+    fn edits_alone_only_what_tamra_can_take_back() {
         let (_dir, ours, theirs) = projects();
         let mut design = Design::new(ours.clone());
         design.open("s", &ours.join("a.kicad_sch"));
-        design.open("second", &ours.join("b.kicad_sch"));
         design.open("other", &theirs.join("a.kicad_sch"));
         let plan = |id: &str, sheet: &str| json!({ "plan_id": id, "can_apply": true, "target_sheet": sheet });
         design.did("sch_wire_plan", json!({}), plan("root", "/"));
         design.did("sch_wire_plan", json!({}), plan("sub", "/sub/"));
-        let first = Verdict::Refuse(CHECKPOINT_FIRST);
-        let of = |design: &Design, name: &str, input| decide(Access::Edit, design, &call(name, input));
+        let on = |session: &str| json!({ "session": session });
         let apply = |session: &str, plan: &str| json!({ "session": session, "plan_id": plan });
-
-        assert_eq!(of(&design, "sch_apply_plan", apply("s", "root")), first);
-        assert_eq!(of(&design, "sch_save", json!({ "session": "s" })), first);
-        let with_label = json!({ "session": "s", "plan_id": "root", "checkpoint": "before" });
-        assert_eq!(of(&design, "pcb_apply_plan", with_label.clone()), Verdict::Run);
-        // This tool makes none.
-        assert_eq!(of(&design, "sch_apply_plan", with_label), first);
-
-        assert_eq!(
-            of(&design, "checkpoint_create", json!({ "session": "s" })),
-            Verdict::Run
-        );
-        assert_eq!(
-            of(&design, "checkpoint_create", json!({ "session": "other" })),
-            Verdict::Ask
-        );
-        design.did("checkpoint_create", json!({ "session": "s" }), json!({}));
-        for (name, input, expected) in [
-            ("sch_apply_plan", apply("s", "root"), Verdict::Run),
-            ("sch_set_field", json!({ "session": "s" }), Verdict::Run),
-            ("sch_save", json!({ "session": "s" }), Verdict::Run),
-            ("sch_apply_plan", apply("s", "sub"), Verdict::Ask),
-            ("sch_apply_plan", apply("s", "never seen"), Verdict::Ask),
-            ("sch_apply_plan", apply("other", "root"), Verdict::Ask),
-            ("sch_apply_plan", apply("second", "root"), first),
-            ("checkpoint_restore", json!({ "session": "s" }), Verdict::Ask),
-            (
-                "session_close",
-                json!({ "session": "s", "discard_unsaved": true }),
-                Verdict::Ask,
-            ),
+        let discard = json!({ "session": "s", "discard_unsaved": true });
+        let no = Verdict::Refuse(NO_WAY_BACK);
+        for (name, input, kept, not_kept) in [
+            ("sch_apply_plan", apply("s", "root"), Verdict::Run, no),
+            ("sch_apply_plan", apply("s", "sub"), Verdict::Run, no),
+            ("sch_set_field", on("s"), Verdict::Run, no),
+            ("sch_save", on("s"), Verdict::Run, no),
+            ("checkpoint_create", on("s"), Verdict::Run, Verdict::Run),
+            ("checkpoint_create", on("other"), Verdict::Ask, Verdict::Ask),
+            ("sch_apply_plan", apply("s", "never seen"), Verdict::Ask, Verdict::Ask),
+            ("sch_apply_plan", apply("other", "root"), Verdict::Ask, Verdict::Ask),
+            ("checkpoint_restore", on("s"), Verdict::Ask, Verdict::Ask),
+            ("session_close", discard, Verdict::Ask, Verdict::Ask),
         ] {
-            let said = format!("{name} {input}");
-            assert_eq!(of(&design, name, input), expected, "{said}");
+            let tool = call(name, input);
+            let of = |is_kept| decide(Access::Edit, &design, &tool, is_kept);
+            assert_eq!((of(true), of(false)), (kept, not_kept), "{name} {}", tool.input);
         }
-        design.begin_turn();
-        assert_eq!(of(&design, "sch_save", json!({ "session": "s" })), first);
     }
 }

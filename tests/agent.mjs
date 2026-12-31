@@ -32,6 +32,7 @@ const create = async (app, access) => {
   assert.equal(made.status, 201, JSON.stringify(made));
   return made.body.id;
 };
+const seenChanges = (events) => events.filter(is('changed')).length;
 function runs(process_) {
   try {
     process.kill(process_, 0);
@@ -81,6 +82,64 @@ try {
     assert.equal(readFileSync(join(project, 'mixer.kicad_sch'), 'utf8'), sheet);
     at = last(rest);
     rmSync(written);
+  });
+
+  await check('offers skills, which are read without a question', async () => {
+    const looking = await create(app, 'look');
+    await prompt(app, looking, 'skill beside');
+    const seen = await follow(app, looking, 0, is('turn-finished'));
+    const { text, offered } = seen.find(is('skills')).data;
+    assert.deepEqual([offered[0].id, offered[0].why, offered[0].what], ['tamra/stage-brief', 'stage', 'Brief']);
+    assert.equal(text.split('\n')[1], `- tamra/stage-brief: ${offered[0].file}`);
+    assert.equal(seen.find(is('prompt')).data.text, 'skill beside', 'the user sees only their own words there');
+    const [read, beside] = seen.filter(is('tool-finished')).map((e) => e.data);
+    assert.deepEqual([read.ok, read.output], [true, readFileSync(offered[0].file, 'utf8')]);
+    assert.equal(beside.ok, false, 'only what was offered');
+    await prompt(app, looking, 'skill');
+    const again = await follow(app, looking, last(seen), is('turn-finished'));
+    assert.equal(again.some(is('skills')), false, 'nothing is new');
+    assert.equal((await app.ask('GET', 'agent/conversations')).body.some((c) => 'skills' in c), false);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${looking}`)).status, 204);
+  });
+
+  await check('keeps the project as it was before a turn', async () => {
+    assert.equal(seenChanges(await follow(app, id, 0, (e) => e.sequence === at)), 0, 'another file is no part of the design');
+    await prompt(app, id, 'note');
+    const asked = await follow(app, id, at, is('approval-wanted'));
+    assert.equal(asked.at(-1).data.noWayBack, undefined);
+    await app.ask('POST', `agent/conversations/${id}/approvals/${asked.at(-1).data.request}`, { allow: true });
+    const rest = await follow(app, id, last(asked), is('turn-finished'));
+    const { files, gaps } = rest.find(is('changed')).data;
+    assert.deepEqual([files, gaps], [['docs/decisions.md'], []]);
+    at = last(rest);
+
+    const paper = join(project, 'docs/decisions.md');
+    const back = (entry, agreed = {}) => app.ask('POST', `agent/history/${entry}/back`, agreed);
+    const entries = async () => (await app.ask('GET', 'agent/history')).body.entries;
+    const [turn] = await entries();
+    assert.deepEqual([turn.files, turn.active, turn.takesBack], [['docs/decisions.md'], true, []]);
+    writeFileSync(paper, 'by the user');
+    const refused = await back(turn.id);
+    assert.deepEqual([refused.status, refused.body.code], [409, 'changed-since']);
+    writeFileSync(paper, 'written');
+    assert.equal((await back(turn.id)).status, 204);
+    assert.equal(existsSync(paper), false);
+    const [undone, redo] = await entries();
+    assert.deepEqual([undone.active, redo.active, redo.takesBack], [false, true, [turn.id]]);
+    assert.equal((await back(turn.id)).body.code, 'not-found');
+    // The agent is told, and the user sees only their own words.
+    await prompt(app, id, 'hello');
+    const told = await follow(app, id, at, is('turn-finished'));
+    assert.deepEqual(told.find(is('went-back')).data, { turns: 1, again: false });
+    assert.equal(told.find(is('prompt')).data.text, 'hello');
+    assert.match(texts(told), /hasundone.*hello/);
+    assert.equal((await back(redo.id)).status, 204);
+    assert.equal(readFileSync(paper, 'utf8'), 'written');
+    assert.deepEqual((await entries()).map((e) => e.active), [true]);
+    at = last(await follow(app, id, last(told), is('went-back')));
+    assert.equal((await app.ask('DELETE', 'agent/history')).status, 204);
+    assert.deepEqual((await app.ask('GET', 'agent/history')).body, { entries: [], bytes: 0 });
+    rmSync(join(project, 'docs'), { recursive: true });
   });
 
   await check('is not cut short, and stops when asked', async () => {
@@ -168,14 +227,12 @@ try {
     assert.equal((await app.ask('DELETE', `agent/conversations/${second}`)).status, 204);
   });
 
-  await check('edits alone, after a checkpoint', async () => {
+  await check('edits alone, because it can be taken back', async () => {
     const editing = await create(app, 'edit');
-    await prompt(app, editing, 'open plan apply checkpoint apply save write');
+    await prompt(app, editing, 'open plan apply save write');
     const seen = await follow(app, editing, 0, is('approval-wanted'));
     const finished = seen.filter(is('tool-finished')).map((e) => [e.data.call, e.data.ok]);
     assert.deepEqual(finished.slice(2), [
-      ['c-sch_apply_plan', false],
-      ['c-checkpoint_create', true],
       ['c-sch_apply_plan', true],
       ['c-sch_save', true],
     ]);
@@ -246,7 +303,9 @@ try {
     const { sheets, template } = (await app.ask('GET', 'pages')).body;
     assert.deepEqual([template, ...Object.values(sheets).map((s) => s.settings.paper.size)], ['compact', 'A3', 'A3']);
     await prompt(app, id, 'there');
-    at = last(await follow(app, id, at, is('turn-finished')));
+    const seen = await follow(app, id, at, is('turn-finished'));
+    assert.equal(seen.some(is('skills')), false, 'it has them from before');
+    at = last(seen);
     for (const added of ['.tamra', 'page-compact.kicad_wks']) rmSync(join(project, added), { recursive: true });
   });
 

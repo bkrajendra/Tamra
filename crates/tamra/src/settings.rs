@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the user chose for Tamra, kept in the user's own state folder.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::json;
+use crate::skills::Id;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -19,6 +21,27 @@ pub struct Settings {
     pub check_updates: bool,
     /// Offer the chat beside an open project.
     pub chat: bool,
+    pub skills: Skills,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Skills {
+    /// Tamra suggests skills for a message by itself.
+    pub suggest: bool,
+    /// More folders to look for skills in.
+    pub folders: Vec<PathBuf>,
+    pub off: BTreeSet<Id>,
+}
+
+impl Default for Skills {
+    fn default() -> Self {
+        Self {
+            suggest: true,
+            folders: vec![],
+            off: BTreeSet::new(),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -28,6 +51,7 @@ impl Default for Settings {
             kicad_cli: None,
             check_updates: true,
             chat: true,
+            skills: Skills::default(),
         }
     }
 }
@@ -155,6 +179,7 @@ mod tests {
             kicad_cli: Some(cli),
             check_updates: true,
             chat: true,
+            skills: Skills::default(),
         };
         assert_eq!(again.now(), expected);
         again.change(choose(Path::new(""))).unwrap();

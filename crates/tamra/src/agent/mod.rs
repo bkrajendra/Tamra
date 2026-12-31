@@ -8,6 +8,7 @@
 mod api;
 mod design;
 mod manager;
+mod past;
 mod policy;
 mod process;
 mod providers;
@@ -21,12 +22,15 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::skills::offer::Attached;
 pub use api::routes;
 pub use design::{is_inside, KICAD};
-pub use manager::{not_saved, Manager, Status, Use};
+pub use manager::{not_saved, refuse, Manager, Refusal, Status, Use};
+pub use past::Past;
 pub use policy::PARTS;
 #[cfg(debug_assertions)]
 pub use providers::fake::program as fake_program;
+pub use store::now;
 pub use store::Store;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -94,7 +98,7 @@ pub struct Start {
     /// The only MCP servers that it may use, where the program lets Tamra choose.
     pub servers: Vec<Server>,
     /// What every agent is told about its work, whoever made it.
-    pub instructions: &'static str,
+    pub instructions: String,
 }
 
 /// The same for all conversations: a program may keep what it was told first.
@@ -125,7 +129,7 @@ pub enum Access {
     /// Ask the user before each change.
     #[default]
     Ask,
-    /// Change the design after a checkpoint, and ask before everything else.
+    /// Change the design once Tamra has kept it as it was, and ask before everything else.
     Edit,
 }
 
@@ -175,6 +179,8 @@ pub enum Event {
         id: String,
         text: String,
     },
+    /// What Tamra put before the prompt about skills. The manager adds it.
+    Skills(Attached),
     /// A piece of an answer.
     Text {
         message: String,
@@ -195,6 +201,9 @@ pub enum Event {
         /// What the tool would carry out. The manager adds it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plan: Option<Plan>,
+        /// Why the project cannot go back to before this turn. The manager adds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        no_way_back: Option<String>,
     },
     /// The program does not wait for the answer any more.
     ApprovalWithdrawn {
@@ -206,8 +215,25 @@ pub enum Event {
         allowed: bool,
         by: By,
     },
+    /// The program made the conversation shorter by itself, so the assistant may have lost what it read.
+    Compacted,
     /// What a turn took. It comes before the turn's end, if the provider tells.
     Usage(Usage),
+    /// The turn changed files of the design. It comes before the turn's end. The manager adds it.
+    Changed {
+        /// Its entry in the project's history.
+        entry: u64,
+        files: Vec<String>,
+        /// What going back would not bring back.
+        gaps: Vec<String>,
+    },
+    /// The user went back to before turns of this conversation, or took that back. The manager adds
+    /// it.
+    WentBack {
+        turns: usize,
+        /// The turns came back.
+        again: bool,
+    },
     TurnFinished {
         result: Finish,
         reason: Option<String>,

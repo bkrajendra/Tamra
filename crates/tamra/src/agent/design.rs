@@ -4,7 +4,7 @@
 //!
 //! All of it lives in the program's own `kicad-ai-mcp`, so it is over when the program ends.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -19,14 +19,14 @@ const LONGEST_TEXT: usize = 4 * 1024;
 pub struct Design {
     /// The project's folder.
     dir: PathBuf,
+    /// Copies of skills, which the agent may read too.
+    skills: Vec<PathBuf>,
     /// The calls that go on.
     calls: HashMap<String, Tool>,
     /// By the id that `kicad-ai-mcp` gave them.
     documents: HashMap<String, Document>,
     /// By their id.
     plans: HashMap<String, Known>,
-    /// The projects of which a checkpoint was made in this turn, as `project_of` names them.
-    kept: HashSet<PathBuf>,
 }
 
 struct Document {
@@ -34,22 +34,24 @@ struct Document {
     /// KiCad holds it in memory, and that KiCad ends with the program.
     in_memory: bool,
     unsaved: bool,
+    /// Also in sheets below the first, which KiCad does not give out before they are saved.
+    unsaved_below: bool,
 }
 
 struct Known {
     plan: Plan,
-    /// It changes files that a checkpoint does not promise to hold.
-    beyond_checkpoint: bool,
+    /// It changes sheets below the first.
+    below: bool,
 }
 
 impl Design {
     pub fn new(dir: PathBuf) -> Self {
         Self {
             dir,
+            skills: vec![],
             calls: HashMap::new(),
             documents: HashMap::new(),
             plans: HashMap::new(),
-            kept: HashSet::new(),
         }
     }
 
@@ -57,9 +59,18 @@ impl Design {
         &self.dir
     }
 
+    pub fn offer_skills(&mut self, copies: impl IntoIterator<Item = PathBuf>) {
+        self.skills = copies.into_iter().collect();
+    }
+
+    /// Whether a file is part of the project, or of a skill that was offered.
+    pub fn may_read(&self, file: &Path) -> bool {
+        let is_skill = || file.is_absolute() && self.skills.iter().any(|skill| is_inside(skill, file));
+        is_inside(&self.dir, file) || is_skill()
+    }
+
     pub fn begin_turn(&mut self) {
         self.calls.clear();
-        self.kept.clear();
     }
 
     pub fn started(&mut self, call: &str, tool: &Tool) {
@@ -73,6 +84,7 @@ impl Design {
         // Not every result is an object: a client may shorten one that is long.
         let output: Value = serde_json::from_str(output).unwrap_or_default();
         let session = session_of(&tool.input);
+        let below = self.known(&tool).is_some_and(|k| k.below);
         let document = session.and_then(|s| self.documents.get_mut(s));
         match tool.name.as_str() {
             "session_open" | "pcb_open" if ok => self.opened(&tool.input, &output["result"]),
@@ -80,20 +92,18 @@ impl Design {
                 let planned = tool.input["apply"] == false;
                 if let Some(document) = document.filter(|_| !planned && (ok || may_have_changed(&output))) {
                     document.unsaved = document.in_memory;
-                }
-                if ok && has_checkpoint(&tool.input) {
-                    self.kept.extend(session.and_then(|s| self.project(s)));
+                    document.unsaved_below |= document.in_memory && below;
                 }
             }
             "sch_save" | "pcb_save" | "session_reload" | "pcb_reload" if ok => {
                 if let Some(document) = document {
                     document.unsaved = false;
+                    document.unsaved_below = false;
                 }
             }
             "session_close" | "pcb_close" if ok => {
                 self.documents.remove(session.unwrap_or_default());
             }
-            "checkpoint_create" if ok => self.kept.extend(self.checkpointed(&tool.input)),
             _ => {}
         }
         if ok {
@@ -111,6 +121,7 @@ impl Design {
                 file: file.into(),
                 in_memory: !matches!(status["provider"].as_str(), Some("file" | "gui")),
                 unsaved: false,
+                unsaved_below: false,
             };
             self.documents.insert(session.to_owned(), document);
         }
@@ -125,18 +136,12 @@ impl Design {
                 };
                 let filled = |key: &str| all.get(key).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
                 let sheet = all.get("target_sheet").and_then(Value::as_str).unwrap_or("/");
-                let beyond_checkpoint = sheet != "/" || filled("sheet_fields") || filled("sheet_edits");
+                let below = sheet != "/" || filled("sheet_fields") || filled("sheet_edits");
                 let (mut result, mut cut) = (value.clone(), false);
                 shorten(&mut result, &mut cut);
                 let tool = tool.to_owned();
                 let plan = Plan { tool, result, cut };
-                self.plans.insert(
-                    id.to_owned(),
-                    Known {
-                        plan,
-                        beyond_checkpoint,
-                    },
-                );
+                self.plans.insert(id.to_owned(), Known { plan, below });
             }
             Value::Object(all) => all.values().for_each(|v| self.note_plans(tool, v)),
             _ => {}
@@ -148,11 +153,6 @@ impl Design {
         self.known(tool).map(|k| &k.plan)
     }
 
-    /// Whether a checkpoint can take back what a call carries out.
-    pub fn fits_checkpoint(&self, tool: &Tool) -> bool {
-        self.known(tool).is_some_and(|k| !k.beyond_checkpoint)
-    }
-
     fn known(&self, tool: &Tool) -> Option<&Known> {
         self.plans.get(tool.input["plan_id"].as_str()?)
     }
@@ -162,22 +162,12 @@ impl Design {
         Some(&self.documents.get(session_of(&tool.input)?)?.file)
     }
 
-    /// Whether a checkpoint was made in this turn of what a call works on, or is made by the call.
-    pub fn is_kept(&self, tool: &Tool) -> bool {
-        let project = session_of(&tool.input).and_then(|s| self.project(s));
-        project.is_some_and(|p| self.kept.contains(&p))
-            || (tool.name == "pcb_apply_plan" && has_checkpoint(&tool.input))
-    }
-
-    fn project(&self, session: &str) -> Option<PathBuf> {
-        Some(project_of(&self.documents.get(session)?.file))
-    }
-
-    fn checkpointed(&self, input: &Value) -> Option<PathBuf> {
-        match session_of(input) {
-            Some(session) => self.project(session),
-            None => input["project_path"].as_str().map(|p| project_of(Path::new(p))),
-        }
+    /// What is changed and not known outside of the program, in words for the user.
+    pub fn unseen(&self) -> Vec<String> {
+        let below = self.documents.values().any(|d| d.unsaved_below);
+        let why =
+            "Sheets below the first one have changes that were not saved. Tamra has them as they were last saved.";
+        below.then(|| why.to_owned()).into_iter().collect()
     }
 
     /// The names of the files whose changes are lost when the program ends.
@@ -193,17 +183,6 @@ impl Design {
 
 fn session_of(input: &Value) -> Option<&str> {
     ["session", "session_id"].iter().find_map(|k| input[k].as_str())
-}
-
-fn has_checkpoint(input: &Value) -> bool {
-    input["checkpoint"]
-        .as_str()
-        .is_some_and(|label| !label.trim().is_empty())
-}
-
-/// A project's files have the same name but for its end.
-fn project_of(file: &Path) -> PathBuf {
-    file.canonicalize().unwrap_or(file.to_owned()).with_extension("")
 }
 
 /// Unless the tool says that a call which failed left the design alone.
@@ -298,6 +277,21 @@ pub mod tests {
     }
 
     #[test]
+    fn knows_when_lower_sheets_have_changes_that_nobody_else_sees() {
+        let mut design = Design::new("/p".into());
+        design.open("s", Path::new("/p/a.kicad_sch"));
+        let plan = |id: &str, sheet: &str| json!({ "plan_id": id, "can_apply": true, "target_sheet": sheet });
+        design.did("sch_wire_plan", json!({}), plan("root", "/"));
+        design.did("sch_wire_plan", json!({}), plan("sub", "/sub/"));
+        for (id, unseen) in [("root", 0), ("sub", 1), ("root", 1)] {
+            design.did("sch_apply_plan", json!({ "session": "s", "plan_id": id }), json!({}));
+            assert_eq!(design.unseen().len(), unseen, "{id}");
+        }
+        design.did("sch_save", json!({ "session": "s" }), json!({}));
+        assert!(design.unseen().is_empty());
+    }
+
+    #[test]
     fn remembers_plans_also_those_of_a_job() {
         let mut design = Design::new("/p".into());
         let apply = |id: &str| call("pcb_apply_plan", json!({ "plan_id": id }));
@@ -313,17 +307,18 @@ pub mod tests {
             json!({}),
             json!({ "outcome": { "ok": true, "result": routed } }),
         );
-        assert!(design.fits_checkpoint(&apply("p-2")));
+        assert!(design.plan(&apply("p-2")).is_some());
         // What was applied is no plan.
         design.did("pcb_apply_plan", json!({}), json!({ "plan_id": "p-3" }));
-        assert!(design.plan(&apply("p-3")).is_none() && !design.fits_checkpoint(&apply("p-3")));
+        assert!(design.plan(&apply("p-3")).is_none());
+        assert!(!design.known(&apply("p-2")).unwrap().below);
         for beyond in [json!({ "target_sheet": "/sub/" }), json!({ "sheet_edits": [{}] })] {
             let mut plan = json!({ "plan_id": "p-4", "can_apply": true });
             plan.as_object_mut()
                 .unwrap()
                 .extend(beyond.as_object().unwrap().clone());
             design.did("sch_wire_plan", json!({}), plan);
-            assert!(!design.fits_checkpoint(&apply("p-4")));
+            assert!(design.known(&apply("p-4")).unwrap().below);
         }
     }
 }

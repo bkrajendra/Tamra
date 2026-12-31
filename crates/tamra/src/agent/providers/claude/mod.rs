@@ -28,7 +28,10 @@ pub struct Claude;
 
 /// The tools that only read. Claude Code would let them run, but the user's own settings can let
 /// them read everywhere, and Tamra decides about that.
-const READING: &[&str] = &["Read", "Glob", "Grep"];
+///
+/// With `ToolSearch` it reads the descriptions of the servers' tools when it needs them. Without, all
+/// of them are in every conversation from the start, which was 84,000 tokens.
+const READING: &[&str] = &["Read", "Glob", "Grep", "ToolSearch"];
 /// The others that it gets. It has more, such as agents that work in the background, which would go
 /// on after a turn.
 const CHANGING: &[&str] = &[
@@ -121,7 +124,7 @@ impl Provider for Claude {
         Box::pin(async move {
             let program = claude_code().ok_or("Claude Code was not found on this computer.")?;
             // In a file, because the command line is short on Windows, and its shell knows no new lines.
-            let guide = written(start.instructions).map_err(|e| format!("Claude Code could not be started: {e}"))?;
+            let guide = written(&start.instructions).map_err(|e| format!("Claude Code could not be started: {e}"))?;
             let mut command = fetch::command(program);
             command.args(arguments(&start, &guide)).current_dir(&start.dir);
             // Set where Tamra itself was started by Claude Code, which refuses to run inside itself.
@@ -259,7 +262,7 @@ mod tests {
                     at: At::Address("https://pcbparts.dev/mcp".into()),
                 },
             ],
-            instructions: "Be brief.",
+            instructions: "Be brief.".to_owned(),
         };
         let of = |access| {
             let arguments = arguments(&start(access), Path::new("/g.md")).into_iter();
@@ -270,7 +273,7 @@ mod tests {
             found.unwrap().to_owned()
         };
         let look = of(Access::Look);
-        assert_eq!(value(&look, "--tools"), "Read,Glob,Grep");
+        assert_eq!(value(&look, "--tools"), "Read,Glob,Grep,ToolSearch");
         assert_eq!(value(&look, "--setting-sources"), "user");
         assert_eq!(value(&look, "--resume"), "id");
         assert_eq!(value(&look, "--append-system-prompt-file"), "/g.md");

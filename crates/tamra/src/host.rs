@@ -7,20 +7,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
-use tamra_core::model::ProjectView;
+use tamra_core::back::{BackError, Recovered};
+use tamra_core::model::{ProjectView, Status};
 use tamra_kicad::pages;
 use tamra_kicad::starter::Starter;
 use tamra_kicad::Project;
 use tokio::sync::{watch, Mutex, Notify};
 use tokio::task::JoinSet;
 
-use crate::agent::{self, Manager, Use};
+use crate::agent::{self, refuse, Manager, Past, Refusal, Use};
 use crate::bridge::{self, Bridge, Registered};
 use crate::flow::{self, Flow};
 use crate::folders::shown;
 use crate::recent::Recent;
 use crate::render::{self, State};
 use crate::settings::{Kept, Settings};
+use crate::skills::offer::Offer;
+use crate::skills::registry::{Choices, Registry};
+use crate::skills::resolver::{choose, Facts, Input};
+use crate::skills::roles;
 use crate::tools::{Tools, ToolsView};
 use crate::update::{self, Updates};
 use crate::watch::Watcher;
@@ -36,6 +41,7 @@ pub struct Host {
     updates: Updates,
     current: watch::Sender<Option<Arc<Open>>>,
     agents: Manager,
+    skills: Arc<Registry>,
     /// How many pages follow what is open, and one more while an agent works.
     uses: watch::Sender<usize>,
     quit: Notify,
@@ -52,6 +58,7 @@ pub struct Open {
     path: String,
     pub state: Arc<State>,
     pub flow: Arc<Flow>,
+    pub past: Arc<Past>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
 }
@@ -127,6 +134,7 @@ impl Host {
         settings: Kept,
         updates: Updates,
         agents: agent::Store,
+        skills: Registry,
     ) -> Self {
         tools.choose_kicad(settings.now().kicad_cli);
         let uses = watch::Sender::new(0);
@@ -138,6 +146,7 @@ impl Host {
             updates,
             current: watch::Sender::new(None),
             agents: Manager::new(agents, uses.clone()),
+            skills: Arc::new(skills),
             uses,
             quit: Notify::new(),
             opened: AtomicU64::new(0),
@@ -155,11 +164,13 @@ impl Host {
             Kept::nowhere(),
             Updates::off(),
             agent::Store::nowhere(),
+            Registry::nowhere(),
         );
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
             path: String::new(),
             flow: Arc::new(Flow::with(state.dir(), "", None)),
+            past: Arc::new(Past::new(state.clone(), None)),
             state,
             bridge,
         })));
@@ -215,18 +226,65 @@ impl Host {
         &self.settings
     }
 
+    /// The skills for a message about the open project.
+    pub async fn offer(&self, open: &Open, message: String) -> Offer {
+        let project = open.state.view();
+        let stage = open.flow.now(&project);
+        let has_board = project.board.status != Status::Absent;
+        let copper = project.board.items.iter().filter(|layer| layer.copper).count() as u32;
+        let facts = Facts {
+            copper_layers: (copper > 0).then_some(copper),
+            has_board,
+        };
+        let (skills, settings, dir) = (
+            self.skills.clone(),
+            self.settings.now().skills,
+            open.state.dir().to_owned(),
+        );
+        let choices = Choices {
+            off: settings.off,
+            folders: settings.folders,
+        };
+        let choosing = move || {
+            let found = skills.look(Some(&dir), &choices, agent::now());
+            let input = Input {
+                stage,
+                message: &message,
+                facts,
+                attached: &[],
+                role: &stage.map(roles::skills).unwrap_or_default(),
+                suggest: settings.suggest,
+            };
+            let choice = choose(&found, &input);
+            Offer { found, choice, stage }
+        };
+        // A fault in here must not keep the user from asking.
+        let chosen = tokio::task::spawn_blocking(choosing).await;
+        chosen.unwrap_or_else(|error| {
+            tracing::error!(%error, "skills could not be chosen");
+            Offer::default()
+        })
+    }
+
+    /// Lets go of copies of skills that no conversation refers to any more.
+    pub async fn tidy_skills(self: Arc<Self>) {
+        let tidying = move || self.skills.store().clean(&self.agents.skills_told(), agent::now());
+        let _ = tokio::task::spawn_blocking(tidying).await;
+    }
+
     /// Opens the project that `path` belongs to. If it cannot be opened, the one before stays.
     /// Gives the path of its file.
     pub async fn open(&self, path: &Path) -> Result<String, String> {
         let mut running = self.running.lock().await;
         let given = path.to_owned();
         // Looks at the files before they are read, so that no change falls in between.
-        let (project, watcher, state) = tokio::task::spawn_blocking(move || {
+        let (project, watcher, state, recovered) = tokio::task::spawn_blocking(move || {
             let project = Project::locate(&given).map_err(|e| e.to_string())?;
+            let recovered = Past::recover(&project, bridge::state_dir().as_deref());
             let watcher = Watcher::new(&project.dir);
             let loaded = project.load(&Default::default()).map_err(|e| e.to_string())?;
             let state = Arc::new(State::new(project.clone(), &loaded));
-            Ok::<_, String>((project, watcher, state))
+            Ok::<_, String>((project, watcher, state, recovered))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -234,6 +292,9 @@ impl Host {
 
         // Its unsaved changes still come over the bridge while it ends.
         self.agents.end().await;
+        if let Some(Recovered::Finished(went) | Recovered::LeftAlone(went)) = recovered {
+            self.agents.went_back(&went);
+        }
         if let Some(mut old) = running.take() {
             old.tasks.shutdown().await;
         }
@@ -251,9 +312,11 @@ impl Host {
         let path = shown(&project.main_file());
         self.recent.add(&path);
         let id = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
+        let past = Arc::new(Past::new(state.clone(), bridge::state_dir().as_deref()));
         self.current.send_replace(Some(Arc::new(Open {
             id,
             path: path.clone(),
+            past,
             state,
             flow,
             bridge: bridge.clone(),
@@ -307,19 +370,73 @@ impl Host {
         if open.state.view().schematic.unsaved {
             return Err("The schematic has changes that are not saved. Save them first.".to_owned());
         }
-        if self.agents.status().is_some() {
-            self.agents.end().await;
-            // The KiCad that it used takes a moment to let go of the files.
-            let started = tokio::time::Instant::now();
-            while open.state.project().is_open_in_kicad() && started.elapsed() < LET_GO {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        }
+        self.end_agent(&open).await;
         let project = open.state.project().clone();
         let changing = tokio::task::spawn_blocking(move || change(&project));
         changing.await.unwrap_or_else(|e| Err(e.to_string()))?;
         open.state.files_changed();
         Ok(())
+    }
+
+    async fn end_agent(&self, open: &Open) {
+        if self.agents.status().is_some() {
+            self.agents.end().await;
+            // The KiCad that it used takes a moment to let go of the files.
+            let started = tokio::time::Instant::now();
+            while open.state.project().held_by_kicad().is_some() && started.elapsed() < LET_GO {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+
+    /// Puts the files of the open project back to what they were before a turn. `discard` agrees to
+    /// lose what the assistant has not saved, and `anyway` to undo later changes of others too.
+    pub async fn go_back(&self, open: Arc<Open>, id: u64, discard: bool, anyway: bool) -> Result<(), Refusal> {
+        let _running = self.running.lock().await;
+        if !self.current().is_some_and(|now| Arc::ptr_eq(&now, &open)) {
+            return refuse("other-project", "Another project was opened meanwhile.");
+        }
+        if self.agents.is_busy() {
+            return refuse(
+                "turn-running",
+                "The assistant is still working. Wait until it is done, or stop it.",
+            );
+        }
+        let unsaved = self.agents.unsaved();
+        if !unsaved.is_empty() && !discard {
+            return refuse("unsaved-work", agent::not_saved(&unsaved));
+        }
+        self.end_agent(&open).await;
+        if let Some(file) = open.state.project().held_by_kicad() {
+            return refuse(
+                "open-in-kicad",
+                format!("{file} is open in KiCad. Close it there first."),
+            );
+        }
+        let went = open.past.go_back(id, anyway).await;
+        open.state.files_changed();
+        match went {
+            Ok(went) => {
+                self.agents.went_back(&went);
+                Ok(())
+            }
+            Err(why @ BackError::Gone) => refuse("not-found", why.to_string()),
+            Err(why @ BackError::Changed(_)) => refuse("changed-since", why.to_string()),
+            Err(why @ BackError::Failed(_)) => refuse("start-failed", why.to_string()),
+        }
+    }
+
+    /// Lets go of all that the open project could go back to.
+    pub async fn clear_history(&self, open: Arc<Open>) -> Result<(), Refusal> {
+        let _running = self.running.lock().await;
+        // A turn began with an entry, and ends with it.
+        if self.agents.is_busy() {
+            return refuse(
+                "turn-running",
+                "The assistant is still working. Wait until it is done, or stop it.",
+            );
+        }
+        open.past.clear().await.or_else(|why| refuse("start-failed", why))
     }
 
     pub async fn close(&self) {
