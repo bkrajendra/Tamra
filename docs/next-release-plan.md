@@ -49,6 +49,7 @@ Results so far:
 
 - **0.1 is done** (1 January 2027). The last two stages work. What they showed is in I 1.1.
 - **0.2 is done for Claude Code** (1 January 2027): 84,000 of 99,000 tokens are tool descriptions, and one more allowed tool avoids them (I 6.1). Codex is still to be measured, on a computer that has it.
+- **0.3 is done** on Linux (31 December 2026). Both programs read a skill's file outside the project, and Tamra gets its full path (S 10.3). Codex's own skills did reach a conversation and are now kept out. It could also list and search outside the project without a question, which is fixed too.
 
 **Gate:** results read, and this plan corrected where they say so.
 
