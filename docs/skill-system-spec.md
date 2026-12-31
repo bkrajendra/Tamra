@@ -185,7 +185,7 @@ Only `.tamra/skills/` is looked at. A folder `skills/` at the top of a repositor
 
 **What a skill cannot do.** Access levels, approvals and the rule that KiCad files are not edited as text are enforced in Tamra's code. No text in a skill changes them. The catalogue also tells the assistant that skills are advice from different authors, and that the user's message and Tamra's guide go first.
 
-**The provider's own skills.** Claude Code runs with `--disable-slash-commands`, which its documentation says turns off all skills. Codex also reads skills from `.agents/skills` in the project folder and from the user's home folder, and Tamra does not switch that off today. Whether they reach a conversation in Tamra has to be tried first. If they do, that is a gap in 0.2.0 and gets fixed before anything else here.
+**The provider's own skills.** Claude Code runs with `--disable-slash-commands`, which its documentation says turns off all skills. Codex has its own skills too: from `.agents/skills` and `.codex/skills` in the project and in the user's home folder, and some that come with it. Tried on 31 December 2026 with Codex 0.180.0 and a played model: in Tamra 0.2.0 all of them were listed to the assistant, also those of a downloaded project, and `$name` in a message brought in the whole text. This is closed now. Tamra leaves the list out and switches off each skill that Codex finds when the conversation starts. One limit stays: a skill that is added to a folder while the program runs is not switched off by its path until the next start. `tests/live/codex.mjs` checks both the list and `$name`.
 
 ## 8. Registry
 
@@ -444,7 +444,7 @@ The goal, the split between advice and evidence, the fixed choice without a mode
 | Task types, tags, domains, priority, `recommends` | Stages and words | Tamra knows six stages. More fields would need tuning that nobody can explain |
 | Rule files in skills, enforced through tools (phase 5) | Later. Limits come from fab profiles | One source for a limit |
 | A project profile in `preferences/design-profile.md` | `docs/preferences.md` | It exists since 0.2.0 |
-| Provider-native skills (phase 6) | Later. Their own skills are kept out | Claude Code's are switched off on purpose. Those of Codex need a check |
+| Provider-native skills (phase 6) | Later. Their own skills are kept out | Claude Code's are switched off on purpose. Those of Codex are off since the trial, see section 7 |
 | No list of skills to ship, no test of their use | Twelve skills, each topic with a trial | The engine is worth what the skills are worth |
 | "Applied skills" in the interface | "Offered", "read", "not read" | It says what is known, as the draft's own section 1 asks for |
 | A reference to "the linked conversation" | Removed | A reader of the repository cannot open it |
