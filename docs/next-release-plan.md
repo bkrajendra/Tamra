@@ -1,6 +1,6 @@
 # Tamra 0.3.0: plan and tasks
 
-**Status:** proposed
+**Status:** approved on 31 December 2026, in work
 **What to build:** [improvements.md](improvements.md) (called I below) and [skill-system-spec.md](skill-system-spec.md) (S below)
 
 ## Order
@@ -127,17 +127,9 @@ It moves to the next release if phase 4 is done and 6.1 has not started. The nex
 - Each pull request changes the workspace spec where it changes a rule (table in I 13), and brings its tests.
 - Tests with real assistants work on a copy or a new folder.
 - Nothing is copied from other projects. A pull request names the sources of its engineering facts.
-- No merge without Rajendra's word. No version bump before 5.5.
+- A task is merged after it was reviewed against this plan and CI passed. A version bump, here or in the tools, publishes a release and waits for Rajendra's word.
 - After each phase the folders on the Mac and the PC are brought to `main`.
 
-## Decisions for Rajendra
+## Decisions
 
-| # | Question | Proposal |
-| --- | --- | --- |
-| 1 | Fixed roles in one conversation, and only the reviewer as an agent of its own? | Yes (I 10) |
-| 2 | Skills of a downloaded project off until allowed? | Yes (S 7) |
-| 3 | Which Indian fab first? | PCB Power, because it publishes its limits |
-| 4 | Real runs use your plans: about 0.1 and 5.1 with Claude, 5.2 with Codex, and the skill trials | Agree before each one. The first run was $18.48 at list price up to the review |
-| 5 | Anthropic's page asks products that run Claude Code to agree to its Commercial Terms | Decide before 5.5 |
-
-Work on phase 0 and phase 1 does not depend on 1 to 3.
+Rajendra approved the plan on 31 December 2026. Decisions that were taken on the way, with the reason and how to turn each one back, are in [next-release-decisions.md](next-release-decisions.md). Two things still wait for Rajendra: publishing the release (5.5), and Anthropic's terms before it.

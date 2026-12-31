@@ -1,6 +1,6 @@
 # Tamra: improvements for the next release
 
-**Status:** proposed, nothing here is built yet
+**Status:** approved on 31 December 2026, not built yet
 **Target:** Tamra 0.3.0
 **Goal:** An engineer can let an assistant work on a real board, see exactly what it changed, take it back, and have it checked by something other than itself.
 
@@ -183,7 +183,7 @@ A JSON file for one service of one fab, shipped with Tamra:
 - A profile older than 180 days still works, with a notice.
 - A user can copy a profile and change it. A project keeps its own copy in `.tamra/fab.json`, so an update of Tamra does not change a finished design. Tamra writes it when the user chooses a fab, never by itself.
 
-The first profiles are JLCPCB with 2 and 4 layers and one Indian fab. PCB Power is proposed, because it [publishes its limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb). It would use the generic BOM and placement columns until its own format is confirmed.
+The first profiles are JLCPCB with 2 and 4 layers and one Indian fab. PCB Power is the first, because it [publishes its limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb). It would use the generic BOM and placement columns until its own format is confirmed.
 
 ### 7.2 Into the design
 
@@ -256,7 +256,7 @@ A smaller fault goes with this: Tamra asks before the assistant reads a web file
 
 ## 10. Roles for the stages
 
-**Decision proposed:** yes to a fixed set of roles that users cannot edit or add to for now, shaped by skills. No to a separate running agent for each of them.
+**Decision:** there is no separate agent for each stage. One conversation takes a fixed role at each stage, shaped by skills. Users cannot edit or add roles for now. Only the reviewer is an agent of its own.
 
 ### 10.1 What a role is
 

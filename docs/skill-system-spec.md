@@ -1,6 +1,6 @@
 # Tamra skill system
 
-**Status:** proposed, nothing here is built yet
+**Status:** approved on 31 December 2026, not built yet
 **Target:** Tamra 0.3.0
 **For:** people who maintain Tamra, add providers or write engineering skills
 **Origin:** Rajendra's specification of December 2026, checked against the code of Tamra 0.2.0. Section 22 lists what was changed and why.
