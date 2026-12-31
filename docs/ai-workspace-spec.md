@@ -273,6 +273,8 @@ An ended conversation can be resumed if the provider can.
 | `text` | A piece of an answer |
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
 | `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one, and the reason if there is no way back |
+| `skills` | What Tamra put before the prompt about [skills](skill-system-spec.md), word for word, with the reason, file and digest of each. It comes after `prompt`, and only if there is something new |
+| `compacted` | The program made the conversation shorter by itself |
 | `changed` | The turn changed files of the design: their names, the entry in the project's history, and what going back would not bring back. It comes before `turn-finished` |
 | `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |

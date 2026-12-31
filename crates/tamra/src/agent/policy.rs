@@ -130,7 +130,7 @@ pub fn decide(access: Access, design: &Design, tool: &Tool, is_kept: bool) -> Ve
 /// Whether a call changes nothing.
 pub fn is_harmless(design: &Design, tool: &Tool) -> bool {
     match &tool.kind {
-        Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| is_inside(design.dir(), file)),
+        Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| design.may_read(file)),
         Kind::Mcp(server) if server == KICAD => only_reads(design, tool),
         Kind::Mcp(server) => server == PARTS,
         // Claude Code looks up what its tools are for. Each of them is still decided about by itself.

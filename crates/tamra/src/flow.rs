@@ -246,6 +246,12 @@ impl Flow {
         new
     }
 
+    /// The stage to work on: the first that is not done.
+    pub fn now(&self, project: &ProjectView) -> Option<Id> {
+        let stages = self.view(project, None).stages;
+        stages.iter().find(|s| s.state != Is::Done).map(|s| s.id)
+    }
+
     /// `project` is what is known of the design itself.
     pub fn view(&self, project: &ProjectView, kicad: Option<&KicadInstall>) -> View {
         let approved = self.approved.lock().unwrap().clone();
