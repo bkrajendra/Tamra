@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/instance: tamra-site
     app.kubernetes.io/name: tamra-site
     app.kubernetes.io/part-of: tamra
-    app.kubernetes.io/version: "1.0.3"
+    app.kubernetes.io/version: "1.0.4"
 spec:
   replicas: 1
   revisionHistoryLimit: 4
@@ -39,7 +39,7 @@ spec:
       containers:
         - name: tamra-site
           # Built by .github/workflows/site.yml, which takes the tag from this line.
-          image: ghcr.io/bkrajendra/tamra-site:1.0.3
+          image: ghcr.io/bkrajendra/tamra-site:1.0.4
           imagePullPolicy: Always
           ports:
             - name: http
