@@ -19,6 +19,8 @@ const LONGEST_TEXT: usize = 4 * 1024;
 pub struct Design {
     /// The project's folder.
     dir: PathBuf,
+    /// Copies of skills, which the agent may read too.
+    skills: Vec<PathBuf>,
     /// The calls that go on.
     calls: HashMap<String, Tool>,
     /// By the id that `kicad-ai-mcp` gave them.
@@ -46,6 +48,7 @@ impl Design {
     pub fn new(dir: PathBuf) -> Self {
         Self {
             dir,
+            skills: vec![],
             calls: HashMap::new(),
             documents: HashMap::new(),
             plans: HashMap::new(),
@@ -54,6 +57,16 @@ impl Design {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn offer_skills(&mut self, copies: impl IntoIterator<Item = PathBuf>) {
+        self.skills = copies.into_iter().collect();
+    }
+
+    /// Whether a file is part of the project, or of a skill that was offered.
+    pub fn may_read(&self, file: &Path) -> bool {
+        let is_skill = || file.is_absolute() && self.skills.iter().any(|skill| is_inside(skill, file));
+        is_inside(&self.dir, file) || is_skill()
     }
 
     pub fn begin_turn(&mut self) {

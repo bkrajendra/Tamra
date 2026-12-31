@@ -2966,6 +2966,16 @@ a.button {
   color: var(--warn);
 }
 
+.tool-line .skills,
+.tool-line .skills ~ p {
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .approval {
   display: grid;
   gap: 8px;

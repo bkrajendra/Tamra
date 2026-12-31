@@ -43,6 +43,10 @@ async function playModel(request, response) {
   for await (const part of request) text += part;
   if (request.method !== 'POST' || !request.url.endsWith('/responses')) return response.writeHead(404).end('{}');
   const { input } = JSON.parse(text);
+  // What Tamra puts before a message about skills. The rest is what the test says.
+  for (const part of input.flatMap((i) => (i.type === 'message' && i.role === 'user' ? i.content : []))) {
+    part.text = part.text?.replace(/^\[Tamra\] [^]*?\n\n/, '');
+  }
   heard = input;
   const from = input.findLastIndex((i) => i.type === 'message' && i.role === 'user' && i.content.some((c) => /^(\{"tool"|\w+$)/.test(c.text)));
   const said = input[from]?.content.map((c) => c.text).join('\n') ?? '';
@@ -285,6 +289,11 @@ requires_openai_auth = true
     await check('only looks when it may only look', async () => {
       id = await create('look');
       at = 0;
+      const [{ file }] = (await turn('hello')).find(is('skills')).data.offered;
+      const read = await turn(use('exec_command', { cmd: `cat '${file}'` }));
+      const { ok, output } = read.find(is('tool-finished')).data;
+      assert.deepEqual([read.at(-1).type, ok], ['turn-finished', true], 'a skill that was offered');
+      assert.match(output, /name: stage-brief/);
       const seen = await turn(use('mcp__tamra-kicad-ai-mcp__sch_apply_plan', {}));
       assert.equal(seen.at(-1).type, 'turn-finished');
       assert.equal(seen.find(is('tool-finished')).data.ok, false);

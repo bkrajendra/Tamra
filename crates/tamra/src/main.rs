@@ -19,10 +19,6 @@ mod render;
 mod scene;
 mod server;
 mod settings;
-#[allow(
-    dead_code,
-    reason = "the manager starts to use it with task 2.3 of docs/next-release-plan.md"
-)]
 mod skills;
 mod tools;
 mod update;
@@ -207,7 +203,9 @@ async fn serve(options: Options, way: &Way, before: Option<Resume>) -> Outcome<E
         settings::Kept::of_user(),
         updates,
         agent::Store::of_user(),
+        skills::registry::Registry::of_user(),
     ));
+    tokio::spawn(host.clone().tidy_skills());
     let looking = host.clone();
     tokio::spawn(async move { looking.tools().check().await });
     if let Some(path) = &options.path {

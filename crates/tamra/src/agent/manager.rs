@@ -4,7 +4,7 @@
 //! Each running program has a task, [`Work`], that alone talks to it. Requests of pages reach the
 //! task as [`Order`]s, and what happens reaches the pages through the conversation's log.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as Shared};
 use std::time::Duration;
@@ -25,6 +25,7 @@ use super::{
 };
 use crate::folders::{home, shown};
 use crate::server::new_token;
+use crate::skills::offer::Offer;
 
 /// How long an approval waits for the user.
 const APPROVAL_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -167,6 +168,7 @@ pub struct Prompt {
     /// Made by the page, so that a request that is sent again does nothing.
     pub id: String,
     pub text: String,
+    pub skills: Arc<Offer>,
 }
 
 impl Manager {
@@ -264,7 +266,15 @@ impl Manager {
         })
     }
 
-    fn view(&self, conversation: Conversation) -> ConversationView {
+    /// The digests of all skills that a conversation may come back to. Blocks.
+    pub fn skills_told(&self) -> BTreeSet<String> {
+        let all = self.store.all();
+        all.flat_map(|c| c.skills.digests().collect::<Vec<_>>()).collect()
+    }
+
+    fn view(&self, mut conversation: Conversation) -> ConversationView {
+        // No page needs it.
+        conversation.skills = Default::default();
         let running = self.status().filter(|s| s.conversation == conversation.id);
         ConversationView {
             state: running.map_or(State::Ended, |s| s.state),
@@ -301,6 +311,7 @@ impl Manager {
             model,
             created: time,
             used: time,
+            skills: Default::default(),
         };
         match self.store.put(&conversation) {
             Ok(()) => Ok(self.view(conversation)),
@@ -380,7 +391,10 @@ impl Manager {
                 model: conversation.model.clone(),
                 access: conversation.access,
                 servers,
-                instructions: GUIDE,
+                instructions: match prompt.skills.catalogue() {
+                    Some(catalogue) => format!("{GUIDE}\n{catalogue}"),
+                    None => GUIDE.to_owned(),
+                },
             },
             conversation,
             store: self.store.clone(),
@@ -394,9 +408,11 @@ impl Manager {
             keep: None,
             _hold: hold,
         };
-        let text = with_note(&work.log.went_back(), &prompt.text);
         // Before the answer, so that the next request already finds the turn.
-        work.begin(&prompt, State::Starting);
+        let text = work.begin(&prompt, State::Starting);
+        for notice in &prompt.skills.found.notices {
+            work.log.add(Event::Notice { text: notice.clone() });
+        }
         *live = Some(Live {
             id: id.to_owned(),
             access,
@@ -563,7 +579,7 @@ impl Work {
             model: self.start.model.take(),
             access: self.start.access,
             servers: std::mem::take(&mut self.start.servers),
-            instructions: self.start.instructions,
+            instructions: std::mem::take(&mut self.start.instructions),
         };
         let reason = match self.open(&*provider, start, &mut inbox).await {
             Ok(session) => self.talk(session, prompt, &mut inbox).await,
@@ -643,8 +659,11 @@ impl Work {
         reason
     }
 
-    /// Notes a prompt, which starts a turn.
-    fn begin(&mut self, prompt: &Prompt, state: State) {
+    /// Notes a prompt, which starts a turn. Gives what the program gets.
+    fn begin(&mut self, prompt: &Prompt, state: State) -> String {
+        let mut text = with_note(&self.log.went_back(), &prompt.text);
+        let attached = prompt.skills.attach(&mut self.conversation.skills);
+        self.design.offer_skills(self.conversation.skills.copies.clone());
         self.design.begin_turn();
         self.turn = Some(Turn {
             _use: Use::new(&self.uses),
@@ -662,7 +681,12 @@ impl Work {
             id: prompt.id.clone(),
             text: prompt.text.clone(),
         });
+        if let Some(attached) = attached {
+            text = format!("{}\n\n{text}", attached.text);
+            self.log.add(Event::Skills(attached));
+        }
         self.tell(state);
+        text
     }
 
     async fn finish(&mut self, result: Finish, reason: Option<String>) {
@@ -681,7 +705,18 @@ impl Work {
             _ => {}
         }
         drop(problems);
+        if result != Finish::Done {
+            // It may not have got that far.
+            self.hand_over_again();
+        }
         self.log.add(Event::TurnFinished { result, reason });
+    }
+
+    /// The next message names the skills again, because the assistant may not have them in mind.
+    fn hand_over_again(&mut self) {
+        if self.conversation.skills.handed.take().is_some() {
+            self.keep();
+        }
     }
 
     /// Keeps the project as it is, unless this turn may have changed it already.
@@ -776,7 +811,7 @@ impl Work {
         match event {
             Event::Ended { reason } => return Next::End(reason),
             // The manager's own.
-            Event::Prompt { .. } | Event::ApprovalSettled { .. } => {}
+            Event::Prompt { .. } | Event::Skills(_) | Event::ApprovalSettled { .. } => {}
             Event::Changed { .. } | Event::WentBack { .. } => {}
             Event::Started { ref native, .. } => {
                 if self.conversation.native.as_ref() != Some(native) {
@@ -828,6 +863,10 @@ impl Work {
                     self.finish(result, reason).await;
                     self.show();
                 }
+            }
+            Event::Compacted => {
+                self.hand_over_again();
+                self.log.add(event);
             }
             Event::Usage(_) | Event::Notice { .. } => self.log.add(event),
         }
@@ -892,9 +931,9 @@ impl Work {
                     let _ = reply.send(refuse("turn-running", "The agent is still working."));
                     return Next::On;
                 }
-                self.begin(&prompt, State::Working);
+                let text = self.begin(&prompt, State::Working);
                 let _ = reply.send(Ok(()));
-                send(commands, Command::Prompt(prompt.text)).await
+                send(commands, Command::Prompt(text)).await
             }
             Some(Order::Change(change, reply)) => {
                 let model = change.model.clone();
@@ -1085,6 +1124,7 @@ mod tests {
         id: String,
         uses: watch::Receiver<usize>,
         past: Arc<Past>,
+        skills: Arc<Offer>,
     }
 
     impl Stage {
@@ -1109,6 +1149,7 @@ mod tests {
                 id,
                 uses: uses.subscribe(),
                 past: Arc::new(Past::new(state, Some(&dir.path().join("state")))),
+                skills: Arc::default(),
                 dir,
             }
         }
@@ -1117,6 +1158,7 @@ mod tests {
             let prompt = Prompt {
                 id: id.into(),
                 text: format!("do {id}"),
+                skills: self.skills.clone(),
             };
             self.manager
                 .prompt(self.dir.path(), &self.id, prompt, vec![], self.past.clone(), false)
@@ -1284,6 +1326,95 @@ mod tests {
         assert_eq!(stage.manager.providers().await.remove(0).problem, None);
     }
 
+    /// Tamra's own skills, for a message in a stage.
+    fn offer(dir: &Path, stage: crate::flow::Id) -> Arc<Offer> {
+        use crate::skills::{registry::Registry, resolver, roles};
+        let found = Registry::in_dir(dir).look(None, &Default::default(), 0);
+        let input = resolver::Input {
+            stage: Some(stage),
+            role: &roles::skills(stage),
+            ..resolver::NOTHING
+        };
+        let choice = resolver::choose(&found, &input);
+        let stage = Some(stage);
+        Arc::new(Offer { found, choice, stage })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skills_go_with_a_message_when_they_are_new_and_can_be_read() {
+        let mut stage = Stage::new();
+        let change = serde_json::from_value(json!({ "access": "look" })).unwrap();
+        stage
+            .manager
+            .change(stage.dir.path(), &stage.id, change)
+            .await
+            .ok()
+            .unwrap();
+        stage.skills = offer(stage.dir.path(), crate::flow::Id::Brief);
+        stage.prompt("p1").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        let mut heard = async || match told.recv().await {
+            Some(Command::Prompt(text)) => text,
+            Some(Command::Answer { answer, .. }) => format!("{answer:?}"),
+            other => panic!("{other:?}"),
+        };
+        let first = heard().await;
+        assert!(first.starts_with("[Tamra] Stage: Brief. Read these first"), "{first}");
+        assert!(first.ends_with("SKILL.md\n\ndo p1"), "{first}");
+        let log = stage.manager.log(stage.dir.path(), &stage.id).unwrap();
+        let events = log.after(0).unwrap().events;
+        let shown = events.iter().find_map(|e| match &e.event {
+            Event::Skills(attached) => Some(attached.clone()),
+            _ => None,
+        });
+        let shown = shown.unwrap();
+        assert_eq!(first, format!("{}\n\ndo p1", shown.text), "the user sees all of it");
+
+        let file = PathBuf::from(&shown.offered[0].file);
+        for (file, runs) in [(file.clone(), true), (file.join("../../x"), false)] {
+            let tool = Tool {
+                kind: Kind::Read,
+                name: "Read".into(),
+                files: vec![file],
+                input: Default::default(),
+            };
+            tell.send(Event::ApprovalWanted {
+                request: "r".into(),
+                tool,
+                plan: None,
+                no_way_back: None,
+            })
+            .await
+            .unwrap();
+            assert_eq!(heard().await == "Allow", runs);
+        }
+        let mut turn = async |stage: &Stage, id: &str, end: Vec<Event>| {
+            for event in end {
+                tell.send(event).await.unwrap();
+            }
+            stage.until(Some(State::Ready)).await;
+            stage.prompt(id).await.unwrap();
+            heard().await
+        };
+        assert_eq!(turn(&stage, "p2", vec![done()]).await, "do p2", "it has them already");
+        let failed = Event::TurnFinished {
+            result: Finish::Failed,
+            reason: None,
+        };
+        assert_eq!(
+            turn(&stage, "p3", vec![failed]).await,
+            format!("{}\n\ndo p3", shown.text)
+        );
+        assert_eq!(
+            turn(&stage, "p4", vec![Event::Compacted, done()]).await,
+            format!("{}\n\ndo p4", shown.text)
+        );
+        stage.skills = offer(stage.dir.path(), crate::flow::Id::Board);
+        let next = turn(&stage, "p5", vec![done()]).await;
+        assert!(next.starts_with("[Tamra] Stage: Board."), "{next}");
+        assert!(stage.manager.skills_told().contains(&shown.offered[0].digest));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_approval_is_denied_when_nobody_answers() {
         let mut stage = Stage::new();
@@ -1386,6 +1517,7 @@ mod tests {
         let prompt = Prompt {
             id: "q".into(),
             text: "q".into(),
+            skills: Arc::default(),
         };
         let past = stage.past.clone();
         let refused = stage

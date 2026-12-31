@@ -1198,6 +1198,7 @@ for n in $names"#,
             crate::settings::Kept::nowhere(),
             crate::update::Updates::off(),
             agent::Store::nowhere(),
+            crate::skills::registry::Registry::nowhere(),
         ));
         let request = async |method: &str, path: &str, headers: &[(&str, &str)], body: Value| {
             let mut request = Request::builder().method(method).uri(path).header("host", HOST);

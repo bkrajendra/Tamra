@@ -398,7 +398,7 @@ mod tests {
                     at: At::Address("https://pcbparts.dev/mcp".into()),
                 },
             ],
-            instructions: "Be brief.",
+            instructions: "Be brief.".to_owned(),
         };
         let thread = thread(&start, &["kicad-ai-mcp".into(), "a.b".into()], &["/x/SKILL.md".into()]);
         assert_eq!(thread["sandbox"], "read-only");

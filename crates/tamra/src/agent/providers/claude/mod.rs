@@ -124,7 +124,7 @@ impl Provider for Claude {
         Box::pin(async move {
             let program = claude_code().ok_or("Claude Code was not found on this computer.")?;
             // In a file, because the command line is short on Windows, and its shell knows no new lines.
-            let guide = written(start.instructions).map_err(|e| format!("Claude Code could not be started: {e}"))?;
+            let guide = written(&start.instructions).map_err(|e| format!("Claude Code could not be started: {e}"))?;
             let mut command = fetch::command(program);
             command.args(arguments(&start, &guide)).current_dir(&start.dir);
             // Set where Tamra itself was started by Claude Code, which refuses to run inside itself.
@@ -262,7 +262,7 @@ mod tests {
                     at: At::Address("https://pcbparts.dev/mcp".into()),
                 },
             ],
-            instructions: "Be brief.",
+            instructions: "Be brief.".to_owned(),
         };
         let of = |access| {
             let arguments = arguments(&start(access), Path::new("/g.md")).into_iter();
