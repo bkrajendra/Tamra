@@ -1361,6 +1361,7 @@ mod tests {
             choice,
             stage,
             attached: vec![],
+            rules: None,
         })
     }
 

@@ -252,6 +252,13 @@ impl Flow {
         stages.iter().find(|s| s.state != Is::Done).map(|s| s.id)
     }
 
+    /// What the assistant has to know in the Board stage to set the rules for the chosen fab. `None`
+    /// if they are strict enough.
+    pub fn rules_to_set(&self, project: &ProjectView) -> Option<String> {
+        let stages = self.view(project, None).stages;
+        stages.into_iter().find_map(|s| s.fab)?.ask
+    }
+
     /// `project` is what is known of the design itself.
     pub fn view(&self, project: &ProjectView, kicad: Option<&KicadInstall>) -> View {
         let approved = self.approved.lock().unwrap().clone();
@@ -393,7 +400,7 @@ fn for_fab(mut board: Stage, fab: Option<Result<(Profile, Compared), String>>, l
 /// those that Tamra ships are in it.
 fn ask(profile: &Profile, plan: &serde_json::Value) -> String {
     let mut text = format!(
-        "Set the board's rules to the limits of the fab that I chose. Plan it with `pcb_rules_plan` and exactly \
+        "Set the board's rules to the limits of the chosen fab. Plan it with `pcb_rules_plan` and exactly \
          these arguments, beside the session. They leave every rule as it is that is stricter already.\n\n\
          ```json\n{plan:#}\n```\n"
     );
