@@ -65,6 +65,11 @@ impl Snapshot {
         self.dir.path()
     }
 
+    /// The SHA-256 of each file, by its relative path.
+    pub fn files(&self) -> impl Iterator<Item = (&Path, &[u8; 32])> {
+        self.files.iter().map(|(path, hash)| (path.as_path(), hash))
+    }
+
     /// SHA-256 over the names and contents of the files with one of `extensions`.
     pub fn hash(&self, extensions: &[&str]) -> String {
         let mut hash = Sha256::new();

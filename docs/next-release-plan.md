@@ -51,7 +51,7 @@ No feature code. The results go into the documents, with versions.
 
 | Task | What | After | Size |
 | --- | --- | --- | --- |
-| 1.1 | `history.rs`: store by hash, manifests, limits, clean-up. Uses `Snapshot::capture` | 0 | M |
+| 1.1 | `history.rs` in `tamra-core` and `keep.rs` in `tamra-kicad`: store by hash, manifests, limits, clean-up. Uses `Snapshot::capture` | 0 | M |
 | 1.2 | Manager takes snapshots before the first change and after the turn. New rules for "Ask" and "Edit", event `changed` | 1.1 | M |
 | 1.3 | Undo, redo, go back further, with the seven steps of I 3.5. Survives a crash in the middle | 1.2 | M |
 | 1.4 | Line in the chat with "Show" and "Undo", questions before it, size in Settings | 1.3 | S |
