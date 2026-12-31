@@ -161,29 +161,39 @@ DRC only knows the limits in the project. With KiCad's defaults a board can pass
 
 ### 7.1 The profile
 
-A JSON file for one service of one fab, shipped with Tamra:
+A JSON file for one service of one fab. Tamra ships those in `crates/tamra-core/src/fabs`, and `crates/tamra-core/src/fab.rs` reads and checks them:
 
 ```json
 {
   "schema": 1,
   "id": "example-2-layer",
   "fab": "Example fab",
-  "service": "2 layers, 1.6 mm, 35 µm copper",
+  "service": "2 layers, FR-4, 1 oz copper",
   "checked": "2026-12-31",
+  "layers": 2,
+  "copper_oz": { "outer": 1.0 },
   "limits": {
     "track_width": { "min": 0.15, "advised": 0.2, "unit": "mm", "source": "https://example.com/capabilities" }
   },
+  "board_size": { "max": [500, 400], "unit": "mm", "source": "https://example.com/capabilities" },
+  "board_thickness": { "offered": [0.8, 1.6], "unit": "mm", "source": "https://example.com/capabilities" },
+  "open": [
+    { "what": "Silkscreen to pad", "why": "The page gives no value.", "source": "https://example.com/capabilities" }
+  ],
   "bom_preset": "generic"
 }
 ```
 
-- Every value has a unit, a source and the date when it was checked. The numbers above only show the form.
+- Every value has a unit and a source, and the profile has the date when all of them were checked. The numbers above only show the form.
 - `min` is what the fab accepts. `advised` is what a design should use where there is room, because the minimum often costs yield or money. Both come from the source, or `advised` is left out.
-- It covers track and gap, drill, annular ring, copper to edge, hole to hole, mask web, silkscreen, board size and thickness, by layer count and copper weight.
+- It covers track and gap, holes and slots, rings, copper to the edge and to a hole, hole to hole, mask, silkscreen, board size and thickness, for one layer count and copper weight. An unknown name is an error, so a typing mistake cannot switch a limit off.
+- Holes are finished holes, as in the design. Some fabs give rings and distances for the drill tool, which is larger. Such a value is only taken over where the page says how much larger. `worked_out` then tells how.
+- `open` lists what the fab leaves unsaid or gives in a way that cannot be compared. The assistant and the user have to know that DRC does not check these for the fab.
 - A profile older than 180 days still works, with a notice.
-- A user can copy a profile and change it. A project keeps its own copy in `.tamra/fab.json`, so an update of Tamra does not change a finished design. Tamra writes it when the user chooses a fab, never by itself.
+- A user can copy a profile and change it. The copy needs an id of its own. A project keeps its own copy in `.tamra/fab.json`, so an update of Tamra does not change a finished design. Tamra writes it when the user chooses a fab, never by itself.
+- The texts in a project's copy came with the project. Unless the copy is word for word a shipped profile, the assistant gets its numbers and not its texts, for the same reason that a project's skills are off at first.
 
-The first profiles are JLCPCB with 2 and 4 layers and one Indian fab. PCB Power is the first, because it [publishes its limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb). It would use the generic BOM and placement columns until its own format is confirmed.
+The first profiles are JLCPCB with 2 and 4 layers, from its [capabilities page](https://jlcpcb.com/capabilities/pcb-capabilities), and PCB Power with 2 and 4 layers, because it [publishes its limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb). PCB Power uses the generic BOM and placement columns until its own format is confirmed.
 
 ### 7.2 Into the design
 
