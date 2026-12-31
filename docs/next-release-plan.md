@@ -45,13 +45,19 @@ No feature code. The results go into the documents, with versions.
 | 0.5 | Open and review a design in a copy while the first program is at rest (I 8.2) | KiCad 11 | S |
 | 0.6 | Record the messages about plan limits of both programs (I 5) | Both accounts | S |
 
+Results so far:
+
+- **0.1 is done** (1 January 2027). The last two stages work. What they showed is in I 1.1.
+- **0.2 is done for Claude Code** (1 January 2027): 84,000 of 99,000 tokens are tool descriptions, and one more allowed tool avoids them (I 6.1). Codex is still to be measured, on a computer that has it.
+- **0.3 is done** on Linux (31 December 2026). Both programs read a skill's file outside the project, and Tamra gets its full path (S 10.3). Codex's own skills did reach a conversation and are now kept out. It could also list and search outside the project without a question, which is fixed too.
+
 **Gate:** results read, and this plan corrected where they say so.
 
 ### Phase 1: go back and see
 
 | Task | What | After | Size |
 | --- | --- | --- | --- |
-| 1.1 | `history.rs`: store by hash, manifests, limits, clean-up. Uses `Snapshot::capture` | 0 | M |
+| 1.1 | `history.rs` in `tamra-core` and `keep.rs` in `tamra-kicad`: store by hash, manifests, limits, clean-up. Uses `Snapshot::capture` | 0 | M |
 | 1.2 | Manager takes snapshots before the first change and after the turn. New rules for "Ask" and "Edit", event `changed` | 1.1 | M |
 | 1.3 | Undo, redo, go back further, with the seven steps of I 3.5. Survives a crash in the middle | 1.2 | M |
 | 1.4 | Line in the chat with "Show" and "Undo", questions before it, size in Settings | 1.3 | S |
@@ -81,7 +87,7 @@ No feature code. The results go into the documents, with versions.
 | Task | What | After | Size |
 | --- | --- | --- | --- |
 | 3.1 | tools: `save` and `check` in both apply tools, with new findings only | 0 | M |
-| 3.2 | tools: `--tools <groups>` serves only the named groups (`schematic`, `board`, `library`, or `review` alone, which only reads) and refuses the rest. The descriptions stay as they are: trial 0.2 showed that the long start comes from Tamra's own list of tools | 0.2 | M |
+| 3.2 | Claude Code: allow `ToolSearch`, in Tamra. tools: `--tools <groups>` serves only the named groups (`schematic`, `board`, `library`, or `review` alone, which only reads) and refuses the rest. Shorter descriptions only if Codex turns out to need them | 0.2 | S |
 | 3.3 | Tamra uses both, and the approval card names them | 3.1, 3.2 | S |
 | 3.4 | Fab profiles: format, JLCPCB with 2 and 4 layers, one Indian fab, choice in "New project" and "Project settings" | 0 | M |
 | 3.5 | Profile to rules in the Board stage, and what the stage then says | 3.4, 2.4 | S |

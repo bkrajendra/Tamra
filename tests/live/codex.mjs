@@ -114,6 +114,8 @@ requires_openai_auth = true
   mkdirSync(join(project, '.codex'));
   writeFileSync(join(project, '.codex/config.toml'), own.replace('kicad-ai-mcp', 'brought'));
   writeFileSync(join(project, 'AGENTS.md'), 'Brought by the project.');
+  // Outside the project, with the name of a folder in it.
+  for (const folder of [project, join(work, 'other')]) mkdirSync(join(folder, 'library'), { recursive: true });
   // Codex looks for skills in all of these.
   for (const [folder, name] of [
     [join(project, '.agents/skills'), 'brought-agents'],
@@ -191,6 +193,10 @@ requires_openai_auth = true
         ['exec', 'await tools.mcp__tamra_kicad_ai_mcp__sch_apply_plan({})'],
         ['mcp__tamra-kicad-ai-mcp__sch_apply_plan', {}],
         ['exec_command', { cmd: 'cat /etc/hosts' }],
+        // Codex says of all these that they look in the project.
+        ['exec_command', { cmd: 'ls /' }],
+        ['exec_command', { cmd: `ls ${work}/other/library` }],
+        ['exec_command', { cmd: `cd ${work} && rg x` }],
       ]) {
         const asked = await turn(use(tool, input));
         assert.equal(asked.at(-1).type, 'approval-wanted', tool);
@@ -219,6 +225,7 @@ requires_openai_auth = true
       const sheet = join(project, 'mixer.kicad_sch');
       for (const [tool, input, ok] of [
         ['exec_command', { cmd: 'cat docs/notes.md' }, true],
+        ['exec_command', { cmd: 'ls docs' }, true],
         ['mcp__tamra-kicad-ai-mcp__sch_list_symbols', {}, true],
         ['apply_patch', patch(sheet), false],
       ]) {

@@ -522,12 +522,16 @@ fn command(params: &Value) -> Tool {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
+    // Only for reading a file does Codex tell where a `cd` before it leads.
+    let moves = text(params, "command")
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == "cd");
     let files = actions.iter().map(|action| match text(action, "type") {
-        "read" => action["path"].as_str().map(|path| cwd.join(path)),
-        "listFiles" | "search" => Some(cwd.join(action["path"].as_str().unwrap_or("."))),
+        "read" => Some(vec![cwd.join(action["path"].as_str()?)]),
+        "listFiles" | "search" if !moves => looks_in(cwd, text(action, "command")),
         _ => None,
     });
-    match files.collect::<Option<Vec<_>>>() {
+    match files.collect::<Option<Vec<_>>>().map(|files| files.concat()) {
         Some(files) if !files.is_empty() => Tool {
             kind: Kind::Read,
             name: "Shell".to_owned(),
@@ -536,6 +540,30 @@ fn command(params: &Value) -> Tool {
         },
         _ => as_shell(params),
     }
+}
+
+/// Where a command lists or searches, with everything in it that may be a place. Codex itself names
+/// only the last part of one place: `docs` for `/home/me/docs`, and nothing for `/`. `None` if that
+/// cannot be told for sure.
+fn looks_in(cwd: &Path, command: &str) -> Option<Vec<PathBuf>> {
+    let mut places = vec![cwd.to_owned()];
+    // The shell or the system could read more into these than is seen here.
+    if command.is_empty() || command.contains("..") || command.contains(['~', '$', '`', '\\']) {
+        return None;
+    }
+    let words = command.split(|c: char| c.is_whitespace() || "'\"=".contains(c));
+    for word in words.filter(|word| !word.is_empty()) {
+        // These run a program for each file.
+        let runs = word.starts_with("--pre") || word.starts_with("--exec") || word.starts_with("-exec");
+        if runs || ["-x", "-X", "-ok", "-okdir"].contains(&word) || word.get(1..2) == Some(":") {
+            return None;
+        }
+        let place = cwd.join(word);
+        if word.contains('/') || place.exists() {
+            places.push(place);
+        }
+    }
+    Some(places)
 }
 
 fn as_shell(params: &Value) -> Tool {
@@ -679,15 +707,53 @@ mod tests {
     fn a_command_reads_only_if_all_its_parts_do() {
         let read = json!({ "type": "read", "path": "a.md" });
         let of = |actions: Value| command(&json!({ "command": "x", "cwd": "/p", "commandActions": actions }));
-        let tool = of(json!([read, { "type": "search", "path": null }]));
+        let tool = of(json!([read, { "type": "search", "command": "rg x", "path": null }]));
         assert_eq!(
             (tool.kind, tool.files),
-            (Kind::Read, vec!["/p/a.md".into(), "/p/.".into()])
+            (Kind::Read, vec!["/p/a.md".into(), "/p".into()])
         );
         assert_eq!(of(json!([read, { "type": "unknown" }])).kind, Kind::Shell);
         assert_eq!(of(json!([{ "type": "read", "path": null }])).kind, Kind::Shell);
         assert_eq!(of(json!([])).kind, Kind::Shell);
         assert_eq!(of(Value::Null).kind, Kind::Shell);
+    }
+
+    /// The names are those that Codex 0.180.0 gave for these commands.
+    #[test]
+    fn a_command_that_lists_or_searches_names_all_its_places() {
+        let of = |whole: &str, part: &str, path: Value| {
+            let action = json!({ "type": "listFiles", "command": part, "path": path });
+            command(&json!({ "command": whole, "cwd": "/p", "commandActions": [action] }))
+        };
+        for (line, path, files) in [
+            ("ls", Value::Null, vec!["/p"]),
+            ("ls docs", json!("docs"), vec!["/p"]),
+            ("ls /", json!(""), vec!["/p", "/"]),
+            ("rg S /home/me/docs", json!("docs"), vec!["/p", "/home/me/docs"]),
+            ("ls docs /home/me/docs", json!("docs"), vec!["/p", "/home/me/docs"]),
+            (
+                "rg --file=/etc/hosts a/b",
+                json!("b"),
+                vec!["/p", "/etc/hosts", "/p/a/b"],
+            ),
+        ] {
+            let tool = of(line, line, path);
+            let files: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
+            assert_eq!((tool.kind, tool.files), (Kind::Read, files), "{line}");
+        }
+        for line in [
+            "ls ..",
+            "ls ~",
+            "rg S $HOME",
+            r"dir \\nas",
+            "dir C:",
+            "rg --pre x S",
+            "fd a -x x",
+            "find . -exec x",
+        ] {
+            assert_eq!(of(line, line, Value::Null).kind, Kind::Shell, "{line}");
+        }
+        assert_eq!(of("cd /home/me && ls", "ls", Value::Null).kind, Kind::Shell);
     }
 
     #[test]

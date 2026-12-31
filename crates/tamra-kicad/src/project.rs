@@ -32,7 +32,7 @@ pub enum OpenError {
     Snapshot(#[from] SnapshotError),
 }
 
-const LIBRARY_TABLES: [&str; 2] = ["sym-lib-table", "fp-lib-table"];
+pub(crate) const LIBRARY_TABLES: [&str; 2] = ["sym-lib-table", "fp-lib-table"];
 
 /// Where a project's files are.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl Project {
         }
     }
 
-    fn path(&self, extension: &str) -> PathBuf {
+    pub(crate) fn path(&self, extension: &str) -> PathBuf {
         self.dir.join(format!("{}.{extension}", self.name))
     }
 
@@ -116,7 +116,7 @@ impl Project {
             .unwrap_or_else(|| self.path("kicad_pro"))
     }
 
-    fn file(&self, extension: &str) -> Option<PathBuf> {
+    pub(crate) fn file(&self, extension: &str) -> Option<PathBuf> {
         Some(self.path(extension)).filter(|p| p.is_file())
     }
 
@@ -198,7 +198,7 @@ impl Project {
     }
 
     /// Every sheet file of the schematic. `unsaved` is the root sheet's content, if not the file's.
-    fn sheet_files(&self, root: &Path, unsaved: Option<&str>) -> Result<BTreeSet<PathBuf>, String> {
+    pub(crate) fn sheet_files(&self, root: &Path, unsaved: Option<&str>) -> Result<BTreeSet<PathBuf>, String> {
         let below = |sheet: &Path| -> Result<Vec<PathBuf>, String> {
             let project = hierarchy::load(sheet).map_err(|e| e.to_string())?;
             Ok(project.files.into_values().map(|(path, _)| path).collect())
