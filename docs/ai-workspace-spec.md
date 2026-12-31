@@ -274,6 +274,7 @@ An ended conversation can be resumed if the provider can.
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
 | `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one, and the reason if there is no way back |
 | `changed` | The turn changed files of the design: their names, the entry in the project's history, and what going back would not bring back. It comes before `turn-finished` |
+| `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
 | `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
@@ -316,7 +317,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 ### 10.1 Who writes to a project
 
-- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file.
+- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file. After a click by the user it also changes the page settings, and puts the files of the design back to what they were before a turn.
 - **The agent's tools** make every later change, under the access level that the user chose.
 - **The viewer** stays read-only: opening, drawing and checking a project changes nothing in it.
 

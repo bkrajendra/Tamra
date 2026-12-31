@@ -94,6 +94,31 @@ try {
     const { files, gaps } = rest.find(is('changed')).data;
     assert.deepEqual([files, gaps], [['docs/decisions.md'], []]);
     at = last(rest);
+
+    const paper = join(project, 'docs/decisions.md');
+    const back = (entry, agreed = {}) => app.ask('POST', `agent/history/${entry}/back`, agreed);
+    const entries = async () => (await app.ask('GET', 'agent/history')).body;
+    const [turn] = await entries();
+    assert.deepEqual([turn.files, turn.active, turn.takesBack], [['docs/decisions.md'], true, []]);
+    writeFileSync(paper, 'by the user');
+    const refused = await back(turn.id);
+    assert.deepEqual([refused.status, refused.body.code], [409, 'changed-since']);
+    writeFileSync(paper, 'written');
+    assert.equal((await back(turn.id)).status, 204);
+    assert.equal(existsSync(paper), false);
+    const [undone, redo] = await entries();
+    assert.deepEqual([undone.active, redo.active, redo.takesBack], [false, true, [turn.id]]);
+    assert.equal((await back(turn.id)).body.code, 'not-found');
+    // The agent is told, and the user sees only their own words.
+    await prompt(app, id, 'hello');
+    const told = await follow(app, id, at, is('turn-finished'));
+    assert.deepEqual(told.find(is('went-back')).data, { turns: 1, again: false });
+    assert.equal(told.find(is('prompt')).data.text, 'hello');
+    assert.match(texts(told), /hasundone.*hello/);
+    assert.equal((await back(redo.id)).status, 204);
+    assert.equal(readFileSync(paper, 'utf8'), 'written');
+    assert.deepEqual((await entries()).map((e) => e.active), [true]);
+    at = last(await follow(app, id, last(told), is('went-back')));
     rmSync(join(project, 'docs'), { recursive: true });
   });
 

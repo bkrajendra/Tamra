@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Keeps what the open project held before and after each turn, outside of the project.
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use tamra_core::history::{Entry, History, Limits};
+use serde::Serialize;
+use tamra_core::back::{active, differing, BackError, Recovered, Went};
+use tamra_core::history::{Entry, History, Limits, Seen};
 use tamra_core::Snapshot;
+use tamra_kicad::{Project, Unsaved};
 
 use crate::render::{short_hash, State};
 
@@ -27,13 +31,7 @@ pub struct Past {
 impl Past {
     /// `kept` is the folder that Tamra keeps files for itself in.
     pub fn new(state: Arc<State>, kept: Option<&Path>) -> Self {
-        let project = state.project();
-        let id = short_hash(&[
-            project.dir.as_os_str().as_encoded_bytes(),
-            b"\0",
-            project.name.as_bytes(),
-        ]);
-        let history = kept.map(|dir| Arc::new(History::new(dir.join("history").join(id), Limits::default())));
+        let history = history_of(state.project(), kept).map(Arc::new);
         Self { state, history }
     }
 
@@ -41,16 +39,16 @@ impl Past {
     /// turn, if there is one already. `more` is what the design tools do not tell.
     pub async fn begin(&self, conversation: &str, again: Option<u64>, more: Vec<String>) -> Result<u64, String> {
         let conversation = conversation.to_owned();
-        self.with_snapshot(more, move |history, snapshot, gaps| match again {
-            Some(id) => history.begin_again(id, snapshot, gaps).map(|()| id),
-            None => history.begin(&conversation, snapshot, gaps),
+        self.with_seen(more, move |history, seen| match again {
+            Some(id) => history.begin_again(id, seen).map(|()| id),
+            None => history.begin(&conversation, seen),
         })
         .await
     }
 
     /// Notes the project as it is after the turn. `None` if nothing is different.
     pub async fn finish(&self, id: u64, more: Vec<String>) -> Result<Option<Entry>, String> {
-        self.with_snapshot(more, move |history, snapshot, gaps| history.finish(id, snapshot, gaps))
+        self.with_seen(more, move |history, seen| history.finish(id, seen))
             .await
     }
 
@@ -62,36 +60,106 @@ impl Past {
         }
     }
 
-    async fn with_snapshot<T: Send + 'static>(
+    async fn with_seen<T: Send + 'static>(
         &self,
         more: Vec<String>,
-        work: impl FnOnce(&History, &Snapshot, Vec<String>) -> std::io::Result<T> + Send + 'static,
+        work: impl FnOnce(&History, &Seen) -> io::Result<T> + Send + 'static,
     ) -> Result<T, String> {
-        let history = self
-            .history
-            .clone()
-            .ok_or("There is no folder in which Tamra could keep it.")?;
+        let history = self.history.clone().ok_or(NOWHERE)?;
         let project = self.state.project().clone();
-        let (unsaved, mut gaps) = self.state.unsaved();
-        gaps.extend(more);
+        let (unsaved, gaps) = self.state.unsaved();
         let working = tokio::task::spawn_blocking(move || {
-            let kept = project.kept_files(&unsaved, PAPERS);
-            gaps.extend(kept.gaps);
-            let snapshot = Snapshot::capture(&kept.files).map_err(|e| e.to_string())?;
-            work(&history, &snapshot, gaps).map_err(|e| e.to_string())
+            let mut seen = look(&project, &unsaved)?;
+            seen.gaps.extend(gaps.into_iter().chain(more));
+            work(&history, &seen)
         });
-        working.await.unwrap_or_else(|e| Err(e.to_string()))
+        let worked = working.await.map_err(|e| e.to_string())?;
+        worked.map_err(|e| e.to_string())
     }
+
+    /// Puts the files back to what they were before an entry. Nothing may work on the project.
+    pub async fn go_back(&self, id: u64, anyway: bool) -> Result<Went, BackError> {
+        let history = self.history.clone().ok_or(BackError::Gone)?;
+        let project = self.state.project().clone();
+        let working = tokio::task::spawn_blocking(move || {
+            let look = || look(&project, &Unsaved::default());
+            history.go_back(id, &project.dir, &look, anyway)
+        });
+        working.await.unwrap_or_else(|e| Err(io::Error::other(e).into()))
+    }
+
+    /// Finishes a way back that a crash cut short. Has to come before the project is read. Blocks.
+    pub fn recover(project: &Project, kept: Option<&Path>) -> Option<Recovered> {
+        let history = history_of(project, kept)?;
+        let recovered = history.recover(&project.dir, &|| look(project, &Unsaved::default()));
+        recovered.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not finish going back");
+            None
+        })
+    }
+
+    /// What there is to go back to, the oldest first.
+    pub async fn entries(&self) -> Vec<EntryView> {
+        let Some(history) = self.history.clone() else {
+            return vec![];
+        };
+        let reading = tokio::task::spawn_blocking(move || {
+            let entries = history.entries();
+            let active = active(&entries);
+            let view = |entry: Entry| EntryView {
+                active: active.contains(&entry.id),
+                files: changed_files(&entry),
+                id: entry.id,
+                at: entry.at,
+                conversation: entry.conversation,
+                takes_back: entry.takes_back,
+            };
+            entries.into_iter().map(view).collect()
+        });
+        reading.await.unwrap_or_default()
+    }
+}
+
+const NOWHERE: &str = "There is no folder in which Tamra could keep it.";
+
+/// An entry of the project's history, for a page.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryView {
+    id: u64,
+    at: u64,
+    conversation: String,
+    files: Vec<String>,
+    /// It was not taken back.
+    active: bool,
+    /// Not empty if the user went back with it. Going back to before it is "redo".
+    takes_back: Vec<u64>,
+}
+
+fn history_of(project: &Project, kept: Option<&Path>) -> Option<History> {
+    let id = short_hash(&[
+        project.dir.as_os_str().as_encoded_bytes(),
+        b"\0",
+        project.name.as_bytes(),
+    ]);
+    kept.map(|dir| History::new(dir.join("history").join(id), Limits::default()))
+}
+
+fn look(project: &Project, unsaved: &Unsaved) -> io::Result<Seen> {
+    let kept = project.kept_files(unsaved, PAPERS);
+    Ok(Seen {
+        snapshot: Snapshot::capture(&kept.files).map_err(io::Error::other)?,
+        gaps: kept.gaps,
+        others: kept.others,
+    })
 }
 
 /// The files that differ between the two states of an entry.
 pub fn changed_files(entry: &Entry) -> Vec<String> {
-    let (before, after) = (&entry.before.files, entry.after.as_ref().map(|s| &s.files));
-    let mut names: Vec<_> = before.keys().chain(after.into_iter().flat_map(|f| f.keys())).collect();
-    names.sort();
-    names.dedup();
-    let differs = |name: &&String| before.get(*name) != after.and_then(|f| f.get(*name));
-    names.into_iter().filter(differs).cloned().collect()
+    entry
+        .after
+        .as_ref()
+        .map_or_else(Vec::new, |after| differing(&entry.before, after))
 }
 
 #[cfg(test)]

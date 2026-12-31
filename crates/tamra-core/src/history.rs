@@ -15,6 +15,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{hex, Snapshot};
 
+/// A way back that is being taken.
+pub(crate) const PENDING: &str = "pending.json";
+
 /// What is kept of a project. The oldest goes first, and the newest entry always stays.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -39,9 +42,22 @@ pub struct State {
     /// What belongs to the design and could not be kept, in words for the user.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gaps: Vec<String>,
+    /// Files that were there and no part of the design. Going back leaves them alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<String>,
 }
 
-/// A turn that changed the project, or that may have.
+/// A project as it was just found.
+#[derive(Debug)]
+pub struct Seen {
+    pub snapshot: Snapshot,
+    /// See [`State::gaps`].
+    pub gaps: Vec<String>,
+    /// See [`State::others`].
+    pub others: Vec<PathBuf>,
+}
+
+/// A turn that changed the project, or that may have, or a way back that the user took.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub id: u64,
@@ -51,12 +67,15 @@ pub struct Entry {
     pub before: State,
     /// Missing while the turn runs, and when Tamra ended during it.
     pub after: Option<State>,
+    /// The entries that this one took back. A turn has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes_back: Vec<u64>,
 }
 
 /// What is kept of one project. Several Tamras can use it at the same time. All of it blocks.
 #[derive(Debug)]
 pub struct History {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     limits: Limits,
 }
 
@@ -67,27 +86,31 @@ impl History {
     }
 
     /// Keeps the state before a turn. What it returns names the entry.
-    pub fn begin(&self, conversation: &str, before: &Snapshot, gaps: Vec<String>) -> io::Result<u64> {
+    pub fn begin(&self, conversation: &str, before: &Seen) -> io::Result<u64> {
         let _alone = self.lock()?;
-        let before = self.keep(before, gaps)?;
-        // Also counts an entry that cannot be read, so that it is not replaced.
-        let id = self.ids()?.into_iter().max().unwrap_or(0) + 1;
+        let entry = self.next(conversation.to_owned(), self.keep(before)?)?;
+        self.write(&entry)?;
+        Ok(entry.id)
+    }
+
+    pub(crate) fn next(&self, conversation: String, before: State) -> io::Result<Entry> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        self.write(&Entry {
-            id,
+        Ok(Entry {
+            // Also counts an entry that cannot be read, so that it is not replaced.
+            id: self.ids()?.into_iter().max().unwrap_or(0) + 1,
             at: now.as_millis() as u64,
-            conversation: conversation.to_owned(),
+            conversation,
             before,
             after: None,
-        })?;
-        Ok(id)
+            takes_back: vec![],
+        })
     }
 
     /// Replaces the state before a turn that has changed nothing so far.
-    pub fn begin_again(&self, id: u64, before: &Snapshot, gaps: Vec<String>) -> io::Result<()> {
+    pub fn begin_again(&self, id: u64, before: &Seen) -> io::Result<()> {
         let _alone = self.lock()?;
         let mut entry = self.read(id)?;
-        entry.before = self.keep(before, gaps)?;
+        entry.before = self.keep(before)?;
         self.write(&entry)
     }
 
@@ -100,10 +123,10 @@ impl History {
 
     /// Keeps the state after the turn, and lets go of what is over the limits. `None` if the turn
     /// changed nothing, and then there is no entry any more.
-    pub fn finish(&self, id: u64, after: &Snapshot, gaps: Vec<String>) -> io::Result<Option<Entry>> {
+    pub fn finish(&self, id: u64, after: &Seen) -> io::Result<Option<Entry>> {
         let _alone = self.lock()?;
         let mut entry = self.read(id)?;
-        let after = self.keep(after, gaps)?;
+        let after = self.keep(after)?;
         let same = after.files == entry.before.files;
         if same {
             fs::remove_file(self.entry(id))?;
@@ -142,6 +165,7 @@ impl History {
             return Ok(());
         }
         let _alone = self.lock()?;
+        let _ = fs::remove_file(self.dir.join(PENDING));
         for name in ["entries", "objects"] {
             match fs::remove_dir_all(self.dir.join(name)) {
                 Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
@@ -152,14 +176,15 @@ impl History {
     }
 
     /// Waits for other Tamras, and for other threads of this one. Ends when the answer is dropped.
-    fn lock(&self) -> io::Result<File> {
+    pub(crate) fn lock(&self) -> io::Result<File> {
         private_dir(&self.dir)?;
         let file = File::create(self.dir.join("lock"))?;
         file.lock()?;
         Ok(file)
     }
 
-    fn keep(&self, snapshot: &Snapshot, gaps: Vec<String>) -> io::Result<State> {
+    pub(crate) fn keep(&self, seen: &Seen) -> io::Result<State> {
+        let snapshot = &seen.snapshot;
         let mut files = BTreeMap::new();
         for (path, hash) in snapshot.files() {
             let hash = hex(hash);
@@ -172,22 +197,28 @@ impl History {
             }
             files.insert(name_of(path)?, hash);
         }
-        Ok(State { files, gaps })
+        // One whose name cannot be kept is no file of an entry either.
+        let others = seen.others.iter().filter_map(|path| name_of(path).ok()).collect();
+        Ok(State {
+            files,
+            gaps: seen.gaps.clone(),
+            others,
+        })
     }
 
-    fn entry(&self, id: u64) -> PathBuf {
+    pub(crate) fn entry(&self, id: u64) -> PathBuf {
         self.dir.join("entries").join(format!("{id}.json"))
     }
 
-    fn read(&self, id: u64) -> io::Result<Entry> {
+    pub(crate) fn read(&self, id: u64) -> io::Result<Entry> {
         Ok(serde_json::from_slice(&fs::read(self.entry(id))?)?)
     }
 
-    fn write(&self, entry: &Entry) -> io::Result<()> {
+    pub(crate) fn write(&self, entry: &Entry) -> io::Result<()> {
         put(&self.entry(entry.id), &serde_json::to_vec_pretty(entry)?)
     }
 
-    fn object(&self, hash: &str) -> io::Result<PathBuf> {
+    pub(crate) fn object(&self, hash: &str) -> io::Result<PathBuf> {
         // It can come from a file that something else has written.
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(broken("this is not the name of a kept file"));
@@ -213,7 +244,7 @@ impl History {
         Ok(found)
     }
 
-    fn tidy(&self) -> io::Result<()> {
+    pub(crate) fn tidy(&self) -> io::Result<()> {
         let mut ids = self.ids()?;
         ids.sort_unstable_by(|a, b| b.cmp(a));
         let sizes = self.objects()?;
@@ -244,7 +275,7 @@ impl History {
     }
 }
 
-fn broken(why: &str) -> io::Error {
+pub(crate) fn broken(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }
 
@@ -269,7 +300,7 @@ fn names_in(dir: &Path) -> io::Result<Vec<String>> {
 }
 
 /// Writes a file whole or not at all, and waits until the disk has it.
-fn put(target: &Path, content: &[u8]) -> io::Result<()> {
+pub(crate) fn put(target: &Path, content: &[u8]) -> io::Result<()> {
     let dir = target.parent().unwrap_or(Path::new("."));
     private_dir(dir)?;
     let mut new = tempfile::NamedTempFile::new_in(dir)?;
@@ -290,17 +321,21 @@ fn private_dir(dir: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::SourceFile;
 
-    fn snapshot(files: &[(&str, &str)]) -> Snapshot {
+    fn seen(files: &[(&str, &str)]) -> Seen {
         let source = |(name, text): &(&str, &str)| SourceFile {
             path: PathBuf::from("not read"),
             relative: name.split('/').collect(),
             content: Some((*text).into()),
         };
-        Snapshot::capture(&files.iter().map(source).collect::<Vec<_>>()).unwrap()
+        Seen {
+            snapshot: Snapshot::capture(&files.iter().map(source).collect::<Vec<_>>()).unwrap(),
+            gaps: vec![],
+            others: vec![],
+        }
     }
 
     fn history(entries: usize, bytes: u64) -> (tempfile::TempDir, History) {
@@ -310,18 +345,19 @@ mod tests {
     }
 
     fn turn(history: &History, before: &str, after: &str) -> Option<Entry> {
-        let id = history.begin("c", &snapshot(&[("a", before)]), vec![]).unwrap();
-        history.finish(id, &snapshot(&[("a", after)]), vec![]).unwrap()
+        let id = history.begin("c", &seen(&[("a", before)])).unwrap();
+        history.finish(id, &seen(&[("a", after)])).unwrap()
     }
 
     #[test]
     fn gives_back_what_the_files_held() {
         let (_dir, history) = history(50, 1000);
-        let before = snapshot(&[("a.kicad_sch", "one"), ("sheets/b.kicad_sch", "same")]);
-        let id = history.begin("c", &before, vec!["a gap".into()]).unwrap();
+        let mut before = seen(&[("a.kicad_sch", "one"), ("sheets/b.kicad_sch", "same")]);
+        before.gaps = vec!["a gap".into()];
+        let id = history.begin("c", &before).unwrap();
         assert_eq!(history.entries()[0].after, None);
-        let after = snapshot(&[("a.kicad_sch", "two"), ("sheets/b.kicad_sch", "same")]);
-        let entry = history.finish(id, &after, vec![]).unwrap().unwrap();
+        let after = seen(&[("a.kicad_sch", "two"), ("sheets/b.kicad_sch", "same")]);
+        let entry = history.finish(id, &after).unwrap().unwrap();
         assert_eq!(history.entries(), std::slice::from_ref(&entry));
         assert_eq!(entry.before.gaps, ["a gap"]);
         let text = |state: &State, name: &str| history.content(&state.files[name]).unwrap();
@@ -341,8 +377,8 @@ mod tests {
     #[test]
     fn a_turn_can_begin_again_or_be_forgotten() {
         let (_dir, history) = history(50, 1000);
-        let id = history.begin("c", &snapshot(&[("a", "old")]), vec![]).unwrap();
-        history.begin_again(id, &snapshot(&[("a", "new")]), vec![]).unwrap();
+        let id = history.begin("c", &seen(&[("a", "old")])).unwrap();
+        history.begin_again(id, &seen(&[("a", "new")])).unwrap();
         let before = history.entries().remove(0).before;
         assert_eq!(history.content(&before.files["a"]).unwrap(), b"new");
         history.forget(id).unwrap();

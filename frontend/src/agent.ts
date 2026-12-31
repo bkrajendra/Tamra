@@ -96,6 +96,7 @@ export type AgentEvent =
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
   | { type: 'usage'; data: Usage }
+  | { type: 'went-back'; data: { turns: number; again: boolean } }
   | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
@@ -177,6 +178,11 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
       return note(event.data.reason ?? 'This did not work.', true);
+    case 'went-back': {
+      const { turns, again } = event.data;
+      const what = turns === 1 ? 'the last change' : `the last ${turns} changes`;
+      return note(again ? `You brought back ${what}.` : `You undid ${what}.`);
+    }
     case 'notice':
       return note(event.data.text);
     case 'changed':

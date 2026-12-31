@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex as Shared};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tamra_core::back::Went;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -62,7 +63,7 @@ pub struct Refusal {
     pub error: String,
 }
 
-fn refuse<T>(code: &'static str, error: impl Into<String>) -> Result<T, Refusal> {
+pub fn refuse<T>(code: &'static str, error: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal {
         code,
         error: error.into(),
@@ -393,13 +394,14 @@ impl Manager {
             keep: None,
             _hold: hold,
         };
+        let text = with_note(&work.log.went_back(), &prompt.text);
         // Before the answer, so that the next request already finds the turn.
         work.begin(&prompt, State::Starting);
         *live = Some(Live {
             id: id.to_owned(),
             access,
             orders,
-            work: tokio::spawn(work.run(provider, prompt.text, inbox)),
+            work: tokio::spawn(work.run(provider, text, inbox)),
         });
         Ok(())
     }
@@ -473,6 +475,19 @@ impl Manager {
         }
         let deleted = self.store.delete(id);
         deleted.or_else(|e| refuse("start-failed", format!("The conversation could not be deleted: {e}")))
+    }
+
+    /// Notes in the conversations that the user went back. Their agents read it with the next prompt.
+    pub fn went_back(&self, went: &Went) {
+        for id in &went.conversations {
+            // One that was deleted meanwhile needs no note.
+            if self.store.get(id).is_some() {
+                self.store.log(id).add(Event::WentBack {
+                    turns: went.turns,
+                    again: went.again,
+                });
+            }
+        }
     }
 
     /// Ends the program, if one runs. Afterwards nothing works on the project.
@@ -761,7 +776,8 @@ impl Work {
         match event {
             Event::Ended { reason } => return Next::End(reason),
             // The manager's own.
-            Event::Prompt { .. } | Event::ApprovalSettled { .. } | Event::Changed { .. } => {}
+            Event::Prompt { .. } | Event::ApprovalSettled { .. } => {}
+            Event::Changed { .. } | Event::WentBack { .. } => {}
             Event::Started { ref native, .. } => {
                 if self.conversation.native.as_ref() != Some(native) {
                     self.conversation.native = Some(native.clone());
@@ -948,6 +964,23 @@ impl Work {
         let answer = Answer::Deny("The user did not answer in time.".to_owned());
         self.answered(request, answer, By::Timeout, commands, None).await
     }
+}
+
+/// The agent remembers a design that is not there any more, so it is told before what the user says.
+fn with_note(went: &[(usize, bool)], text: &str) -> String {
+    let Some((turns, again)) = went.last() else {
+        return text.to_owned();
+    };
+    let count = match turns {
+        1 => "the last turn that changed the project".to_owned(),
+        n => format!("the last {n} turns that changed the project"),
+    };
+    let what = if *again {
+        format!("The user had undone {count}, and has brought the changes back.")
+    } else {
+        format!("The user has undone {count}. The files are as they were before.")
+    };
+    format!("[Note from Tamra: {what} Read the files again before you go on.]\n\n{text}")
 }
 
 pub fn not_saved(files: &[String]) -> String {

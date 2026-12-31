@@ -24,7 +24,7 @@ use tokio::sync::mpsc;
 
 pub use api::routes;
 pub use design::{is_inside, KICAD};
-pub use manager::{not_saved, Manager, Status, Use};
+pub use manager::{not_saved, refuse, Manager, Refusal, Status, Use};
 pub use past::Past;
 pub use policy::PARTS;
 #[cfg(debug_assertions)]
@@ -220,6 +220,13 @@ pub enum Event {
         files: Vec<String>,
         /// What going back would not bring back.
         gaps: Vec<String>,
+    },
+    /// The user went back to before turns of this conversation, or took that back. The manager adds
+    /// it.
+    WentBack {
+        turns: usize,
+        /// The turns came back.
+        again: bool,
     },
     TurnFinished {
         result: Finish,
