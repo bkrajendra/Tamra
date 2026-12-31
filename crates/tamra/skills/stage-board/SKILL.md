@@ -13,7 +13,7 @@ Each step is a plan of its own.
 
 1. **Bring the parts over** with `pcb_update_from_schematic_plan`.
 2. **The size.** Work it out from the area of the parts, the connectors at the edges, the mounting holes and room for the tracks, within any limit in the brief. Tell the user the width and height in the units they chose, in a sentence why, and what a smaller or larger board would change. Then stop and ask whether it fits or should change. Do not plan the outline before the answer.
-3. **Outline, mounting holes, stackup and rules.** Set the limits of the manufacturer in the brief with `pcb_rules_plan` before anything is routed. Take them from the manufacturer's own page and name it. Say what each group of nets needs with `pcb_intent_plan`: current, impedance, pairs.
+3. **Outline, mounting holes, stackup and rules.** Set the limits of the fab with `pcb_rules_plan` before anything is routed. If Tamra gave you the arguments for the chosen fab, use exactly those. Otherwise take the limits from the fab's own page and name it. Say what each group of nets needs with `pcb_intent_plan`: current, impedance, pairs.
 4. **Placement.** First what the case and the cables fix: connectors, buttons, displays, holes, antennas. Then the main parts, turned so that their connections cross as little as possible. Then each decoupling capacitor at its pin. Then the rest near what it belongs to. Look at it with `pcb_render`.
 5. **Critical nets by hand:** the loops of switching regulators, supplies, crystals, USB and other pairs, antenna feeds. Lock them.
 6. **The rest** with `pcb_autoroute_plan` if Freerouting is there, else with `pcb_route_plan`.

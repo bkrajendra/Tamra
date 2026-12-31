@@ -277,6 +277,9 @@ impl Host {
     pub async fn offer(&self, open: &Open, message: String, wanted: Wanted) -> Offer {
         let project = open.state.view();
         let stage = wanted.stage.or_else(|| open.flow.now(&project));
+        // Where the message asks for it already, it need not be told twice.
+        let rules = (stage == Some(flow::Id::Board)).then(|| open.flow.rules_to_set(&project));
+        let rules = rules.flatten().filter(|rules| !message.contains(rules.trim_end()));
         let has_board = project.board.status != Status::Absent;
         let copper = project.board.items.iter().filter(|layer| layer.copper).count() as u32;
         let facts = Facts {
@@ -303,6 +306,7 @@ impl Host {
                 choice,
                 stage,
                 attached: wanted.attached,
+                rules,
             }
         };
         // A fault in here must not keep the user from asking.

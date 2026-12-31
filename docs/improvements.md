@@ -223,7 +223,7 @@ The first profiles are JLCPCB with 2 and 4 layers, from its [capabilities page](
 
 ### 7.2 Into the design
 
-The user picks the fab in "New project" or "Project settings". At the start of the Board stage the assistant turns the profile into a `pcb_rules_plan`, which the user approves like any other change. From then on KiCad's own DRC checks the limits.
+The user picks the fab in "New project" or "Project settings". In the Board stage Tamra hands the assistant the arguments of a `pcb_rules_plan`, which the user approves like any other change. From then on KiCad's own DRC checks the limits.
 
 The Board stage says whose limits DRC used: those of the fab, with the date they were checked, or the project's own. If the rules in the project are looser than the profile, it says which, and does not turn green until they are changed. It also names the limits that DRC cannot check, and those that the fab's page leaves open as not confirmed.
 

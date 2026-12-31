@@ -53,7 +53,7 @@ export function SkillsLine({ offered, leftOut, read, text }: Extract<Item, { kin
     <details className="tool-line">
       <summary>
         <BookOpen size={14} aria-hidden="true" />
-        <span>Skills: {counts.filter(Boolean).join(', ')}</span>
+        <span>{offered.length > 0 ? `Skills: ${counts.filter(Boolean).join(', ')}` : 'The fab’s limits for the board'}</span>
       </summary>
       <ul className="skills">
         {offered.map((skill) => (

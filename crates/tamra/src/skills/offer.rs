@@ -30,6 +30,8 @@ pub struct Offer {
     pub stage: Option<flow::Id>,
     /// What the user added by hand.
     pub attached: Vec<Id>,
+    /// How to set the board's rules for the chosen fab, where they allow more than it can make.
+    pub rules: Option<String>,
 }
 
 /// What a conversation has been told about skills, kept with it.
@@ -95,7 +97,12 @@ impl Offer {
     pub fn attach(&self, told: &mut Told) -> Option<Attached> {
         let copies = self.found.skills.iter().filter_map(|skill| skill.copy.clone());
         told.copies.extend(copies);
-        let (text, handed) = texts::attachment(&self.found, &self.choice, self.stage, told.handed.as_ref())?;
+        let rules = self.rules.as_deref();
+        if let (None, Some(handed)) = (rules, &mut told.handed) {
+            // They are set. If somebody loosens them, it has to be said again.
+            handed.rules = None;
+        }
+        let (text, handed) = texts::attachment(&self.found, &self.choice, self.stage, rules, told.handed.as_ref())?;
         told.handed = Some(handed);
         let offered = self.choice.offered.iter().filter_map(|entry| {
             let skill = self.found.get(&entry.id)?;

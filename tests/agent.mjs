@@ -141,6 +141,23 @@ try {
     assert.equal(data.text, preview.attached.text, 'what was shown is what is sent');
     assert.equal((await choose(chosen)).attached, null, 'nothing is new');
 
+    const rules = async (stage, text = 'x') => {
+      const { attached } = (await change('choose', { text, conversation: styling, skills: { ...chosen, stage } })).body;
+      return /about something else\.\n\n([^]*)/.exec(attached?.text)?.[1];
+    };
+    // Tamra sees the project's files a moment later.
+    const untilRules = async (there) => {
+      for (let i = 0; Boolean(await rules('board')) !== there; i++, await pause(100)) assert.ok(i < 100, 'nothing changed');
+    };
+    assert.equal((await app.ask('POST', 'fab', { id: 'pcb-power-2-layer' })).status, 204);
+    await untilRules(true);
+    const request = await rules('board');
+    assert.match(request, /"clearance_mm": 0.15/);
+    assert.equal(await rules('files'), undefined, 'only the Board stage sets rules');
+    assert.equal(await rules('board', `${request}\nThen run DRC.`), undefined, 'the message says it already');
+    assert.equal((await app.ask('POST', 'fab', { id: null })).status, 204);
+    await untilRules(false);
+
     writeFileSync(join(own, 'SKILL.md'), body('Ground points up.'));
     assert.equal((await style()).state, 'waiting', 'the text has changed');
     const given = (await app.ask('GET', `skills/copies/${digest}`)).body;
