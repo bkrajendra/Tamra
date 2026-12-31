@@ -87,7 +87,7 @@ Results so far:
 | Task | What | After | Size |
 | --- | --- | --- | --- |
 | 3.1 | tools: `save` and `check` in both apply tools, with new findings only | 0 | M |
-| 3.2 | Claude Code: allow `ToolSearch`, in Tamra. Needs nothing else, so it can come early. tools: shorter descriptions or groups only if Codex turns out to need them | 0.2 | S |
+| 3.2 | Claude Code: allow `ToolSearch`, in Tamra. tools: `--tools <groups>` serves only the named groups (`schematic`, `board`, `library`, or `review` alone, which only reads) and refuses the rest. Shorter descriptions only if Codex turns out to need them | 0.2 | S |
 | 3.3 | Tamra uses both, and the approval card names them | 3.1, 3.2 | S |
 | 3.4 | Fab profiles: format, JLCPCB with 2 and 4 layers, one Indian fab, choice in "New project" and "Project settings" | 0 | M |
 | 3.5 | Profile to rules in the Board stage, and what the stage then says | 3.4, 2.4 | S |
