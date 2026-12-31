@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use super::{Access, Event, Finish};
 use crate::bridge::{create_private_dir, state_dir};
 use crate::json;
+use crate::skills::offer::Told;
 
 /// How much is kept of one conversation. The oldest events go first.
 const LOG_LIMIT: usize = 8 * 1024 * 1024;
@@ -35,6 +36,8 @@ pub struct Conversation {
     /// In milliseconds since 1970, as is `used`.
     pub created: u64,
     pub used: u64,
+    #[serde(default, skip_serializing_if = "Told::is_empty")]
+    pub skills: Told,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -107,18 +110,21 @@ impl Store {
 
     /// Those of a project, the last used first.
     pub fn list(&self, project: &Path) -> Vec<Conversation> {
+        let mut found: Vec<_> = self.all().filter(|c| c.dir == project).collect();
+        found.sort_by_key(|c| std::cmp::Reverse(c.used));
+        found
+    }
+
+    /// The conversations of all projects. Blocks.
+    pub fn all(&self) -> impl Iterator<Item = Conversation> {
         let files = self.dir.as_ref().and_then(|dir| std::fs::read_dir(dir).ok());
-        let mut found: Vec<Conversation> = files
+        files
             .into_iter()
             .flatten()
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| path.extension().is_some_and(|e| e == "json"))
             .filter_map(|path| json::read(&path))
-            .filter(|c: &Conversation| c.dir == project)
-            .collect();
-        found.sort_by_key(|c| std::cmp::Reverse(c.used));
-        found
     }
 
     pub fn delete(&self, id: &str) -> std::io::Result<()> {
@@ -466,6 +472,7 @@ mod tests {
             model: None,
             created: 1,
             used,
+            skills: Told::default(),
         };
         for c in [of("a1", "/p", 1), of("a2", "/p", 3), of("a3", "/q", 2)] {
             store.put(&c).unwrap();

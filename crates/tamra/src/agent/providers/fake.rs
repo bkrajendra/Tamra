@@ -135,6 +135,8 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
         account: None,
     });
     let mut turn = 0;
+    // The file of the first skill that it was told of last.
+    let mut skill = String::new();
     while let Ok(order) = orders.recv() {
         if let Some(chosen) = order["model"].as_str() {
             model = Some(chosen.to_owned());
@@ -143,6 +145,13 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
         let Some(prompt) = order["prompt"].as_str() else {
             continue;
         };
+        let (skills, prompt) = match prompt.split_once("\n\n") {
+            Some((skills, prompt)) if skills.starts_with("[Tamra]") => (skills, prompt),
+            _ => ("", prompt),
+        };
+        if let Some((_, file)) = skills.lines().nth(1).and_then(|line| line.split_once(": ")) {
+            skill = file.to_owned();
+        }
         turn += 1;
         let message = format!("m{turn}");
         let text = |text: &str| {
@@ -158,6 +167,12 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
                 "write" => ask(&orders, Kind::Write, "Write", "agent.txt"),
                 "note" => ask(&orders, Kind::Write, "Write", "docs/decisions.md"),
                 "design" => ask(&orders, Kind::Write, "Write", "a.kicad_sch"),
+                "skill" => read(&orders, &skill),
+                // Beside the copies of the skills.
+                "beside" => {
+                    let store = Path::new(&skill).ancestors().nth(2).unwrap_or(Path::new(""));
+                    read(&orders, &store.join("other/SKILL.md").to_string_lossy())
+                }
                 "list" => use_kicad(&orders, "sch_list_symbols", json!({}), json!({})),
                 // Its KiCad holds the design in memory, as the real one of kicad-ai-mcp does.
                 "open" => {
@@ -260,6 +275,18 @@ fn ask(orders: &threads::Receiver<Value>, kind: Kind, name: &str, file: &str) ->
         }
         std::fs::write(file, "written").unwrap();
         "done".to_owned()
+    })
+}
+
+fn read(orders: &threads::Receiver<Value>, file: &str) -> bool {
+    let tool = Tool {
+        kind: Kind::Read,
+        name: "Read".to_owned(),
+        files: vec![file.into()],
+        input: json!({ "file_path": file }),
+    };
+    use_tool(orders, tool, || {
+        std::fs::read_to_string(file).unwrap_or_else(|e| e.to_string())
     })
 }
 

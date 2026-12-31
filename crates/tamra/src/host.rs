@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tamra_core::back::{BackError, Recovered};
-use tamra_core::model::ProjectView;
+use tamra_core::model::{ProjectView, Status};
 use tamra_kicad::pages;
 use tamra_kicad::starter::Starter;
 use tamra_kicad::Project;
@@ -22,6 +22,10 @@ use crate::folders::shown;
 use crate::recent::Recent;
 use crate::render::{self, State};
 use crate::settings::{Kept, Settings};
+use crate::skills::offer::Offer;
+use crate::skills::registry::{Choices, Registry};
+use crate::skills::resolver::{choose, Facts, Input};
+use crate::skills::roles;
 use crate::tools::{Tools, ToolsView};
 use crate::update::{self, Updates};
 use crate::watch::Watcher;
@@ -37,6 +41,7 @@ pub struct Host {
     updates: Updates,
     current: watch::Sender<Option<Arc<Open>>>,
     agents: Manager,
+    skills: Arc<Registry>,
     /// How many pages follow what is open, and one more while an agent works.
     uses: watch::Sender<usize>,
     quit: Notify,
@@ -129,6 +134,7 @@ impl Host {
         settings: Kept,
         updates: Updates,
         agents: agent::Store,
+        skills: Registry,
     ) -> Self {
         tools.choose_kicad(settings.now().kicad_cli);
         let uses = watch::Sender::new(0);
@@ -140,6 +146,7 @@ impl Host {
             updates,
             current: watch::Sender::new(None),
             agents: Manager::new(agents, uses.clone()),
+            skills: Arc::new(skills),
             uses,
             quit: Notify::new(),
             opened: AtomicU64::new(0),
@@ -157,6 +164,7 @@ impl Host {
             Kept::nowhere(),
             Updates::off(),
             agent::Store::nowhere(),
+            Registry::nowhere(),
         );
         host.current.send_replace(Some(Arc::new(Open {
             id: 1,
@@ -216,6 +224,52 @@ impl Host {
 
     pub fn settings(&self) -> &Kept {
         &self.settings
+    }
+
+    /// The skills for a message about the open project.
+    pub async fn offer(&self, open: &Open, message: String) -> Offer {
+        let project = open.state.view();
+        let stage = open.flow.now(&project);
+        let has_board = project.board.status != Status::Absent;
+        let copper = project.board.items.iter().filter(|layer| layer.copper).count() as u32;
+        let facts = Facts {
+            copper_layers: (copper > 0).then_some(copper),
+            has_board,
+        };
+        let (skills, settings, dir) = (
+            self.skills.clone(),
+            self.settings.now().skills,
+            open.state.dir().to_owned(),
+        );
+        let choices = Choices {
+            off: settings.off,
+            folders: settings.folders,
+        };
+        let choosing = move || {
+            let found = skills.look(Some(&dir), &choices, agent::now());
+            let input = Input {
+                stage,
+                message: &message,
+                facts,
+                attached: &[],
+                role: &stage.map(roles::skills).unwrap_or_default(),
+                suggest: settings.suggest,
+            };
+            let choice = choose(&found, &input);
+            Offer { found, choice, stage }
+        };
+        // A fault in here must not keep the user from asking.
+        let chosen = tokio::task::spawn_blocking(choosing).await;
+        chosen.unwrap_or_else(|error| {
+            tracing::error!(%error, "skills could not be chosen");
+            Offer::default()
+        })
+    }
+
+    /// Lets go of copies of skills that no conversation refers to any more.
+    pub async fn tidy_skills(self: Arc<Self>) {
+        let tidying = move || self.skills.store().clean(&self.agents.skills_told(), agent::now());
+        let _ = tokio::task::spawn_blocking(tidying).await;
     }
 
     /// Opens the project that `path` belongs to. If it cannot be opened, the one before stays.

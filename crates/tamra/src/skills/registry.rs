@@ -97,12 +97,24 @@ pub struct Registry {
     /// The packages that were active when they were last looked at, by their folder.
     good: Mutex<HashMap<PathBuf, Package>>,
     /// Held while an approval is written.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the settings use it with task 2.5"))]
     allowing: Mutex<()>,
 }
 
 impl Registry {
     pub fn of_user() -> Self {
         Self::with(Store::of_user(), bridge::state_dir(), embedded())
+    }
+
+    #[cfg(test)]
+    pub fn nowhere() -> Self {
+        Self::with(Store::at(None), None, BTreeMap::new())
+    }
+
+    /// With Tamra's own skills, and copies in `dir`.
+    #[cfg(test)]
+    pub fn in_dir(dir: &Path) -> Self {
+        Self::with(Store::at(Some(dir.join("skills-store"))), None, embedded())
     }
 
     fn with(store: Store, state: Option<PathBuf>, built_in: BTreeMap<String, Result<Files, Problem>>) -> Self {
@@ -305,6 +317,7 @@ impl Registry {
     }
 
     /// Allows the text with this digest of a project's skill, or takes that back. Blocks.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the settings use it with task 2.5"))]
     pub fn allow(&self, project: &Path, name: &str, digest: Option<&str>) -> Result<(), String> {
         let id: Id = format!("{}/{name}", Source::Project.as_str()).parse()?;
         if let Some(digest) = digest {
@@ -330,6 +343,7 @@ impl Registry {
     }
 
     /// All texts of a skill, for the user to read: exactly those that its digest is about. Blocks.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the settings use it with task 2.5"))]
     pub fn texts(&self, skill: &Skill) -> Result<Vec<(String, String)>, String> {
         let package = skill.package.as_ref().ok_or("The skill cannot be read.")?;
         let files = match skill.copy.as_ref().or(skill.folder.as_ref()) {

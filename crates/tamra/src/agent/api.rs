@@ -156,11 +156,12 @@ async fn prompt(
             error: "Tamra is being updated. Ask again in a moment.".to_owned(),
         });
     }
-    let prompt = Prompt {
-        id: asked.id,
-        text: asked.text,
-    };
     whole(async move {
+        let prompt = Prompt {
+            skills: Arc::new(host.offer(&open, asked.text.clone()).await),
+            id: asked.id,
+            text: asked.text,
+        };
         let servers = host.tools().servers();
         let project = open.state.dir();
         host.agents()

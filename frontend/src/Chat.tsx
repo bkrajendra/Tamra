@@ -43,6 +43,7 @@ import { MenuButton, type MenuItem } from './Menu';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
 import { inputOf, nameOf, placeOf, questionOf } from './questions';
+import { SkillsLine } from './Skills';
 import { Stages } from './Stages';
 import { Unsaved } from './Unsaved';
 import { UsagePanel } from './Usage';
@@ -534,6 +535,8 @@ function One({ item, onAnswer }: { item: Exclude<Item, { kind: 'changed' }>; onA
           <time dateTime={new Date(item.time).toISOString()}>{whenOf(item.time)}</time>
         </div>
       );
+    case 'skills':
+      return <SkillsLine {...item} />;
     case 'text':
       return (
         <article className="said">

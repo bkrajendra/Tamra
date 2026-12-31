@@ -3,9 +3,10 @@
 //! design.
 //!
 //! The [`registry`] finds packages and says which may be offered, the [`store`] keeps an exact copy
-//! of those, the [`resolver`] chooses some for a turn, and [`texts`] tells the assistant. Nothing here
-//! knows a provider.
+//! of those, the [`resolver`] chooses some for a turn, and [`texts`] tells the assistant. An [`offer`] is
+//! all of that for one message. Nothing here knows a provider.
 
+pub mod offer;
 pub mod package;
 pub mod registry;
 pub mod resolver;

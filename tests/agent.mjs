@@ -84,6 +84,24 @@ try {
     rmSync(written);
   });
 
+  await check('offers skills, which are read without a question', async () => {
+    const looking = await create(app, 'look');
+    await prompt(app, looking, 'skill beside');
+    const seen = await follow(app, looking, 0, is('turn-finished'));
+    const { text, offered } = seen.find(is('skills')).data;
+    assert.deepEqual([offered[0].id, offered[0].why, offered[0].what], ['tamra/stage-brief', 'stage', 'Brief']);
+    assert.equal(text.split('\n')[1], `- tamra/stage-brief: ${offered[0].file}`);
+    assert.equal(seen.find(is('prompt')).data.text, 'skill beside', 'the user sees only their own words there');
+    const [read, beside] = seen.filter(is('tool-finished')).map((e) => e.data);
+    assert.deepEqual([read.ok, read.output], [true, readFileSync(offered[0].file, 'utf8')]);
+    assert.equal(beside.ok, false, 'only what was offered');
+    await prompt(app, looking, 'skill');
+    const again = await follow(app, looking, last(seen), is('turn-finished'));
+    assert.equal(again.some(is('skills')), false, 'nothing is new');
+    assert.equal((await app.ask('GET', 'agent/conversations')).body.some((c) => 'skills' in c), false);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${looking}`)).status, 204);
+  });
+
   await check('keeps the project as it was before a turn', async () => {
     assert.equal(seenChanges(await follow(app, id, 0, (e) => e.sequence === at)), 0, 'another file is no part of the design');
     await prompt(app, id, 'note');
@@ -285,7 +303,9 @@ try {
     const { sheets, template } = (await app.ask('GET', 'pages')).body;
     assert.deepEqual([template, ...Object.values(sheets).map((s) => s.settings.paper.size)], ['compact', 'A3', 'A3']);
     await prompt(app, id, 'there');
-    at = last(await follow(app, id, at, is('turn-finished')));
+    const seen = await follow(app, id, at, is('turn-finished'));
+    assert.equal(seen.some(is('skills')), false, 'it has them from before');
+    at = last(seen);
     for (const added of ['.tamra', 'page-compact.kicad_wks']) rmSync(join(project, added), { recursive: true });
   });
 

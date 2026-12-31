@@ -86,15 +86,45 @@ export interface Plan {
   cut: boolean;
 }
 
+/** Why a skill was suggested, and what that is about. */
+type Because =
+  | { why: 'attached' | 'project' }
+  /** A stage, a word of the message, or the id of another skill. */
+  | { why: 'stage' | 'word' | 'neededBy'; what: string };
+
+export type OfferedSkill = Because & {
+  id: string;
+  /** What the assistant reads. */
+  file: string;
+  digest: string;
+  version: string | null;
+};
+
+export interface LeftOutSkill {
+  id: string;
+  why: 'missing' | 'off' | 'waiting' | 'invalid' | 'noCopy' | 'offHere' | 'contradicts' | 'tooMuch';
+  what?: string;
+}
+
+export interface Skills {
+  /** Exactly what the assistant got. */
+  text: string;
+  offered: OfferedSkill[];
+  leftOut: LeftOutSkill[];
+}
+
 export type AgentEvent =
   | { type: 'started'; data: { native: string; model: string | null; account: string | null } }
   | { type: 'prompt'; data: { id: string; text: string } }
+  | { type: 'skills'; data: Skills }
   | { type: 'text'; data: { message: string; text: string } }
   | { type: 'tool-started'; data: { call: string; tool: Tool } }
   | { type: 'tool-finished'; data: { call: string; ok: boolean; output: string } }
   | { type: 'approval-wanted'; data: { request: string; tool: Tool; plan?: Plan; noWayBack?: string } }
   | { type: 'approval-withdrawn'; data: { request: string } }
   | { type: 'approval-settled'; data: { request: string; allowed: boolean; by: 'user' | 'timeout' } }
+  /** The program made the conversation shorter by itself. */
+  | { type: 'compacted' }
   | { type: 'usage'; data: Usage }
   | { type: 'went-back'; data: { turns: number; again: boolean } }
   | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
@@ -105,6 +135,8 @@ export type AgentEvent =
 /** One thing in the conversation as it is shown. */
 export type Item =
   | { kind: 'prompt'; key: string; text: string; time: number }
+  /** `read` has the files of those that the assistant opened since. */
+  | ({ kind: 'skills'; key: string; read: string[] } & Skills)
   | { kind: 'text'; key: string; text: string }
   | { kind: 'tool'; key: string; tool: Tool; ok: boolean | null; output: string }
   | {
@@ -135,6 +167,19 @@ export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: 
 const change = (items: Item[], key: string, next: (item: Item) => Item) =>
   items.map((item) => (item.key === key ? next(item) : item));
 
+/** As programs write the same path differently on Windows. */
+const plain = (path: string) => path.replaceAll('\\', '/').toLowerCase();
+
+/** Notes which skills were opened. Nothing tells whether the assistant went by them. */
+const withRead = (items: Item[], { kind, files }: Tool) =>
+  kind !== 'read'
+    ? items
+    : items.map((item) => {
+        if (item.kind !== 'skills') return item;
+        const opened = item.offered.filter((s) => !item.read.includes(s.file) && files.some((f) => plain(f) === plain(s.file)));
+        return opened.length === 0 ? item : { ...item, read: [...item.read, ...opened.map((s) => s.file)] };
+      });
+
 /** The conversation after one more event. */
 export function after(talk: Talk, sequence: number, time: number, event: AgentEvent): Talk {
   const { items } = talk;
@@ -145,6 +190,8 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return { ...talk, model: event.data.model, account: event.data.account };
     case 'prompt':
       return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time });
+    case 'skills':
+      return add({ kind: 'skills', key: `s${sequence}`, read: [], ...event.data });
     case 'text': {
       const last = items.at(-1);
       const key = `m${event.data.message}`;
@@ -157,7 +204,9 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return add({ kind: 'tool', key: `c${event.data.call}`, tool: event.data.tool, ok: null, output: '' });
     case 'tool-finished': {
       const { call, ok, output } = event.data;
-      return { ...talk, items: change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i)) };
+      const used = items.findLast((i) => i.key === `c${call}`);
+      const next = change(items, `c${call}`, (i) => (i.kind === 'tool' ? { ...i, ok, output } : i));
+      return { ...talk, items: ok && used?.kind === 'tool' ? withRead(next, used.tool) : next };
     }
     case 'approval-wanted': {
       const { request, tool, plan, noWayBack } = event.data;
@@ -175,6 +224,8 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
               : 'denied';
       return { ...talk, items: change(items, `r${event.data.request}`, (i) => (i.kind === 'approval' ? { ...i, state } : i)) };
     }
+    case 'compacted':
+      return note('The assistant made this conversation shorter for itself, because it had become long.');
     case 'usage':
       return { ...talk, turns: [...talk.turns, { ...event.data, time }] };
     case 'turn-finished':

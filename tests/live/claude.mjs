@@ -226,6 +226,11 @@ async function tryOut(built) {
     await check('only looks when it may only look', async () => {
       id = await create('look');
       at = 0;
+      const [{ file }] = (await turn('hello')).find(is('skills')).data.offered;
+      const read = await turn(use('Read', { file_path: file }));
+      const { ok, output } = read.find(is('tool-finished')).data;
+      assert.deepEqual([read.at(-1).type, ok], ['turn-finished', true], 'a skill that was offered');
+      assert.match(output, /name: stage-brief/);
       const seen = await turn(use('mcp__kicad-ai-mcp__sch_apply_plan', {}));
       assert.equal(seen.at(-1).type, 'turn-finished');
       assert.equal(seen.find(is('tool-finished')).data.ok, false);

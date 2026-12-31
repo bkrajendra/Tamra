@@ -43,6 +43,7 @@ Nothing else has to change. The conversations, the rules for approvals, the API 
    - `Tool` has to be honest, because the rules depend on it. Say `Kind::Read` only if the program names every file that is read, and list those in `files`. If you are not sure, say `Kind::Shell` or `Kind::Other`: those ask.
    - Name an MCP server as Tamra does, without a prefix that the program adds. A server that Tamra did not name must not get the name of one that it did.
    - `Deny` has a reason. See that the model gets to read it.
+   - Send `Compacted` when the program has shortened the conversation by itself. The manager then names the skills again.
    - Send `Usage` before `TurnFinished`, with only what the program reported. Leave out what it did not.
    - Say in a `Notice` when the version is outside the range that was tested.
 
