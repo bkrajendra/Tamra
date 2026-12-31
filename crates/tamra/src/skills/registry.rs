@@ -97,7 +97,6 @@ pub struct Registry {
     /// The packages that were active when they were last looked at, by their folder.
     good: Mutex<HashMap<PathBuf, Package>>,
     /// Held while an approval is written.
-    #[cfg_attr(not(test), allow(dead_code, reason = "the settings use it with task 2.5"))]
     allowing: Mutex<()>,
 }
 
@@ -317,7 +316,6 @@ impl Registry {
     }
 
     /// Allows the text with this digest of a project's skill, or takes that back. Blocks.
-    #[cfg_attr(not(test), allow(dead_code, reason = "the settings use it with task 2.5"))]
     pub fn allow(&self, project: &Path, name: &str, digest: Option<&str>) -> Result<(), String> {
         let id: Id = format!("{}/{name}", Source::Project.as_str()).parse()?;
         if let Some(digest) = digest {
@@ -343,7 +341,6 @@ impl Registry {
     }
 
     /// All texts of a skill, for the user to read: exactly those that its digest is about. Blocks.
-    #[cfg_attr(not(test), allow(dead_code, reason = "the settings use it with task 2.5"))]
     pub fn texts(&self, skill: &Skill) -> Result<Vec<(String, String)>, String> {
         let package = skill.package.as_ref().ok_or("The skill cannot be read.")?;
         let files = match skill.copy.as_ref().or(skill.folder.as_ref()) {
@@ -358,12 +355,22 @@ impl Registry {
         if files.digest() != package.digest {
             return Err("The skill has changed meanwhile. Look at the list again.".into());
         }
-        let text = |content: &[u8]| std::str::from_utf8(content).ok().map(str::to_owned);
-        let texts = files
-            .iter()
-            .filter_map(|(path, content)| Some((path.to_owned(), text(content)?)));
-        Ok(texts.collect())
+        Ok(texts_of(&files))
     }
+
+    /// The texts of a copy that a turn was given. Blocks.
+    pub fn copied(&self, digest: &str) -> Option<Vec<(String, String)>> {
+        let files = Files::read(&self.store.get(digest)?).ok()?;
+        Some(texts_of(&files))
+    }
+}
+
+fn texts_of(files: &Files) -> Vec<(String, String)> {
+    let text = |content: &[u8]| std::str::from_utf8(content).ok().map(str::to_owned);
+    let texts = files
+        .iter()
+        .filter_map(|(path, content)| Some((path.to_owned(), text(content)?)));
+    texts.collect()
 }
 
 /// The skills that are part of the program.

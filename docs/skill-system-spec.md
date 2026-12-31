@@ -1,6 +1,6 @@
 # Tamra skill system
 
-**Status:** approved on 31 December 2026. Steps S0 to S3 of section 19 are built
+**Status:** approved on 31 December 2026. Steps S0 to S4 of section 19 are built
 **Target:** Tamra 0.3.0
 **For:** people who maintain Tamra, add providers or write engineering skills
 **Origin:** Rajendra's specification of December 2026, checked against the code of Tamra 0.2.0. Section 22 lists what was changed and why.
@@ -296,7 +296,7 @@ The switch "Suggest skills by itself" turns off steps 2 to 4 of section 9.2. The
 { "skills": { "suggest": true, "folders": [], "off": ["tamra/usb-connector"] } }
 ```
 
-**API** under `/api/v1/skills`: `GET` for the list, `GET /{source}/{name}` for the text, `POST /{source}/{name}` to switch or allow by digest, `POST /folders` to add or remove a folder. A page can only name skills, never paths to read.
+**API** under `/api/v1/skills`: `GET` for the list, `GET /{source}/{name}` for the text, `POST /{source}/{name}` to switch or allow by digest, `POST /folders` to add or remove a folder, `POST /suggest` for the switch, `POST /choose` for what would go with a message, `GET /copies/{digest}` for the exact text that a turn was given. A page can only name skills, never paths to read.
 
 **Event** `skills` in the conversation: what was offered, with digest and reason, and what was left out. What was read follows from the tool events and is not stored twice.
 

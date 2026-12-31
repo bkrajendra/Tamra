@@ -19,6 +19,7 @@ use super::store::Log;
 use super::{Access, Answer, Model};
 use crate::host::Host;
 use crate::server::Current;
+use crate::skills::offer;
 
 /// The longest prompt, in bytes.
 const LONGEST_PROMPT: usize = 256 * 1024;
@@ -135,6 +136,11 @@ async fn remove(
 struct Asked {
     id: String,
     text: String,
+    #[serde(default)]
+    skills: offer::Wanted,
+    /// Go on without skills that were asked for and cannot be had.
+    #[serde(default)]
+    anyway: bool,
 }
 
 async fn prompt(
@@ -158,9 +164,10 @@ async fn prompt(
     }
     whole(async move {
         let prompt = Prompt {
-            skills: Arc::new(host.offer(&open, asked.text.clone()).await),
+            skills: Arc::new(host.offer(&open, asked.text.clone(), asked.skills).await),
             id: asked.id,
             text: asked.text,
+            anyway: asked.anyway,
         };
         let servers = host.tools().servers();
         let project = open.state.dir();

@@ -2724,6 +2724,107 @@ a.button {
   overflow-wrap: anywhere;
 }
 
+.skills-panel {
+  display: grid;
+  flex-basis: 100%;
+  gap: 6px;
+  max-height: 35vh;
+  padding: 6px 4px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.skills-panel ul,
+.missing {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skills-panel li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skills-panel li span {
+  flex: 1;
+}
+
+.skills-panel :is(p, pre) {
+  margin: 0;
+}
+
+.skills-panel pre {
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  background: var(--hover);
+  border-radius: 6px;
+}
+
+.skills-panel > .link {
+  justify-self: start;
+}
+
+.missing {
+  padding: 0 14px;
+}
+
+.skill-texts {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.skill-texts pre {
+  margin: 0;
+  padding: 0 14px 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.skill-settings h4 {
+  margin: 8px 0 4px;
+}
+
+.skill-settings ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skill-settings li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px;
+}
+
+.skill-settings li > input {
+  align-self: start;
+  margin-top: 4px;
+}
+
+.skill-settings li p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.skill-settings .do {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.skill-settings .folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.skill-settings .folder .path {
+  flex: 1;
+}
+
 .button.danger {
   color: var(--bad);
 }

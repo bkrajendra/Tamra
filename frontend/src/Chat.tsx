@@ -23,6 +23,7 @@ import {
   interrupt,
   readConversations,
   readModels,
+  Refused,
   sendPrompt,
   startConversation,
   type Access,
@@ -35,7 +36,7 @@ import {
   type Tool,
 } from './agent';
 import { Answer } from './Answer';
-import type { Flow, Tools } from './api';
+import type { Flow, Stage, Tools } from './api';
 import { Changed, stampOf, useGoBack, usePast } from './Changed';
 import { withAttached, type Attachment } from './attach';
 import { readCookie, writeCookie } from './cookie';
@@ -43,7 +44,7 @@ import { MenuButton, type MenuItem } from './Menu';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
 import { inputOf, nameOf, placeOf, questionOf } from './questions';
-import { SkillsLine } from './Skills';
+import { MissingSkills, NO_SKILLS, SkillsChip, SkillsLine, usePreview } from './Skills';
 import { Stages } from './Stages';
 import { Unsaved } from './Unsaved';
 import { UsagePanel } from './Usage';
@@ -111,12 +112,20 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
   /** What the user types. */
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
+  /** The stage that is open above the conversation. */
+  const [stage, setStage] = useState<Stage['id'] | null>(null);
+  /** The skills that the user added to the message, or took off. */
+  const [skills, setSkills] = useState(NO_SKILLS);
+  /** What waits until the user agrees to go on without a skill. */
+  const [missing, setMissing] = useState<{ reasons: string; answer: (goOn: boolean) => void } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   /** What waits until the user agrees to lose changes. */
   const [losing, setLosing] = useState<((lose: boolean) => void) | null>(null);
   /** A model belongs to the assistant that it was chosen for. */
   const nextModel = assistant === null || provider?.id === assistant ? model : null;
   const talk = useTalk(current);
+  const wanted = { stage, ...skills };
+  const preview = usePreview(text, current, wanted, `${talk.items.length} ${flow?.stages.map((s) => s.state)}`);
   const conversation = conversations?.find((c) => c.id === current);
   const mine = status !== null && status.conversation === current ? status.state : 'ended';
   const busy = mine === 'starting' || mine === 'working' || mine === 'waiting';
@@ -178,7 +187,18 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
         // Chosen for one conversation, not for the next.
         setAccess('ask');
       }
-      await sendPrompt(id, crypto.randomUUID(), text, discard);
+      const prompt = crypto.randomUUID();
+      try {
+        await sendPrompt(id, prompt, text, wanted, discard);
+      } catch (e) {
+        if (!(e instanceof Refused) || e.code !== 'skills-missing') throw e;
+        const reasons = e.message;
+        const goOn = await new Promise<boolean>((answer) => setMissing({ reasons, answer }));
+        setMissing(null);
+        if (!goOn) return false;
+        await sendPrompt(id, prompt, text, wanted, discard, true);
+      }
+      setSkills(NO_SKILLS);
       void refresh();
       return true;
     } catch (e) {
@@ -316,7 +336,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       </div>
 
       {tab === 'usage' && <UsagePanel talk={talk} />}
-      {tab === 'chat' && flow && <Stages flow={flow} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
+      {tab === 'chat' && flow && <Stages flow={flow} open={stage} onOpen={setStage} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
 
       {tab === 'chat' && (
         <Items key={current} items={talk.items} past={past} busy={status !== null && status.state !== 'ready'} onBack={back} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
@@ -384,6 +404,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
         </p>
       )}
       {dialog}
+      {missing && <MissingSkills reasons={missing.reasons} onAnswer={missing.answer} onSettings={onSettings} />}
       {losing && <Unsaved files={unsaved} onAnswer={losing} />}
       <Prompt
         text={text}
@@ -391,6 +412,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
         attached={attached}
         onAttached={setAttached}
         offers={offers}
+        skills={<SkillsChip preview={preview} chosen={skills} onChosen={setSkills} onSettings={onSettings} />}
         disabled={!usable}
         busy={busy}
         onSend={send}
@@ -699,6 +721,8 @@ interface PromptProps {
   attached: Attachment[];
   onAttached: (attached: Attachment[]) => void;
   offers: Attachment[];
+  /** What Tamra adds about skills. */
+  skills: React.ReactNode;
   disabled: boolean;
   busy: boolean;
   /** Tells whether it was taken. */
@@ -707,7 +731,7 @@ interface PromptProps {
   children: React.ReactNode;
 }
 
-function Prompt({ text, onText, attached, onAttached, offers, disabled, busy, onSend, onStop, children }: PromptProps) {
+function Prompt({ text, onText, attached, onAttached, offers, skills, disabled, busy, onSend, onStop, children }: PromptProps) {
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (disabled || busy || sending || !text.trim()) return;
@@ -726,7 +750,7 @@ function Prompt({ text, onText, attached, onAttached, offers, disabled, busy, on
   };
   return (
     <div className="ask">
-      {!disabled && <Attached attached={attached} onAttached={onAttached} offers={offers} />}
+      {!disabled && <Attached attached={attached} onAttached={onAttached} offers={offers}>{skills}</Attached>}
       <textarea
         rows={3}
         aria-label="Your message"
@@ -760,10 +784,9 @@ function Prompt({ text, onText, attached, onAttached, offers, disabled, busy, on
 }
 
 /** What the message is about, and what could be added to that. */
-function Attached({ attached, onAttached, offers }: Pick<PromptProps, 'attached' | 'onAttached' | 'offers'>) {
+function Attached({ attached, onAttached, offers, children }: Pick<PromptProps, 'attached' | 'onAttached' | 'offers'> & { children: React.ReactNode }) {
   const [open, setOpen] = useState<string | null>(null);
   const left = offers.filter((offer) => !attached.some((a) => a.key === offer.key));
-  if (attached.length + left.length === 0) return null;
   const shown = attached.find((a) => a.key === open);
   return (
     <div className="attached" role="group" aria-label="What this is about">
@@ -784,6 +807,7 @@ function Attached({ attached, onAttached, offers }: Pick<PromptProps, 'attached'
         </button>
       ))}
       {shown && <p>{shown.text}</p>}
+      {children}
     </div>
   );
 }

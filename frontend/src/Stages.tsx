@@ -58,11 +58,13 @@ interface Props {
   /** Whether the assistant can be asked now. */
   canAsk: boolean;
   onAsk: (prompt: string) => void;
+  /** The stage that is open, which is also what messages are about. */
+  open: Stage['id'] | null;
+  onOpen: (stage: Stage['id'] | null) => void;
 }
 
 /** The way from a brief to manufacturing files, and how far the project is. */
-export function Stages({ flow, canAsk, onAsk }: Props) {
-  const [open, setOpen] = useState<Stage['id'] | null>(null);
+export function Stages({ flow, canAsk, onAsk, open, onOpen }: Props) {
   const [reading, setReading] = useState<Paper | null>(null);
   const stage = flow.stages.find((s) => s.id === open);
   return (
@@ -72,7 +74,7 @@ export function Stages({ flow, canAsk, onAsk }: Props) {
           const Icon = ICONS[state];
           return (
             <li key={id}>
-              <button type="button" aria-label={`${ABOUT[id].label}: ${why}`} title={why} data-state={state} aria-expanded={id === open} onClick={() => setOpen(id === open ? null : id)}>
+              <button type="button" aria-label={`${ABOUT[id].label}: ${why}`} title={why} data-state={state} aria-expanded={id === open} onClick={() => onOpen(id === open ? null : id)}>
                 <Icon size={16} className={state === 'running' ? 'turning' : undefined} aria-hidden="true" />
                 {ABOUT[id].label}
               </button>
@@ -88,7 +90,7 @@ export function Stages({ flow, canAsk, onAsk }: Props) {
           <div className="buttons">
             <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} />
           </div>
-          <button type="button" className="icon" aria-label="Close" onClick={() => setOpen(null)}>
+          <button type="button" className="icon" aria-label="Close" onClick={() => onOpen(null)}>
             <X size={14} aria-hidden="true" />
           </button>
         </div>
