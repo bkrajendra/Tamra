@@ -18,6 +18,11 @@ mod render;
 mod scene;
 mod server;
 mod settings;
+#[allow(
+    dead_code,
+    reason = "the manager starts to use it with task 2.3 of docs/next-release-plan.md"
+)]
+mod skills;
 mod tools;
 mod update;
 mod watch;
