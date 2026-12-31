@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "version": "1.0.0",
+  "stages": [
+    "parts",
+    "board",
+    "review"
+  ],
+  "words": [
+    "antenna",
+    "radio",
+    "wifi",
+    "wi-fi",
+    "bluetooth",
+    "ble",
+    "lora",
+    "zigbee",
+    "esp32",
+    "esp32-c3",
+    "esp32-s3",
+    "nrf52",
+    "keep-out"
+  ]
+}

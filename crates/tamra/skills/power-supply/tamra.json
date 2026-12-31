@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "version": "1.0.0",
+  "stages": [
+    "parts",
+    "schematic",
+    "board"
+  ],
+  "words": [
+    "power",
+    "supply",
+    "regulator",
+    "ldo",
+    "buck",
+    "boost",
+    "converter",
+    "battery",
+    "vin",
+    "inrush",
+    "dissipation"
+  ],
+  "with": [
+    "tamra/decoupling-ground"
+  ]
+}
