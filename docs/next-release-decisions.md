@@ -15,3 +15,19 @@ Rajendra asked on 31 December 2026 that critical decisions are taken during the 
 | 22 | 31 Dec 2026 | `off` in a project's `skills.json` only stops suggestions. The user can still attach such a skill | A file in a download should not take a skill away from the user | `off_here` in `skills/resolver.rs` |
 | 23 | 31 Dec 2026 | A skill that breaks while Tamra runs stays active with its last good text, and the fault is shown | It is usually half saved. For a project's skill this is still the text that the user allowed | `good` in `skills/registry.rs` |
 | 24 | 31 Dec 2026 | An unknown key in `tamra.json` makes the skill invalid, where the front matter only gets a warning | A condition that is not understood would lead to wrong suggestions. `schema` leaves room for new keys | `deny_unknown_fields` in `skills/package.rs` |
+| 40 | 31 Dec 2026 | kicad-ai-mcp gets `--tools <groups>` instead of shorter descriptions | Trial 0.2: with descriptions loaded on demand Claude Code starts with 16,372 tokens instead of 99,084, so shorter texts gain little and lose guidance. The reviewer (4.1) needs a closed set of tools anyway | Leave the option out, then all tools are served |
+| 41 | 31 Dec 2026 | The group `review` has no plans and no reloads, refuses every write, and goes with no other group | A reviewer that can plan starts to design. A reload can drop unsaved work | The list in `tool_groups.rs` |
+| 42 | 31 Dec 2026 | "New findings" means new since just before the apply, and ERC or DRC runs twice for it | A check from earlier may be of another state. It costs a few seconds for each apply that asks for it | `apply_then` in `apply_tools.rs` |
+| 43 | 31 Dec 2026 | The order is apply, verify, save, check. A new ERC or DRC error is reported but undoes nothing. A change that did not verify is not saved | Half-finished designs have errors for good reasons, and undo exists. A wrong change should not reach the file | The order in `finish` in `apply_tools.rs` |
+| 44 | 31 Dec 2026 | With `save`, a board's pours are refilled first | DRC looks at fresh pours, so the saved file must hold the same | `save_target` in `apply_tools.rs` |
+| 45 | 31 Dec 2026 | A package made from a board with unsaved changes has no hash for the board, with the reason, and is not refused | Making files from an open board works today and stays possible. Tamra can ask for a save before "I sent these files" (3.7) | Refuse in `fab_snapshot` in `fab_tools.rs` |
+| 46 | 31 Dec 2026 | Missing layers, holes that do not fit and another outline are always refused. Only a difference between BOM and placement file can be accepted by the user | The first three make a wrong board. The last can be on purpose, such as parts soldered by hand | `package parts` in `fab_tools.rs` |
+| 47 | 31 Dec 2026 | The BOM names every part (`R1,R2,R3`) and no longer ranges (`R1-R3`) | The check needs each part, and a range can hide a missing one | `--ref-range-delimiter` in `export.rs` |
+| 48 | 31 Dec 2026 | 3.1, 3.2 and 3.6 are one pull request in thingsvu-tools, against the rule of one for each task | They share the hashes, the handling of calls and the copies that ERC and DRC run on | Nothing to turn back |
+
+## Open faults in kicad-ai-mcp
+
+Found in trial 0.1 and not part of a task yet:
+
+- No tool finds or repairs an antenna keep-out that version 0.25.0 or older put in the wrong place. `pcb_footprint_update_plan` says that the module matches its library copy.
+- The SHT40 footprint counts as different from its library also after the update from the library, in KiCad's own DRC too, so the verdict stays "candidate".

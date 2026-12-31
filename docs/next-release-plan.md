@@ -81,7 +81,7 @@ No feature code. The results go into the documents, with versions.
 | Task | What | After | Size |
 | --- | --- | --- | --- |
 | 3.1 | tools: `save` and `check` in both apply tools, with new findings only | 0 | M |
-| 3.2 | tools: the step that task 0.2 showed to be cheapest: shorter descriptions or groups of tools | 0.2 | M |
+| 3.2 | tools: `--tools <groups>` serves only the named groups (`schematic`, `board`, `library`, or `review` alone, which only reads) and refuses the rest. The descriptions stay as they are: trial 0.2 showed that the long start comes from Tamra's own list of tools | 0.2 | M |
 | 3.3 | Tamra uses both, and the approval card names them | 3.1, 3.2 | S |
 | 3.4 | Fab profiles: format, JLCPCB with 2 and 4 layers, one Indian fab, choice in "New project" and "Project settings" | 0 | M |
 | 3.5 | Profile to rules in the Board stage, and what the stage then says | 3.4, 2.4 | S |
