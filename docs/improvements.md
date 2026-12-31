@@ -266,6 +266,16 @@ ERC, DRC and `design_readiness` find broken rules. They cannot tell that pin 7 i
 - **One at a time**, and only while no turn runs. The chat can go on when the review has ended or was stopped.
 - **With another provider or model if there is one.** Two models seldom make the same mistake. The user picks, and sees before the start that it uses their allowance.
 
+Trial 0.5 tried the copy with a KiCad demo (one schematic with a sub-sheet, one board). One server of the tools had the original open, and a second one with `--tools review` worked in the copy:
+
+- ERC, DRC with parity, both reviews and `design_readiness` gave the same answers in the copy as in the original, apart from paths and ids.
+- No file of the original changed, and the first server still answered afterwards. KiCad left only its lock file, in the copy.
+- 45 tools instead of 100 were offered. Applying a plan or keeping a verdict was refused.
+- The second server started two more KiCad processes of about 235 and 140 MB. Tamra ends them with the review.
+- **The tools do not keep the reviewer in its folder.** `session_open` and `pcb_open` also opened the original, and `session_open` accepted `create`, though it left no file. So Tamra's policy allows both only for paths inside the copy, and never with `create`.
+
+Not tried: a design open with unsaved changes, a large board, macOS and Windows.
+
 ### 8.3 What comes out
 
 Each finding has a part, pin or net, a severity, the claim, the evidence (document, page or address) and a way to check it. One without evidence is shown as "suspected". Tamra checks that the named part, pin and net exist, and drops what is not in the design with a count.

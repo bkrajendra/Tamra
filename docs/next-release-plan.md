@@ -50,6 +50,7 @@ Results so far:
 - **0.1 is done** (1 January 2027). The last two stages work. What they showed is in I 1.1.
 - **0.2 is done for Claude Code** (1 January 2027): 84,000 of 99,000 tokens are tool descriptions, and one more allowed tool avoids them (I 6.1). Codex is still to be measured, on a computer that has it.
 - **0.3 is done** on Linux (31 December 2026). Both programs read a skill's file outside the project, and Tamra gets its full path (S 10.3). Codex's own skills did reach a conversation and are now kept out. It could also list and search outside the project without a question, which is fixed too.
+- **0.5 is done** on Linux (31 December 2026), with KiCad 11.0.0-rc1 and the tools built from their main (25140f1), without an assistant. A review can run in a copy while the first program keeps the design open. What it showed is in I 8.2.
 - **0.6 is settled without a recording** (1 January 2027). Claude Code 2.1.358 describes its message itself: `utilization` is the part of the window that is used, mostly 0 to 1 and sometimes above. The message of Codex 0.180.0 comes from the types that it generates. A real message of each is still to be compared.
 
 **Gate:** results read, and this plan corrected where they say so.
