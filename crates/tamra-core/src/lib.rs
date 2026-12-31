@@ -5,6 +5,7 @@
 pub mod bridge;
 pub mod checks;
 pub mod details;
+pub mod history;
 pub mod model;
 pub mod scene;
 pub mod snapshot;
