@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "id": "pcb-power-2-layer",
+  "fab": "PCB Power",
+  "service": "2 layers, FR-4, 1 oz start copper",
+  "checked": "2026-12-31",
+  "layers": 2,
+  "copper_oz": {
+    "outer": 1.0
+  },
+  "limits": {
+    "track_width": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "note": "For 1 oz start copper. The page allows less for 0.5 oz."
+    },
+    "track_gap": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "note": "For 1 oz start copper. The page allows less for 0.5 oz."
+    },
+    "via_hole": {
+      "min": 0.1,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "note": "The finished hole, drilled with a tool of 0.20 mm."
+    },
+    "via_diameter": {
+      "min": 0.4,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    "via_ring": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "worked_out": "Around the finished hole: half of the difference between the smallest via pad, 0.40 mm, and its finished hole, 0.10 mm. The page gives 0.10 mm around the drill tool, which is 0.10 mm larger than that hole."
+    },
+    "plated_slot_width": {
+      "min": 0.5,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "note": "The size of the tool. The finished slot is narrower."
+    },
+    "copper_to_edge": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "note": "For a routed outline."
+    },
+    "copper_to_v_cut": {
+      "min": 0.4,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    "mask_web": {
+      "min": 0.08,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+      "note": "Green and blue. Other colours need 0.12 mm."
+    },
+    "mask_to_copper": {
+      "min": 0.1,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    "silk_line": {
+      "min": 0.1,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    "silk_height": {
+      "min": 1.0,
+      "unit": "mm",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    }
+  },
+  "board_size": {
+    "max": [
+      585.0,
+      430.0
+    ],
+    "unit": "mm",
+    "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+  },
+  "board_thickness": {
+    "min": 0.2,
+    "max": 3.2,
+    "unit": "mm",
+    "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb",
+    "note": "The thinnest is without HAL and mask."
+  },
+  "open": [
+    {
+      "what": "Ring of plated pads",
+      "why": "The page gives at least 0.10 mm around the drill tool, but not how much larger the tool is than the finished hole. The ring around the finished hole has to be larger than that.",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    {
+      "what": "Hole to hole",
+      "why": "The page gives 0.15 mm between drill tools, but not how much larger a tool is than the finished hole. The distance between finished holes has to be larger than that.",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    {
+      "what": "Smallest hole of a part",
+      "why": "The page gives a smallest hole only for vias.",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    {
+      "what": "Holes to copper",
+      "why": "The page gives nothing for outer layers and for holes without plating.",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    },
+    {
+      "what": "Silkscreen to pad",
+      "why": "The page gives no value.",
+      "source": "https://pcbpower.com/technology/technical-capabilities-rigid-pcb"
+    }
+  ],
+  "bom_preset": "generic"
+}
