@@ -372,6 +372,19 @@ impl Host {
         }
     }
 
+    /// Lets go of all that the open project could go back to.
+    pub async fn clear_history(&self, open: Arc<Open>) -> Result<(), Refusal> {
+        let _running = self.running.lock().await;
+        // A turn began with an entry, and ends with it.
+        if self.agents.is_busy() {
+            return refuse(
+                "turn-running",
+                "The assistant is still working. Wait until it is done, or stop it.",
+            );
+        }
+        open.past.clear().await.or_else(|why| refuse("start-failed", why))
+    }
+
     pub async fn close(&self) {
         let mut running = self.running.lock().await;
         self.agents.end().await;

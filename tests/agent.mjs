@@ -97,7 +97,7 @@ try {
 
     const paper = join(project, 'docs/decisions.md');
     const back = (entry, agreed = {}) => app.ask('POST', `agent/history/${entry}/back`, agreed);
-    const entries = async () => (await app.ask('GET', 'agent/history')).body;
+    const entries = async () => (await app.ask('GET', 'agent/history')).body.entries;
     const [turn] = await entries();
     assert.deepEqual([turn.files, turn.active, turn.takesBack], [['docs/decisions.md'], true, []]);
     writeFileSync(paper, 'by the user');
@@ -119,6 +119,8 @@ try {
     assert.equal(readFileSync(paper, 'utf8'), 'written');
     assert.deepEqual((await entries()).map((e) => e.active), [true]);
     at = last(await follow(app, id, last(told), is('went-back')));
+    assert.equal((await app.ask('DELETE', 'agent/history')).status, 204);
+    assert.deepEqual((await app.ask('GET', 'agent/history')).body, { entries: [], bytes: 0 });
     rmSync(join(project, 'docs'), { recursive: true });
   });
 

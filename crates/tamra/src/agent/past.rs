@@ -98,10 +98,20 @@ impl Past {
         })
     }
 
-    /// What there is to go back to, the oldest first.
-    pub async fn entries(&self) -> Vec<EntryView> {
+    /// Lets go of everything. No turn may run.
+    pub async fn clear(&self) -> Result<(), String> {
         let Some(history) = self.history.clone() else {
-            return vec![];
+            return Ok(());
+        };
+        let clearing = tokio::task::spawn_blocking(move || history.clear());
+        let cleared = clearing.await.map_err(|e| e.to_string())?;
+        cleared.map_err(|e| e.to_string())
+    }
+
+    /// What there is to go back to.
+    pub async fn view(&self) -> PastView {
+        let Some(history) = self.history.clone() else {
+            return PastView::default();
         };
         let reading = tokio::task::spawn_blocking(move || {
             let entries = history.entries();
@@ -114,7 +124,10 @@ impl Past {
                 conversation: entry.conversation,
                 takes_back: entry.takes_back,
             };
-            entries.into_iter().map(view).collect()
+            PastView {
+                entries: entries.into_iter().map(view).collect(),
+                bytes: history.size(),
+            }
         });
         reading.await.unwrap_or_default()
     }
@@ -122,10 +135,18 @@ impl Past {
 
 const NOWHERE: &str = "There is no folder in which Tamra could keep it.";
 
+/// The project's history, for a page.
+#[derive(Debug, Default, Serialize)]
+pub struct PastView {
+    /// The oldest first.
+    entries: Vec<EntryView>,
+    bytes: u64,
+}
+
 /// An entry of the project's history, for a page.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct EntryView {
+struct EntryView {
     id: u64,
     at: u64,
     conversation: String,

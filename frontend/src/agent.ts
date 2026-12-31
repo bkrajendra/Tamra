@@ -116,6 +116,9 @@ export type Item =
       noWayBack?: string;
       state: 'waiting' | 'allowed' | 'denied' | 'expired' | 'withdrawn';
     }
+  | { kind: 'changed'; key: string; entry: number; files: string[]; gaps: string[] }
+  /** The user undid turns, or brought them back. */
+  | { kind: 'went'; key: string; turns: number; again: boolean }
   | { kind: 'note'; key: string; text: string; bad: boolean };
 
 export interface Talk {
@@ -178,14 +181,12 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
       return note(event.data.reason ?? 'This did not work.', true);
-    case 'went-back': {
-      const { turns, again } = event.data;
-      const what = turns === 1 ? 'the last change' : `the last ${turns} changes`;
-      return note(again ? `You brought back ${what}.` : `You undid ${what}.`);
-    }
+    case 'went-back':
+      return add({ kind: 'went', key: `w${sequence}`, ...event.data });
     case 'notice':
       return note(event.data.text);
     case 'changed':
+      return add({ kind: 'changed', key: `h${sequence}`, ...event.data });
     case 'ended':
       return talk;
   }
@@ -239,4 +240,27 @@ export const sendPrompt = (id: string, prompt: string, text: string, discard = f
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });
+/** What the project held before and after a turn. */
+export interface Kept {
+  id: number;
+  at: number;
+  conversation: string;
+  files: string[];
+  /** It was not undone. */
+  active: boolean;
+  /** Not empty if it is an undo itself. Going back to before it is "redo". */
+  takesBack: number[];
+}
+
+export interface Past {
+  /** The oldest first. */
+  entries: Kept[];
+  bytes: number;
+}
+
+export const readHistory = () => ask<Past>('GET', 'history');
+export const clearHistory = () => ask<void>('DELETE', 'history');
+/** `discard` loses what the assistant has not saved, `anyway` undoes what others changed since. */
+export const goBack = (entry: number, agreed: { discard?: boolean; anyway?: boolean }) =>
+  ask<void>('POST', `history/${entry}/back`, agreed);
 export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;

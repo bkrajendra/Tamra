@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::manager::{Change, ConversationView, Prompt, ProviderView, Refusal};
-use super::past::EntryView;
+use super::past::PastView;
 use super::store::Log;
 use super::{Access, Answer, Model};
 use crate::host::Host;
@@ -35,7 +35,7 @@ pub fn routes() -> Router<Arc<Host>> {
         .route("/conversations/{id}/interrupt", post(interrupt))
         .route("/conversations/{id}/approvals/{request}", post(answer))
         .route("/conversations/{id}/events", get(events))
-        .route("/history", get(history))
+        .route("/history", get(history).delete(clear_history))
         .route("/history/{id}/back", post(go_back))
 }
 
@@ -206,8 +206,13 @@ async fn answer(
 }
 
 /// What there is to go back to.
-async fn history(Current(open): Current) -> Json<Vec<EntryView>> {
-    Json(open.past.entries().await)
+async fn history(Current(open): Current) -> Json<PastView> {
+    Json(open.past.view().await)
+}
+
+async fn clear_history(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Result<StatusCode, Refusal> {
+    whole(async move { host.clear_history(open).await }).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// What the user agreed to lose.

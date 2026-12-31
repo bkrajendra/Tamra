@@ -29,12 +29,14 @@ import {
   type AgentStatus,
   type Conversation,
   type Item,
+  type Kept,
   type Model,
   type Plan,
   type Tool,
 } from './agent';
 import { Answer } from './Answer';
 import type { Flow, Tools } from './api';
+import { Changed, stampOf, useGoBack, usePast } from './Changed';
 import { withAttached, type Attachment } from './attach';
 import { readCookie, writeCookie } from './cookie';
 import { MenuButton, type MenuItem } from './Menu';
@@ -157,6 +159,8 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
     setLosing(null);
     return agreed;
   };
+  const past = usePast(stampOf(current, talk.items));
+  const { back, dialog } = useGoBack(past, mayLose, setProblem);
   const send = async (text: string) => {
     setProblem(null);
     // The program of another conversation ends.
@@ -314,7 +318,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       {tab === 'chat' && flow && <Stages flow={flow} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} />}
 
       {tab === 'chat' && (
-        <Items key={current} items={talk.items} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
+        <Items key={current} items={talk.items} past={past} busy={status !== null && status.state !== 'ready'} onBack={back} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
           {(request, allow, reason) => current !== null && act(answerApproval(current, request, allow, reason))}
         </Items>
       )}
@@ -378,6 +382,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
           </button>
         </p>
       )}
+      {dialog}
       {losing && <Unsaved files={unsaved} onAnswer={losing} />}
       <Prompt
         text={text}
@@ -476,12 +481,16 @@ function Remove({ disabled, onRemove }: { disabled: boolean; onRemove: () => voi
 
 interface ItemsProps {
   items: Item[];
+  past: Kept[];
+  /** Some assistant works on the project. */
+  busy: boolean;
+  onBack: (entry: number) => void;
   working: boolean;
   starting: boolean;
   children: (request: string, allow: boolean, reason?: string) => void;
 }
 
-function Items({ items, working, starting, children: onAnswer }: ItemsProps) {
+function Items({ items, past, busy, onBack, working, starting, children: onAnswer }: ItemsProps) {
   const box = useRef<HTMLDivElement>(null);
   /** Whether the end is in sight, and so stays there. */
   const atEnd = useRef(true);
@@ -498,9 +507,13 @@ function Items({ items, working, starting, children: onAnswer }: ItemsProps) {
       tabIndex={0}
       onScroll={({ currentTarget: t }) => (atEnd.current = t.scrollHeight - t.scrollTop - t.clientHeight < 40)}
     >
-      {items.map((item) => (
-        <One key={item.key} item={item} onAnswer={onAnswer} />
-      ))}
+      {items.map((item) =>
+        item.kind === 'changed' ? (
+          <Changed key={item.key} item={item} past={past} busy={busy} onBack={onBack} />
+        ) : (
+          <One key={item.key} item={item} onAnswer={onAnswer} />
+        ),
+      )}
       {working && (
         <p className="working" role="status">
           <LoaderCircle size={14} className="turning" aria-hidden="true" />
@@ -511,7 +524,7 @@ function Items({ items, working, starting, children: onAnswer }: ItemsProps) {
   );
 }
 
-function One({ item, onAnswer }: { item: Item; onAnswer: ItemsProps['children'] }) {
+function One({ item, onAnswer }: { item: Exclude<Item, { kind: 'changed' }>; onAnswer: ItemsProps['children'] }) {
   switch (item.kind) {
     case 'prompt':
       return (
@@ -545,6 +558,10 @@ function One({ item, onAnswer }: { item: Item; onAnswer: ItemsProps['children'] 
           {SETTLED[item.state]}: {nameOf(item.tool)}
         </p>
       );
+    case 'went': {
+      const what = item.turns === 1 ? 'the last change' : `the last ${item.turns} changes`;
+      return <p className="note">{item.again ? `You brought back ${what}.` : `You undid ${what}.`}</p>;
+    }
     case 'note':
       return (
         <p className={item.bad ? 'note bad' : 'note'} role={item.bad ? 'alert' : undefined}>
