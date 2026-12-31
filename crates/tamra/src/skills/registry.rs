@@ -353,7 +353,7 @@ impl Registry {
 }
 
 /// The skills that are part of the program.
-fn embedded() -> BTreeMap<String, Result<Files, Problem>> {
+pub fn embedded() -> BTreeMap<String, Result<Files, Problem>> {
     let mut all: BTreeMap<String, Result<Files, Problem>> = BTreeMap::new();
     for path in Embedded::iter() {
         let Some((name, inside)) = path.split_once('/') else {

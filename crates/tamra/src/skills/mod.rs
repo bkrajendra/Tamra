@@ -3,12 +3,15 @@
 //! design.
 //!
 //! The [`registry`] finds packages and says which may be offered, the [`store`] keeps an exact copy
-//! of those, and the [`resolver`] chooses some for a turn. Nothing here knows a provider.
+//! of those, the [`resolver`] chooses some for a turn, and [`texts`] tells the assistant. Nothing here
+//! knows a provider.
 
 pub mod package;
 pub mod registry;
 pub mod resolver;
+pub mod roles;
 pub mod store;
+pub mod texts;
 
 use std::fmt;
 use std::str::FromStr;

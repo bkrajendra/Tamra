@@ -222,7 +222,7 @@ The stage is the one the user picked in the strip, else the first that is not do
 4. Skills whose `stages` and `words` both fit, then `words` alone.
 5. `with` of all of these.
 
-Within a step they go by id. Skills that are off, invalid or waiting do not take part.
+Within a step they go by id. Only the skills of a role keep the order that the role gives them, the most important one first, because the list is cut from its end. Skills that are off, invalid or waiting do not take part.
 
 Then the limits of section 6.4 apply. What does not fit is left out as a whole, from the end of the list, and is noted as "left out". It stays in the catalogue, so the assistant can still open it.
 
@@ -246,7 +246,7 @@ Tamra reads this file and never writes it. `off` are skills that Tamra should no
 
 ### 10.1 In the instructions
 
-After the guide, one line for each active skill with its id, description and path. If the list is longer than 6 KB, descriptions are cut first, then the skills outside the present stages are left out, and the list says how many.
+After the guide, an entry for each active skill with its id, description and path. If the list is longer than 6 KB, descriptions are cut first, then the skills outside the present stages are left out, and the list says how many.
 
 ### 10.2 With the message
 
@@ -254,8 +254,8 @@ The workspace spec has the rule that Tamra adds nothing to a prompt that the use
 
 ```text
 [Tamra] Stage: Board. Read these first if you have not read them in this conversation:
-- board-placement: <path>/SKILL.md
-- power-supply: <path>/SKILL.md
+- tamra/stage-board: <path>/SKILL.md
+- tamra/power-supply: <path>/SKILL.md
 ```
 
 It is sent when the stage, the list or a digest is new. Otherwise it is left out, because the assistant has read them already.
@@ -266,8 +266,12 @@ After a program has shortened a long conversation by itself, skills may be gone 
 
 `policy.rs` gets one more case: reading a file inside `skills-store/<digest>/` of a digest that was offered in this conversation runs without a question, at every access level. Reading any other digest asks as before.
 
-- **Claude Code** reads with `Read`. Such a read outside the project already reaches Tamra as a question.
-- **Codex** reads with a command, and tells which files it reads. If it does not name all of them, Tamra asks the user, as today.
+Tried on 31 December 2026 on Linux with played models, with a read-only file in a folder of the store:
+
+- **Claude Code 2.1.358** reads with `Read`, and also looks with `Glob` and `Grep`. Tamra gets each as a question with the full path.
+- **Codex 0.180.0** reads with a command such as `cat` or `sed`, and gives the full path of each file, also after a `cd` and for two commands in a line. One command with two files, such as `cat a b`, comes without names, so Tamra would ask the user. The catalogue therefore tells the assistant to open one file with each command.
+- Both are refused today in a conversation that may only look, so the case in `policy.rs` has to come before that rule.
+- Windows was not tried.
 
 ### 10.4 If it fails
 

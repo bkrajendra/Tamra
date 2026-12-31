@@ -123,7 +123,9 @@ pub fn decide(access: Access, design: &Design, tool: &Tool) -> Verdict {
         Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| is_inside(design.dir(), file)),
         Kind::Mcp(server) if server == KICAD => only_reads(design, tool),
         Kind::Mcp(server) => server == PARTS,
-        Kind::Write | Kind::Shell | Kind::Other => false,
+        // Claude Code looks up what its tools are for. Each of them is still decided about by itself.
+        Kind::Other => tool.name == "ToolSearch",
+        Kind::Write | Kind::Shell => false,
     };
     match access {
         _ if harmless => Verdict::Run,
@@ -207,6 +209,7 @@ mod tests {
         for access in [Access::Look, Access::Ask, Access::Edit] {
             assert_eq!(of(access, kicad(), "sch_list_symbols"), Verdict::Run);
             assert_eq!(of(access, kicad(), "sch_wire_plan"), Verdict::Run);
+            assert_eq!(of(access, Kind::Other, "ToolSearch"), Verdict::Run);
         }
         let changing = [
             (kicad(), "sch_apply_plan"),
@@ -218,6 +221,7 @@ mod tests {
             (Kind::Mcp("other".into()), "sch_list_symbols"),
             (Kind::Shell, "Bash"),
             (Kind::Other, "Unheard"),
+            (Kind::Mcp("other".into()), "ToolSearch"),
             (Kind::Read, "without a file"),
         ];
         for (kind, name) in changing {
