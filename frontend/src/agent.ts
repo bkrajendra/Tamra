@@ -1,4 +1,4 @@
-import type { WantedSkills } from './skills';
+import type { WantedSkills } from './skillList';
 
 // The shapes in crates/tamra/src/agent, and what a page can ask of it.
 

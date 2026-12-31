@@ -13,7 +13,7 @@ import {
   switchSkill,
   type Skill,
   type SkillList,
-} from './skills';
+} from './skillList';
 
 const GROUPS = [
   { source: 'project', title: 'From this project' },

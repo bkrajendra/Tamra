@@ -13,7 +13,7 @@ import {
   type Skill,
   type SkillText,
   type WantedSkills,
-} from './skills';
+} from './skillList';
 
 const WAIT_MS = 300;
 
