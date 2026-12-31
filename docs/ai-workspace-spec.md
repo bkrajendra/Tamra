@@ -397,7 +397,7 @@ A path check in Tamra is not a sandbox and is not described as one.
 | Brief | The agent asks what is missing: supply, interfaces, size, quantity, budget. It writes `docs/brief.md` | The user approves it |
 | Parts | Blocks and main parts, with price and stock through `pcbparts`, and alternatives | The user approves the list |
 | Schematic | Sheet by sheet, each a plan | ERC has no errors |
-| Board | Outline, stackup, rules, placement, then routing with Freerouting | DRC has no errors and no net is unrouted |
+| Board | Outline, stackup, rules, placement, then routing with Freerouting | DRC has no errors, no net is unrouted, and the rules are no looser than the limits of the chosen fab |
 | Review | `design_readiness` | It reports the design ready |
 | Manufacturing files | Gerbers, drill files, BOM and placement from `pcb_fab_package` | The files exist |
 
@@ -406,6 +406,7 @@ A path check in Tamra is not a sandbox and is not described as one.
 - `flow.rs` reads the state of each stage from the project, so it also holds after a new start and for work done with another assistant:
   - Brief and Parts are `docs/brief.md` and `docs/parts.md`. An approval is for the exact text that was shown, by its hash. It is kept in Tamra's own folder, where the project's files do not reach.
   - Schematic and Board need at least one part, because ERC finds nothing wrong with an empty sheet. Tamra runs ERC and DRC again after a turn that changed the design.
+  - Board compares the rules in `.kicad_pro` and `.kicad_dru` with `.tamra/fab.json`, if a fab is chosen. A custom rule in KiCad can loosen a minimum of the board, so those that allow less than the fab are named too.
   - Review is the last `design_readiness` in `.thingsvu/journal.jsonl` that covers the schematic, the parts list and the board. It holds as long as the files have the hashes noted there. "Candidate" is not ready.
   - Manufacturing files count when those that `fab/<name>-checks.json` lists are there and newer than the schematic and the board.
 - Tamra refuses a recorded review and `pcb_fab_package` while something is not saved, because their results are taken for those of the files.

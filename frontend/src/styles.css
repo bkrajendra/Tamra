@@ -2645,6 +2645,22 @@ a.button {
   overflow-wrap: anywhere;
 }
 
+.stage ul {
+  margin: 0 0 8px;
+  padding-inline-start: 18px;
+  list-style: disc;
+}
+
+.stage summary {
+  padding-inline: 0;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.stage details {
+  margin-bottom: 8px;
+}
+
 .stage .warn {
   color: var(--warn);
 }
