@@ -6,6 +6,7 @@
 //! program may do, keeps the conversations and tells the pages.
 
 mod api;
+mod compared;
 mod design;
 mod manager;
 mod past;

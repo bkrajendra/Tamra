@@ -1,5 +1,7 @@
 // The shapes in crates/tamra/src/agent, and what a page can ask of it.
 
+import type { Point, Project } from './api';
+
 /** A program that can be talked to, such as Claude Code or Codex. */
 export interface Provider {
   id: string;
@@ -263,4 +265,80 @@ export const clearHistory = () => ask<void>('DELETE', 'history');
 /** `discard` loses what the assistant has not saved, `anyway` undoes what others changed since. */
 export const goBack = (entry: number, agreed: { discard?: boolean; anyway?: boolean }) =>
   ask<void>('POST', `history/${entry}/back`, agreed);
+export interface Connections {
+  added: { name: string; pins: string[] }[];
+  removed: { name: string; pins: string[] }[];
+  renamed: { before: string; after: string }[];
+  /** `null` is no connection. */
+  pins: { part: string; reference: string; number: string; name: string; before: string | null; after: string | null; place: Place }[];
+}
+
+/** On a sheet, or on the board where there is none. */
+export interface Place {
+  sheet: string | null;
+  layer: string | null;
+  atMm: Point;
+}
+
+export interface Property {
+  property: string;
+  before: string | null;
+  after: string | null;
+}
+
+export interface PartChange {
+  id: string;
+  reference: string;
+  value: string;
+  place: Place;
+  what: 'added' | 'removed' | 'changed';
+  changes?: Property[];
+}
+
+export interface CopperChange {
+  net: string;
+  tracksAdded: number;
+  tracksRemoved: number;
+  viasAdded: number;
+  viasRemoved: number;
+  lengthBeforeMm: number;
+  lengthAfterMm: number;
+  areaBeforeMm2: number;
+  areaAfterMm2: number;
+}
+
+/** What a turn changed. */
+export interface Changes {
+  /** `null` if it is the same, or could not be read. */
+  schematic: {
+    /** `null` if they are not known. */
+    connections: Connections | null;
+    parts: PartChange[];
+    sheetsAdded: string[];
+    sheetsRemoved: string[];
+    drawing: { sheet: string; symbols: string[]; wires: number; labels: number; page: Property[] }[];
+  } | null;
+  board: {
+    connections: Connections;
+    parts: PartChange[];
+    moved: { id: string; reference: string; distanceMm: number; turnedDeg: number; side: string | null; place: Place }[];
+    board: Property[];
+    copper: CopperChange[];
+  } | null;
+  settings: Property[];
+  /** The names of the sheets, by their ids. */
+  sheets: Record<string, string>;
+  problems: string[];
+}
+
+/** The project before and after a turn. `null` if there was no design. */
+export interface Drawings {
+  before: Project | null;
+  after: Project | null;
+}
+
+export const readChanges = (entry: number) => ask<Changes>('GET', `history/${entry}/changes`);
+/** Takes until KiCad has drawn both. */
+export const readDrawings = (entry: number) => ask<Drawings>('GET', `history/${entry}/drawings`);
+export const pastAsset = (entry: number, asset: string) => `/api/v1/agent/history/${entry}/assets/${asset}`;
 export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;
