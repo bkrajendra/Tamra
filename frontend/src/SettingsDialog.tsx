@@ -3,6 +3,7 @@ import { AppearanceSettings } from './AppearanceSettings';
 import { HistorySettings } from './Changed';
 import { Dialog } from './Dialog';
 import { ChatSettings } from './Providers';
+import { SkillSettings } from './SkillSettings';
 import { ToolList } from './ToolList';
 import { UpdateSettings } from './Updates';
 
@@ -21,6 +22,12 @@ export function SettingsDialog({ host, onClose }: Props) {
         <ToolList tools={host.tools} settings={host.settings} />
         <h3>Chat</h3>
         <ChatSettings host={host} />
+        {host.settings.chat && (
+          <>
+            <h3>Skills</h3>
+            <SkillSettings />
+          </>
+        )}
         {host.open && (
           <>
             <h3>Undo</h3>

@@ -120,6 +120,23 @@ Proposed connections appear as a diagram with a table of pins below it. Click th
 
 You can hide the chat altogether in Settings.
 
+### Skills
+
+A skill is a text with a method for one kind of work, such as how to lay out a board step by step. Tamra comes with one for each stage. The chip at the message field, such as "Board: 1 skill", shows what Tamra tells the assistant to read with your message. Press it to see the exact text, leave a skill out or add another one. After you have sent the message, a line in the chat says which skills the assistant opened. It cannot tell whether the assistant followed them.
+
+In Settings under "Skills" you can read each skill, switch it off, or stop Tamra from suggesting any. To use skills of your own, press "Add a folder…". A skill is a folder with a file `SKILL.md` that begins like this:
+
+```markdown
+---
+name: house-style
+description: How we draw our schematics. Use when a sheet is drawn or changed.
+---
+```
+
+The folder has the same name as the skill. A project can bring skills too, in `.tamra/skills`. They stay off until you have read and allowed them in Settings, and again when their text changes, because a project may come from somebody else.
+
+No skill changes what the assistant may do. What it reads of a skill goes to the company that makes the assistant.
+
 ## From a brief to manufacturing files
 
 The strip above the chat shows six stages. Press one to see how far it is and what to do next.

@@ -25,7 +25,7 @@ use super::{
 };
 use crate::folders::{home, shown};
 use crate::server::new_token;
-use crate::skills::offer::Offer;
+use crate::skills::offer::{Offer, Told};
 
 /// How long an approval waits for the user.
 const APPROVAL_LIMIT: Duration = Duration::from_secs(30 * 60);
@@ -169,6 +169,8 @@ pub struct Prompt {
     pub id: String,
     pub text: String,
     pub skills: Arc<Offer>,
+    /// Go on without the skills that were asked for and cannot be had.
+    pub anyway: bool,
 }
 
 impl Manager {
@@ -266,6 +268,11 @@ impl Manager {
         })
     }
 
+    /// What a conversation knows of skills.
+    pub fn told(&self, project: &Path, id: &str) -> Option<Told> {
+        self.conversation(project, id).ok().map(|c| c.skills)
+    }
+
     /// The digests of all skills that a conversation may come back to. Blocks.
     pub fn skills_told(&self) -> BTreeSet<String> {
         let all = self.store.all();
@@ -361,6 +368,10 @@ impl Manager {
         }
         if self.is_busy() {
             return refuse("turn-running", "The agent is still working. Stop it first, or wait.");
+        }
+        let missing = prompt.skills.missing(!log.has_prompts());
+        if !missing.is_empty() && !prompt.anyway {
+            return refuse("skills-missing", missing.join("\n"));
         }
         if let Some(running) = live.as_ref().filter(|l| l.id == id) {
             let (reply, answer) = oneshot::channel();
@@ -662,6 +673,7 @@ impl Work {
     /// Notes a prompt, which starts a turn. Gives what the program gets.
     fn begin(&mut self, prompt: &Prompt, state: State) -> String {
         let mut text = with_note(&self.log.went_back(), &prompt.text);
+        let missing = prompt.skills.missing(!self.log.has_prompts());
         let attached = prompt.skills.attach(&mut self.conversation.skills);
         self.design.offer_skills(self.conversation.skills.copies.clone());
         self.design.begin_turn();
@@ -681,6 +693,10 @@ impl Work {
             id: prompt.id.clone(),
             text: prompt.text.clone(),
         });
+        if !missing.is_empty() {
+            let text = format!("Without a skill that was asked for. {}.", missing.join("; "));
+            self.log.add(Event::Notice { text });
+        }
         if let Some(attached) = attached {
             text = format!("{}\n\n{text}", attached.text);
             self.log.add(Event::Skills(attached));
@@ -1159,6 +1175,7 @@ mod tests {
                 id: id.into(),
                 text: format!("do {id}"),
                 skills: self.skills.clone(),
+                anyway: false,
             };
             self.manager
                 .prompt(self.dir.path(), &self.id, prompt, vec![], self.past.clone(), false)
@@ -1337,7 +1354,12 @@ mod tests {
         };
         let choice = resolver::choose(&found, &input);
         let stage = Some(stage);
-        Arc::new(Offer { found, choice, stage })
+        Arc::new(Offer {
+            found,
+            choice,
+            stage,
+            attached: vec![],
+        })
     }
 
     #[tokio::test(start_paused = true)]
@@ -1518,6 +1540,7 @@ mod tests {
             id: "q".into(),
             text: "q".into(),
             skills: Arc::default(),
+            anyway: false,
         };
         let past = stage.past.clone();
         let refused = stage

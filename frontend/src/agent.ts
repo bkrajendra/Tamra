@@ -1,3 +1,5 @@
+import type { WantedSkills } from './skillList';
+
 // The shapes in crates/tamra/src/agent, and what a page can ask of it.
 
 import type { Point, Project } from './api';
@@ -287,9 +289,12 @@ export const changeConversation = (id: string, change: { access?: Access; model?
   ask<Conversation>('PATCH', at(id), change);
 /** With `discard` also when that loses changes. */
 export const deleteConversation = (id: string, discard = false) => ask<void>('DELETE', `${at(id)}?discard=${discard}`);
-/** `prompt` is the page's own id for it, so that nothing is asked twice. `discard` lets another conversation lose changes. */
-export const sendPrompt = (id: string, prompt: string, text: string, discard = false) =>
-  ask<void>('POST', `${at(id)}/prompts?discard=${discard}`, { id: prompt, text });
+/**
+ * `prompt` is the page's own id for it, so that nothing is asked twice. `discard` lets another
+ * conversation lose changes, and `anyway` goes on without skills that cannot be had.
+ */
+export const sendPrompt = (id: string, prompt: string, text: string, skills: WantedSkills, discard = false, anyway = false) =>
+  ask<void>('POST', `${at(id)}/prompts?discard=${discard}`, { id: prompt, text, skills, anyway });
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });

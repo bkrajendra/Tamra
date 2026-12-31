@@ -21,6 +21,8 @@ pub struct Input<'a> {
     pub facts: Facts,
     /// What the user attached to this message.
     pub attached: &'a [Id],
+    /// What the user took off this message.
+    pub without: &'a [Id],
     /// The skills of the role that works on the stage, the most important one first.
     pub role: &'a [Id],
     /// The user lets Tamra suggest skills by itself.
@@ -44,6 +46,7 @@ pub const NOTHING: Input = Input {
         has_board: false,
     },
     attached: &[],
+    without: &[],
     role: &[],
     suggest: true,
 };
@@ -136,11 +139,13 @@ fn usable<'a>(found: &'a Found, id: &Id) -> Result<&'a Package, LeftOut> {
 struct List<'a> {
     entries: Vec<(Entry<Because>, &'a Package)>,
     left_out: Vec<Entry<LeftOut>>,
+    /// Never to be added.
+    without: &'a [Id],
 }
 
 impl<'a> List<'a> {
     fn add(&mut self, id: &Id, package: &'a Package, reason: Because) {
-        if !self.entries.iter().any(|(e, _)| e.id == *id) {
+        if !self.without.contains(id) && !self.entries.iter().any(|(e, _)| e.id == *id) {
             self.entries.push((Entry { id: id.clone(), reason }, package));
         }
     }
@@ -152,8 +157,11 @@ impl<'a> List<'a> {
     }
 }
 
-pub fn choose(found: &Found, input: &Input) -> Choice {
-    let mut list = List::default();
+pub fn choose<'a>(found: &'a Found, input: &Input<'a>) -> Choice {
+    let mut list = List {
+        without: input.without,
+        ..List::default()
+    };
     let mut ask = vec![];
     let off_here = |id: &Id| found.wishes.off.contains(id);
 
@@ -180,7 +188,7 @@ pub fn choose(found: &Found, input: &Input) -> Choice {
                 Err(_) => {}
             }
         }
-        for id in &found.wishes.wants {
+        for id in found.wishes.wants.iter().filter(|id| !input.without.contains(id)) {
             match usable(found, id) {
                 Ok(_) if off_here(id) => list.leave_out(id, LeftOut::OffHere),
                 Ok(package) => list.add(id, package, Because::Project),

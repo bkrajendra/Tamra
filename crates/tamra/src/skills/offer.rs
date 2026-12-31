@@ -9,13 +9,27 @@ use serde::{Deserialize, Serialize};
 use super::registry::Found;
 use super::resolver::{Because, Choice, Entry, LeftOut};
 use super::texts::{self, Handed};
+use super::Id;
 use crate::{flow, folders};
+
+/// What the user chose for one message.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Wanted {
+    /// The stage that is open above the chat. Without it, the first that is not done counts.
+    pub stage: Option<flow::Id>,
+    pub attached: Vec<Id>,
+    /// Suggestions that the user took off.
+    pub without: Vec<Id>,
+}
 
 #[derive(Debug, Default)]
 pub struct Offer {
     pub found: Found,
     pub choice: Choice,
     pub stage: Option<flow::Id>,
+    /// What the user added by hand.
+    pub attached: Vec<Id>,
 }
 
 /// What a conversation has been told about skills, kept with it.
@@ -62,6 +76,17 @@ pub struct Offered {
 }
 
 impl Offer {
+    /// What was asked for and cannot be had, with the reason. What the project asks for counts only
+    /// with the `first` message, so that the user is not asked again and again.
+    pub fn missing(&self, first: bool) -> Vec<String> {
+        let asked = self.choice.ask.iter().filter(|id| first || self.attached.contains(id));
+        let reasons = asked.filter_map(|id| {
+            let left_out = self.choice.left_out.iter().find(|entry| entry.id == *id)?;
+            Some(format!("{}: {}", id.name, left_out.reason))
+        });
+        reasons.collect()
+    }
+
     pub fn catalogue(&self) -> Option<String> {
         texts::catalogue(&self.found, self.stage)
     }

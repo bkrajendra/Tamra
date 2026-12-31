@@ -6,6 +6,7 @@
 //! of those, the [`resolver`] chooses some for a turn, and [`texts`] tells the assistant. An [`offer`] is
 //! all of that for one message. Nothing here knows a provider.
 
+mod api;
 pub mod offer;
 pub mod package;
 pub mod registry;
@@ -13,6 +14,8 @@ pub mod resolver;
 pub mod roles;
 pub mod store;
 pub mod texts;
+
+pub use api::routes;
 
 use std::fmt;
 use std::str::FromStr;

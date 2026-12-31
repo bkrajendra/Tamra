@@ -102,6 +102,72 @@ try {
     assert.equal((await app.ask('DELETE', `agent/conversations/${looking}`)).status, 204);
   });
 
+  await check('has the user allow the skills of a project, and lets them choose', async () => {
+    const own = join(project, '.tamra/skills/house-style');
+    mkdirSync(own, { recursive: true });
+    const body = (text) => `---\nname: house-style\ndescription: How we draw.\n---\n${text}\n`;
+    writeFileSync(join(own, 'SKILL.md'), body('Ground points down.'));
+    writeFileSync(join(project, '.tamra/skills.json'), JSON.stringify({ schema: 1, wants: ['project/house-style'] }));
+    const style = async () => (await app.ask('GET', 'skills')).body.skills.find((s) => s.id === 'project/house-style');
+    const change = (what, body) => app.ask('POST', `skills/${what}`, body);
+    assert.equal((await fetch(`${app.origin}/api/v1/skills`)).status, 401);
+    const { state, digest } = await style();
+    assert.equal(state, 'waiting');
+
+    const styling = await create(app);
+    const send = (id, more) => app.ask('POST', `agent/conversations/${styling}/prompts`, { id, text: 'Hello.', ...more });
+    const refused = await send('s1');
+    assert.deepEqual([refused.status, refused.body.code, refused.body.error], [409, 'skills-missing', 'house-style: you did not allow it yet']);
+    assert.equal((await send('s1', { anyway: true })).status, 202);
+    const without = await follow(app, styling, 0, is('turn-finished'));
+    assert.match(without.find(is('notice')).data.text, /house-style: you did not allow it yet/);
+
+    const [{ file, text }] = (await app.ask('GET', 'skills/project/house-style')).body;
+    assert.deepEqual([file, text], ['SKILL.md', body('Ground points down.')]);
+    assert.equal((await change('project/house-style', { allow: '0'.repeat(64) })).status, 409, 'another text');
+    assert.equal((await change('tamra/stage-brief', { allow: digest })).status, 404);
+    assert.equal((await change('project/house-style', { allow: digest })).status, 204);
+    assert.equal((await style()).state, 'active');
+
+    const choose = async (skills) => (await change('choose', { text: 'x', conversation: styling, skills })).body;
+    const board = await choose({ stage: 'board' });
+    assert.deepEqual([board.stage, board.offered], ['Board', ['tamra/stage-board', 'project/house-style']]);
+    const chosen = { stage: 'board', without: ['tamra/stage-board'], attached: ['tamra/stage-files'] };
+    const preview = await choose(chosen);
+    assert.deepEqual(preview.offered, ['tamra/stage-files', 'project/house-style']);
+    assert.equal((await send('s2', { skills: chosen })).status, 202);
+    const second = await follow(app, styling, last(without), is('turn-finished'));
+    const { data } = second.find(is('skills'));
+    assert.equal(data.text, preview.attached.text, 'what was shown is what is sent');
+    assert.equal((await choose(chosen)).attached, null, 'nothing is new');
+
+    writeFileSync(join(own, 'SKILL.md'), body('Ground points up.'));
+    assert.equal((await style()).state, 'waiting', 'the text has changed');
+    const given = (await app.ask('GET', `skills/copies/${digest}`)).body;
+    assert.equal(given[0].text, body('Ground points down.'), 'what the turn was given');
+    assert.equal((await app.ask('GET', 'skills/copies/..%2F..')).status, 404);
+
+    assert.equal((await change('tamra/stage-brief', { on: false })).status, 204);
+    assert.deepEqual((await choose({ stage: 'brief' })).offered, []);
+    const off = await send('s3', { skills: { attached: ['tamra/stage-brief'] } });
+    assert.equal(off.body.error, 'stage-brief: it is switched off');
+    assert.equal((await change('tamra/stage-brief', { on: true })).status, 204);
+    assert.equal((await change('suggest', { on: false })).status, 204);
+    assert.deepEqual((await choose({ stage: 'board' })).offered, []);
+    assert.equal((await change('suggest', { on: true })).status, 204);
+
+    assert.equal((await change('folders', { path: join(work, 'none'), look: true })).status, 404);
+    mkdirSync(join(work, 'mine/bench'), { recursive: true });
+    writeFileSync(join(work, 'mine/bench/SKILL.md'), '---\nname: bench\ndescription: How we measure.\n---\nWarm up first.\n');
+    assert.equal((await change('folders', { path: join(work, 'mine'), look: true })).status, 204);
+    const { folders, skills } = (await app.ask('GET', 'skills')).body;
+    assert.equal(skills.find((s) => s.id === 'user/bench').state, 'active');
+    assert.equal((await change('folders', { path: folders[0], look: false })).status, 204);
+    assert.equal((await app.ask('GET', 'skills')).body.skills.some((s) => s.id === 'user/bench'), false);
+    rmSync(join(project, '.tamra'), { recursive: true });
+    assert.equal((await app.ask('DELETE', `agent/conversations/${styling}`)).status, 204);
+  });
+
   await check('keeps the project as it was before a turn', async () => {
     assert.equal(seenChanges(await follow(app, id, 0, (e) => e.sequence === at)), 0, 'another file is no part of the design');
     await prompt(app, id, 'note');

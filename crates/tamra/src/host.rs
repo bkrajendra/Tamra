@@ -24,10 +24,10 @@ use crate::folders::shown;
 use crate::recent::Recent;
 use crate::render::{self, State};
 use crate::settings::{Kept, Settings};
-use crate::skills::offer::Offer;
-use crate::skills::registry::{Choices, Registry};
+use crate::skills::offer::{Offer, Wanted};
+use crate::skills::registry::{Choices, Found, Registry};
 use crate::skills::resolver::{choose, Facts, Input};
-use crate::skills::roles;
+use crate::skills::{roles, Id};
 use crate::tools::{Tools, ToolsView};
 use crate::update::{self, Updates};
 use crate::watch::Watcher;
@@ -228,37 +228,82 @@ impl Host {
         &self.settings
     }
 
+    fn skill_choices(&self) -> Choices {
+        let settings = self.settings.now().skills;
+        Choices {
+            off: settings.off,
+            folders: settings.folders,
+        }
+    }
+
+    /// All skills there are, with those of the open project.
+    pub async fn skills(&self) -> Found {
+        let (skills, choices, open) = (self.skills.clone(), self.skill_choices(), self.current());
+        let looking = move || skills.look(open.as_ref().map(|o| o.state.dir()), &choices, agent::now());
+        tokio::task::spawn_blocking(looking).await.unwrap_or_default()
+    }
+
+    pub async fn skill_texts(&self, id: Id) -> Result<Vec<(String, String)>, Refusal> {
+        let found = self.skills().await;
+        let skills = self.skills.clone();
+        let reading = move || match found.get(&id) {
+            Some(skill) => skills.texts(skill).or_else(|why| refuse("changed-since", why)),
+            None => refuse("not-found", "There is no such skill."),
+        };
+        let read = tokio::task::spawn_blocking(reading).await;
+        read.unwrap_or_else(|e| refuse("start-failed", e.to_string()))
+    }
+
+    pub async fn skill_copy(&self, digest: String) -> Result<Vec<(String, String)>, Refusal> {
+        let skills = self.skills.clone();
+        let read = tokio::task::spawn_blocking(move || skills.copied(&digest)).await;
+        let copied = read.unwrap_or_default();
+        copied.map_or_else(|| refuse("not-found", "Tamra has no copy of this text any more."), Ok)
+    }
+
+    /// Allows this text of a skill of the open project, or none.
+    pub async fn allow_skill(&self, name: String, digest: Option<String>) -> Result<(), Refusal> {
+        let Some(open) = self.current() else {
+            return refuse("not-found", "No project is open.");
+        };
+        let skills = self.skills.clone();
+        let allowing = move || skills.allow(open.state.dir(), &name, digest.as_deref());
+        let allowed = tokio::task::spawn_blocking(allowing).await;
+        let allowed = allowed.unwrap_or_else(|e| Err(e.to_string()));
+        allowed.or_else(|why| refuse("changed-since", why))
+    }
+
     /// The skills for a message about the open project.
-    pub async fn offer(&self, open: &Open, message: String) -> Offer {
+    pub async fn offer(&self, open: &Open, message: String, wanted: Wanted) -> Offer {
         let project = open.state.view();
-        let stage = open.flow.now(&project);
+        let stage = wanted.stage.or_else(|| open.flow.now(&project));
         let has_board = project.board.status != Status::Absent;
         let copper = project.board.items.iter().filter(|layer| layer.copper).count() as u32;
         let facts = Facts {
             copper_layers: (copper > 0).then_some(copper),
             has_board,
         };
-        let (skills, settings, dir) = (
-            self.skills.clone(),
-            self.settings.now().skills,
-            open.state.dir().to_owned(),
-        );
-        let choices = Choices {
-            off: settings.off,
-            folders: settings.folders,
-        };
+        let (skills, choices) = (self.skills.clone(), self.skill_choices());
+        let suggest = self.settings.now().skills.suggest;
+        let dir = open.state.dir().to_owned();
         let choosing = move || {
             let found = skills.look(Some(&dir), &choices, agent::now());
             let input = Input {
                 stage,
                 message: &message,
                 facts,
-                attached: &[],
+                attached: &wanted.attached,
+                without: &wanted.without,
                 role: &stage.map(roles::skills).unwrap_or_default(),
-                suggest: settings.suggest,
+                suggest,
             };
             let choice = choose(&found, &input);
-            Offer { found, choice, stage }
+            Offer {
+                found,
+                choice,
+                stage,
+                attached: wanted.attached,
+            }
         };
         // A fault in here must not keep the user from asking.
         let chosen = tokio::task::spawn_blocking(choosing).await;

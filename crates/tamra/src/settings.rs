@@ -99,6 +99,20 @@ impl Kept {
         self.now.subscribe()
     }
 
+    pub fn change_skills(&self, change: impl FnOnce(&mut Skills)) -> Result<(), String> {
+        let mut result = Ok(());
+        self.now.send_modify(|now| {
+            change(&mut now.skills);
+            result = self.write(now);
+        });
+        result
+    }
+
+    fn write(&self, now: &Settings) -> Result<(), String> {
+        let Some(file) = &self.file else { return Ok(()) };
+        json::write(file, now).map_err(|e| format!("The settings could not be saved: {e}"))
+    }
+
     pub fn change(&self, change: Change) -> Result<(), String> {
         let kicad_cli = change.kicad_cli.as_deref().map(str::trim);
         let kicad_cli = match kicad_cli {
@@ -124,9 +138,7 @@ impl Kept {
             if let Some(cli) = kicad_cli {
                 now.kicad_cli = cli;
             }
-            if let Some(file) = &self.file {
-                result = json::write(file, now).map_err(|e| format!("The settings could not be saved: {e}"));
-            }
+            result = self.write(now);
         });
         result
     }

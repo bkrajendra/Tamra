@@ -328,6 +328,12 @@ impl Log {
         events.any(|(e, _)| matches!(&e.event, Event::Prompt { id, .. } if id == wanted))
     }
 
+    pub fn has_prompts(&self) -> bool {
+        let inner = self.inner.lock().unwrap();
+        let mut events = inner.events.iter();
+        events.any(|(e, _)| matches!(e.event, Event::Prompt { .. }))
+    }
+
     /// How the user went back since the last prompt: the number of turns, and whether they came back.
     pub fn went_back(&self) -> Vec<(usize, bool)> {
         let inner = self.inner.lock().unwrap();
