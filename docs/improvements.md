@@ -101,7 +101,7 @@ What it does not hold: `fab`, other files in the folder, files outside of it, an
 6. Write each file next to its target and replace it. Remove files that the undone turns had added to the design. If one step fails, put back what was replaced and say so.
 7. Compare the hashes with the manifest, draw again, and let the stages go back where they have to.
 
-The next message carries a visible note for the assistant: "The user went back to before turn 7. Read the files again." Without it the assistant goes on from a design that no longer exists.
+The next message carries a note for the assistant that the user has undone turns and that it has to read the files again. The chat shows a line of its own about it. Without it the assistant goes on from a design that no longer exists.
 
 ### 3.6 Done when
 

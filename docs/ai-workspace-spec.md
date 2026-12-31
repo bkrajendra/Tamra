@@ -272,7 +272,9 @@ An ended conversation can be resumed if the provider can.
 | `prompt` | What the user asked, with the page's id for it |
 | `text` | A piece of an answer |
 | `tool-started`, `tool-finished` | One tool call, with a short summary and a bounded result |
-| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one |
+| `approval-wanted`, `approval-withdrawn`, `approval-settled` | See section 10. The first holds the plan that the tool would carry out, if there is one, and the reason if there is no way back |
+| `changed` | The turn changed files of the design: their names, the entry in the project's history, and what going back would not bring back. It comes before `turn-finished` |
+| `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
 | `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
@@ -299,6 +301,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
+| GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
+| POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 
@@ -315,7 +319,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 ### 10.1 Who writes to a project
 
-- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file.
+- **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file. After a click by the user it also changes the page settings, and puts the files of the design back to what they were before a turn.
 - **The agent's tools** make every later change, under the access level that the user chose.
 - **The viewer** stays read-only: opening, drawing and checking a project changes nothing in it.
 
@@ -325,16 +329,18 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | --- | --- | --- | --- |
 | Read the project, run checks, make a plan | Runs | Runs | Runs |
 | Open or close a document of the project | Runs | Runs | Runs |
-| Make a checkpoint | Denied | Asks | Runs |
-| Apply a plan, save, set a field | Denied | Asks | Runs, after a checkpoint |
+| Make a checkpoint in the project (`checkpoint_create`) | Denied | Asks | Runs |
+| Apply a plan, save, set a field | Denied | Asks | Runs, once Tamra has kept the project as it was |
 | Restore a checkpoint, discard unsaved work, accept a finding | Denied | Asks | Asks |
 | Write other files in the project | Denied | Asks | Asks |
 | Edit `.kicad_*` files as text | Denied | Denied | Denied |
 | Shell commands | Denied | Asks | Asks |
 
 - "Edit" is chosen for one conversation and never remembered: the next one asks again.
-- In "Edit", each turn needs its own checkpoint of the project before its first change. Without one Tamra refuses the change and tells the agent to make one. `pcb_apply_plan` can also make its own.
-- "Edit" still asks about what a checkpoint does not promise to take back: a plan for another sheet than the root, a plan that Tamra did not see, and a document outside the project.
+- Before the first change of a turn, in "Ask" and in "Edit", Tamra keeps the files of the design in its own state folder: every sheet, the board, rules, libraries of the project and the papers. The answer to the agent waits for it. After the turn Tamra keeps them again. This needs no click, because nothing in the project changes. In "Ask" it is done when the user agrees, so that what the user changed while the question waited is not taken for the agent's.
+- If Tamra cannot keep them, "Edit" refuses the change, and in "Ask" the card says that there is no way back.
+- "Edit" still asks about a plan that Tamra did not see and a document outside the project.
+- A turn that ran nothing but reading, or changed no file of the design, leaves nothing behind.
 - A tool that Tamra does not know asks, and "Look" denies it.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
 - The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.

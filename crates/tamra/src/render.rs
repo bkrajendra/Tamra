@@ -492,6 +492,12 @@ impl State {
         Ok((findings, design))
     }
 
+    /// The changes that are not saved, and why some of them are not known.
+    pub fn unsaved(&self) -> (tamra_kicad::Unsaved, Vec<String>) {
+        let live = self.live.lock().unwrap();
+        (live.unsaved(), live.unknown())
+    }
+
     /// Has the project read again, and drawn where it changed.
     pub fn files_changed(&self) {
         self.redraw.notify_one();

@@ -32,6 +32,7 @@ const create = async (app, access) => {
   assert.equal(made.status, 201, JSON.stringify(made));
   return made.body.id;
 };
+const seenChanges = (events) => events.filter(is('changed')).length;
 function runs(process_) {
   try {
     process.kill(process_, 0);
@@ -81,6 +82,46 @@ try {
     assert.equal(readFileSync(join(project, 'mixer.kicad_sch'), 'utf8'), sheet);
     at = last(rest);
     rmSync(written);
+  });
+
+  await check('keeps the project as it was before a turn', async () => {
+    assert.equal(seenChanges(await follow(app, id, 0, (e) => e.sequence === at)), 0, 'another file is no part of the design');
+    await prompt(app, id, 'note');
+    const asked = await follow(app, id, at, is('approval-wanted'));
+    assert.equal(asked.at(-1).data.noWayBack, undefined);
+    await app.ask('POST', `agent/conversations/${id}/approvals/${asked.at(-1).data.request}`, { allow: true });
+    const rest = await follow(app, id, last(asked), is('turn-finished'));
+    const { files, gaps } = rest.find(is('changed')).data;
+    assert.deepEqual([files, gaps], [['docs/decisions.md'], []]);
+    at = last(rest);
+
+    const paper = join(project, 'docs/decisions.md');
+    const back = (entry, agreed = {}) => app.ask('POST', `agent/history/${entry}/back`, agreed);
+    const entries = async () => (await app.ask('GET', 'agent/history')).body.entries;
+    const [turn] = await entries();
+    assert.deepEqual([turn.files, turn.active, turn.takesBack], [['docs/decisions.md'], true, []]);
+    writeFileSync(paper, 'by the user');
+    const refused = await back(turn.id);
+    assert.deepEqual([refused.status, refused.body.code], [409, 'changed-since']);
+    writeFileSync(paper, 'written');
+    assert.equal((await back(turn.id)).status, 204);
+    assert.equal(existsSync(paper), false);
+    const [undone, redo] = await entries();
+    assert.deepEqual([undone.active, redo.active, redo.takesBack], [false, true, [turn.id]]);
+    assert.equal((await back(turn.id)).body.code, 'not-found');
+    // The agent is told, and the user sees only their own words.
+    await prompt(app, id, 'hello');
+    const told = await follow(app, id, at, is('turn-finished'));
+    assert.deepEqual(told.find(is('went-back')).data, { turns: 1, again: false });
+    assert.equal(told.find(is('prompt')).data.text, 'hello');
+    assert.match(texts(told), /hasundone.*hello/);
+    assert.equal((await back(redo.id)).status, 204);
+    assert.equal(readFileSync(paper, 'utf8'), 'written');
+    assert.deepEqual((await entries()).map((e) => e.active), [true]);
+    at = last(await follow(app, id, last(told), is('went-back')));
+    assert.equal((await app.ask('DELETE', 'agent/history')).status, 204);
+    assert.deepEqual((await app.ask('GET', 'agent/history')).body, { entries: [], bytes: 0 });
+    rmSync(join(project, 'docs'), { recursive: true });
   });
 
   await check('is not cut short, and stops when asked', async () => {
@@ -168,14 +209,12 @@ try {
     assert.equal((await app.ask('DELETE', `agent/conversations/${second}`)).status, 204);
   });
 
-  await check('edits alone, after a checkpoint', async () => {
+  await check('edits alone, because it can be taken back', async () => {
     const editing = await create(app, 'edit');
-    await prompt(app, editing, 'open plan apply checkpoint apply save write');
+    await prompt(app, editing, 'open plan apply save write');
     const seen = await follow(app, editing, 0, is('approval-wanted'));
     const finished = seen.filter(is('tool-finished')).map((e) => [e.data.call, e.data.ok]);
     assert.deepEqual(finished.slice(2), [
-      ['c-sch_apply_plan', false],
-      ['c-checkpoint_create', true],
       ['c-sch_apply_plan', true],
       ['c-sch_save', true],
     ]);

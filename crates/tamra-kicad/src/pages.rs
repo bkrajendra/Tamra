@@ -544,7 +544,7 @@ fn is_sheet(path: &Path) -> bool {
 }
 
 /// KiCad has this file beside each one that a window of it shows.
-fn lock_of(path: &Path) -> PathBuf {
+pub(crate) fn lock_of(path: &Path) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     path.with_file_name(format!("~{name}.lck"))
 }

@@ -218,6 +218,7 @@ impl Reader {
             request,
             tool,
             plan: None,
+            no_way_back: None,
         })]
     }
 }
