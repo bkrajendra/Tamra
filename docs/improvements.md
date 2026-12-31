@@ -22,8 +22,19 @@ ThingsVU Node V1.0 was made by JLCPCB from the files in its `fab` folder, and th
 | No way back from a turn in "Ask" | Every approval is a risk | Section 3 |
 | A long plan in the approval card, and no picture of the difference | Approving without looking | Section 4 |
 | Nobody except the author checked the design | The same misreading of a datasheet twice | Section 8 |
-| About 99,700 tokens of context in the first turn | Allowance spent before any design work | Section 6 |
+| About 99,500 tokens of context in the first turn | Allowance spent before any design work | Section 6 |
 | Datasheet PDFs could not be read | Pins and limits from memory | Section 9 |
+
+### 1.1 The last two stages
+
+On 1 January 2027 a copy of the design of 29 December went from the review to the files, with `ToolSearch` allowed as in section 6.1. It took two prompts, 28 calls, about four minutes and $1.39 at list price. The conversation had read 45,700 tokens after the review and 101,900 at the end.
+
+- **The files are complete.** Gerbers, drill files, parts list and placement file agree with the board, and KiCad's own DRC and ERC have no errors. Nobody has ordered them, and the rotations need a look in the fab's preview.
+- **The review found a real fault.** The sensor's keep-out was misplaced as well. Once it was right, two nets ran through it. The assistant explained both ways out, and moved the tracks when told to.
+- **The antenna keep-out was not found by any check.** It lay outside the board, and `pcb_footprint_update_plan` said that the module matches its library. DRC of the tool only said that the module's library is missing, though it is in the project. KiCad's DRC in the project folder does find it there and reports a difference, so the tool probably checks a copy without the project's libraries. The keep-out was put back by changing to a copy of the footprint and back, and then tried with a track across it.
+- **A repaired footprint is still reported** as different from its library, by KiCad too. So that warning cannot tell a misplaced keep-out from a harmless difference. `kicad-ai-mcp` should compare the place of keep-outs itself and offer the repair.
+- **Accepted findings expire** when their nets change, which is right. The user then has to accept the same three again, with a reason in the chat. A button beside the finding would do.
+- **Tamra marks the files as done while the review is "candidate".** The two stages do not know of each other. Task 3.7 should show that.
 
 ## 2. What is in the release
 
@@ -131,11 +142,26 @@ Claude Code already sends `rate_limit_event`, and Tamra drops it (`providers/cla
 
 ### 6.1 Smaller first turn
 
-Tamra's own guide has 7 KB, which is about 1,700 tokens. The other 98,000 come from somewhere else. The likely cause is the description of about 100 tools in `kicad-ai-mcp`, which is a guess until it is measured.
+Measured on 1 January 2027 with Claude Code 2.1.358 and `kicad-ai-mcp` 0.25.1, started as Tamra 0.2.0 starts it. The numbers are Claude Code's own breakdown before the first message. The total fits the first turn that was recorded on 29 December.
 
-1. **Measure** the first turn: no servers, each server alone, both, with and without the guide.
-2. **Take the cheapest step that helps**, in this order: let the assistant load tool descriptions when needed, if its program can; shorten the descriptions in `kicad-ai-mcp`; add an option there that serves only groups of tools, such as `schematic`, `board` and `review`.
+| Part | Tokens |
+| --- | --- |
+| Tool descriptions of `kicad-ai-mcp`, 100 tools | about 77,000 (`pcb_*` 43,900, `sch_*` 20,400) |
+| Tool descriptions of `pcbparts`, 15 tools | about 7,100 |
+| Claude Code's own tools | 6,453 |
+| Claude Code's own instructions | 2,920 |
+| Tamra's guide | 2,391 |
+| Instructions of the two servers | 1,784 |
+| The user's own `CLAUDE.md` and the hook of a plugin of theirs | 1,424 |
+| **All** | **99,084** |
+
+Claude Code can load tool descriptions when they are needed, but only if its tool `ToolSearch` is among those that it may use. Tamra's fixed list leaves it out. With it the same start takes **16,372** tokens, and 14,188 with "Look". Four models were tried, and the largest start was 17,512. In a real turn the tools that it found still asked for approval one by one.
+
+1. **Claude Code:** add `ToolSearch` to the list in `providers/claude`, and let it run without a question in `policy.rs`. It only loads descriptions.
+2. **Codex** is not measured, since it is not installed on the Mac. If it loads all descriptions, shorten them in `kicad-ai-mcp`, or add an option there that serves only groups of tools, such as `schematic`, `board` and `review`.
 3. Move the text for each stage out of the guide into skills, so that it is read when the stage begins.
+
+Hooks of the user's own plugins reach a conversation in Tamra, because it reads the user's settings. That is small here, and could be more for others.
 
 Target: at most 50,000 tokens in the first turn with all tools. The reviewer gets only the tools that read, so it should be well below.
 
@@ -346,7 +372,7 @@ The reference prompt of the workspace spec runs once from brief to files, with r
 | --- | --- | --- |
 | Stages reached in one run | 4 of 6, then stopped | 6 of 6 |
 | Pushes needed from the user, apart from approvals | 2 | 0 or 1 |
-| Context of the first turn | about 99,700 tokens | at most 50,000 |
+| Context of the first turn | about 99,500 tokens | at most 50,000 |
 | List price of the run | $18.48 up to the review | at most $15 for all six stages, without the reviewer |
 | Texts that overlap on the sheets | several | none |
 | Decoupling capacitors away from their chip | several | none |

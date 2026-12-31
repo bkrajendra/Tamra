@@ -45,6 +45,11 @@ No feature code. The results go into the documents, with versions.
 | 0.5 | Open and review a design in a copy while the first program is at rest (I 8.2) | KiCad 11 | S |
 | 0.6 | Record the messages about plan limits of both programs (I 5) | Both accounts | S |
 
+Results so far:
+
+- **0.1 is done** (1 January 2027). The last two stages work. What they showed is in I 1.1.
+- **0.2 is done for Claude Code** (1 January 2027): 84,000 of 99,000 tokens are tool descriptions, and one more allowed tool avoids them (I 6.1). Codex is still to be measured, on a computer that has it.
+
 **Gate:** results read, and this plan corrected where they say so.
 
 ### Phase 1: go back and see
@@ -81,7 +86,7 @@ No feature code. The results go into the documents, with versions.
 | Task | What | After | Size |
 | --- | --- | --- | --- |
 | 3.1 | tools: `save` and `check` in both apply tools, with new findings only | 0 | M |
-| 3.2 | tools: the step that task 0.2 showed to be cheapest: shorter descriptions or groups of tools | 0.2 | M |
+| 3.2 | Claude Code: allow `ToolSearch`, in Tamra. Needs nothing else, so it can come early. tools: shorter descriptions or groups only if Codex turns out to need them | 0.2 | S |
 | 3.3 | Tamra uses both, and the approval card names them | 3.1, 3.2 | S |
 | 3.4 | Fab profiles: format, JLCPCB with 2 and 4 layers, one Indian fab, choice in "New project" and "Project settings" | 0 | M |
 | 3.5 | Profile to rules in the Board stage, and what the stage then says | 3.4, 2.4 | S |
