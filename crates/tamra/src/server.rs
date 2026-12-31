@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The browser's side: the embedded web interface and the API behind it. A design is only changed by an
-//! agent, see `agent`. The page settings of its sheets are changed here.
+//! agent, see `agent`. The page settings of its sheets and the fab it is for are changed here.
 //!
 //! The server listens on loopback, but any page open in the user's browser can send requests there.
 //! So the API needs a cookie that only the printed address hands out, and every request must name
@@ -28,6 +28,7 @@ use tokio::sync::watch;
 
 use crate::agent;
 use crate::bridge;
+use crate::fabs;
 use crate::flow::{Paper, Text};
 use crate::folders::{self, Folder};
 use crate::host::{Host, HostView, Open};
@@ -97,6 +98,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/flow/{paper}", get(paper).post(approve))
         .route("/pages", get(page_settings).post(change_pages))
         .route("/pages/sheet", post(change_sheet_page))
+        .merge(fabs::routes())
         .route("/open", post(open))
         .route("/projects", post(create))
         .route("/close", post(close))
@@ -413,7 +415,7 @@ async fn look_for_update(Shared(host): Shared<Arc<Host>>) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
-fn done(result: Result<(), String>) -> Response {
+pub fn done(result: Result<(), String>) -> Response {
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(message) => refused(message),
@@ -449,6 +451,8 @@ struct Wished {
     wishes: Option<String>,
     /// The page of its sheets. Without one they are as KiCad makes them.
     page: Option<pages::Wanted>,
+    /// The id of the fab profile that it is made for.
+    fab: Option<String>,
 }
 
 /// Makes a new project and opens it. Answers with the path that the open project then has.
@@ -462,7 +466,7 @@ async fn create(
         return Err(refused("The details are too long.".to_owned()));
     }
     let making = tokio::spawn(async move {
-        host.create(wished.folder, wished.name, wished.wishes, wished.page)
+        host.create(wished.folder, wished.name, wished.wishes, wished.page, wished.fab)
             .await
     });
     let path = making.await.unwrap_or_else(|e| Err(e.to_string())).map_err(refused)?;
@@ -493,7 +497,7 @@ async fn folder(Query(asked): Query<Asked>) -> Result<Json<Folder>, Response> {
         .map_err(refused)
 }
 
-fn refused(message: String) -> Response {
+pub fn refused(message: String) -> Response {
     (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": message }))).into_response()
 }
 
@@ -1332,6 +1336,58 @@ for n in $names"#,
         let (status, answer) = post(&s, path, &[page], wrong).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(answer["error"].as_str().unwrap().contains("A9"));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_fab_that_was_chosen() {
+        let folder = tempfile::tempdir().unwrap();
+        let host = Host::showing(state(), bridge());
+        let request = async |method: &str, path: &str, body: Value| {
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/api/v1/{path}"))
+                .header("host", HOST)
+                .header("cookie", "tamra_4100=secret")
+                .header("content-type", "application/json");
+            let answer = router(host.clone(), PORT, "secret".into())
+                .oneshot(request.body(Body::from(body.to_string())).unwrap())
+                .await
+                .unwrap();
+            let status = answer.status();
+            let body = answer.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&body).unwrap_or_default())
+        };
+        let (_, fabs) = request("GET", "fabs", Value::Null).await;
+        assert!(fabs["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "pcb-power-2-layer"));
+
+        let project = |name: &str, fab: &str| json!({ "folder": folder.path(), "name": name, "fab": fab });
+        let (status, _) = request("POST", "projects", project("none", "no-such-fab")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!folder.path().join("none").exists());
+        let (status, _) = request("POST", "projects", project("lamp", "jlcpcb-2-layer")).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let kept = folder.path().join("lamp").join(tamra_core::fab::KEPT);
+        assert!(kept.is_file());
+        assert_eq!(request("GET", "fab", Value::Null).await.1["id"], "jlcpcb-2-layer");
+
+        for (id, status) in [
+            ("jlcpcb-4-layer", StatusCode::NO_CONTENT),
+            ("gone", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            assert_eq!(request("POST", "fab", json!({ "id": id })).await.0, status);
+            assert_eq!(request("GET", "fab", Value::Null).await.1["id"], "jlcpcb-4-layer");
+        }
+        assert_eq!(
+            request("POST", "fab", json!({ "id": null })).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(request("GET", "fab", Value::Null).await, (StatusCode::OK, Value::Null));
+        assert!(!kept.exists());
+        host.close().await;
     }
 
     #[tokio::test]

@@ -316,6 +316,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 ### 10.1 Who writes to a project
 
 - **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file.
+- When the user chooses a fab, Tamra also writes, replaces or removes its profile in `.tamra/fab.json`. See [improvements.md](improvements.md), section 7.1.
 - **The agent's tools** make every later change, under the access level that the user chose.
 - **The viewer** stays read-only: opening, drawing and checking a project changes nothing in it.
 

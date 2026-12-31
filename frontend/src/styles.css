@@ -3272,6 +3272,59 @@ a.button {
   list-style: disc;
 }
 
+.fab-choice {
+  display: grid;
+  gap: 8px;
+}
+
+.fab-choice summary {
+  padding-inline: 0;
+  width: fit-content;
+  cursor: pointer;
+}
+
+.fab-choice table {
+  margin: 6px 0 10px;
+}
+
+.fab-choice p,
+.fab-choice h4 {
+  margin: 0 0 6px;
+  padding: 0;
+}
+
+.fab-choice :is(th, td) {
+  padding: 4px 8px 4px 0;
+  text-align: start;
+  vertical-align: top;
+  font-weight: inherit;
+  white-space: normal;
+  background: none;
+}
+
+.fab-choice thead th:first-child {
+  width: auto;
+}
+
+.fab-choice :is(thead th, td):not(:first-child) {
+  width: 72px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.fab-choice thead {
+  color: var(--quiet);
+}
+
+.fab-choice small {
+  display: block;
+  color: var(--quiet);
+}
+
+.fab-choice details a {
+  overflow-wrap: anywhere;
+}
+
 .templates {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
+use tamra_core::fab;
 use tamra_core::model::ProjectView;
 use tamra_kicad::pages;
 use tamra_kicad::starter::Starter;
@@ -16,6 +17,7 @@ use tokio::task::JoinSet;
 
 use crate::agent::{self, Manager, Use};
 use crate::bridge::{self, Bridge, Registered};
+use crate::fabs;
 use crate::flow::{self, Flow};
 use crate::folders::shown;
 use crate::recent::Recent;
@@ -272,9 +274,19 @@ impl Host {
         name: String,
         wishes: Option<String>,
         page: Option<pages::Wanted>,
+        fab: Option<String>,
     ) -> Result<String, String> {
-        let making =
-            tokio::task::spawn_blocking(move || Starter::create(&folder, name.trim(), wishes.as_deref(), page));
+        let making = tokio::task::spawn_blocking(move || {
+            let fab = fab.as_deref().map(fabs::find).transpose()?;
+            let mut made = Starter::create(&folder, name.trim(), wishes.as_deref(), page)?;
+            if let Some(fab) = fab {
+                if let Err(why) = made.add(fab::KEPT, &fab.text()?) {
+                    made.remove();
+                    return Err(why);
+                }
+            }
+            Ok(made)
+        });
         let made = making.await.map_err(|e| e.to_string())??;
         match self.open(made.dir()).await {
             Ok(path) => Ok(path),
