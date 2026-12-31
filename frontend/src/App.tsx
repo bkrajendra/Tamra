@@ -87,10 +87,10 @@ export function App() {
       )
       .finally(() => setOpening(false));
   };
-  const make = async ({ name, folder, prompt, wishes, page }: Wish, stop: boolean) => {
+  const make = async ({ name, folder, prompt, wishes, page, fab }: Wish, stop: boolean) => {
     // Whoever fills in a title block wants to see it.
     if (page) saveFrame(true);
-    const path = await makeProject(name, folder, wishes, page, stop);
+    const path = await makeProject(name, folder, wishes, page, fab, stop);
     setBegin(prompt ? { path, prompt } : null);
   };
   const ask = (window: 'open' | 'new') => {

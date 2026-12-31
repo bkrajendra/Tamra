@@ -5,6 +5,7 @@
 pub mod back;
 pub mod bridge;
 pub mod checks;
+pub mod compare;
 pub mod details;
 pub mod fab;
 pub mod history;

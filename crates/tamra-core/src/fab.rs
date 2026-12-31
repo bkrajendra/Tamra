@@ -235,11 +235,9 @@ pub fn choose(dir: &Path, profile: Option<&Profile>) -> Result<(), String> {
             _ => Ok(()),
         };
     };
-    profile.check()?;
+    let text = profile.text()?;
     std::fs::create_dir_all(folder).map_err(failed)?;
     let mut new = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
-    let mut text = serde_json::to_string_pretty(profile).map_err(|e| failed(e.into()))?;
-    text.push('\n');
     std::io::Write::write_all(&mut new, text.as_bytes()).map_err(failed)?;
     new.persist(&file).map_err(|e| failed(e.error))?;
     Ok(())
@@ -272,6 +270,13 @@ impl Profile {
         let profile: Self = serde_json::from_str(text).map_err(|e| e.to_string())?;
         profile.check()?;
         Ok(profile)
+    }
+
+    /// What a project keeps.
+    pub fn text(&self) -> Result<String, String> {
+        self.check()?;
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        Ok(format!("{text}\n"))
     }
 
     pub fn limit(&self, kind: Kind) -> Option<&Limit> {

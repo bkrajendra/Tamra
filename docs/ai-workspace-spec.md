@@ -305,6 +305,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
 | GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
 | POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
+| GET | `/history/{entry}/changes` | What is different between before and after that entry, in lists: connections, parts, board, rules, and what is only drawn differently |
+| GET | `/history/{entry}/drawings`, `/history/{entry}/assets/{asset}` | Both states as KiCad draws them. The first call waits for KiCad |
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 
@@ -322,6 +324,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 ### 10.1 Who writes to a project
 
 - **Tamra itself** writes only the folder and starter files of a new project, before anything else is in it. It never overwrites a file. After a click by the user it also changes the page settings, and puts the files of the design back to what they were before a turn.
+- When the user chooses a fab, Tamra also writes, replaces or removes its profile in `.tamra/fab.json`. See [improvements.md](improvements.md), section 7.1.
 - **The agent's tools** make every later change, under the access level that the user chose.
 - **The viewer** stays read-only: opening, drawing and checking a project changes nothing in it.
 
