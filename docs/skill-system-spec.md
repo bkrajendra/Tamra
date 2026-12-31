@@ -1,6 +1,6 @@
 # Tamra skill system
 
-**Status:** approved on 31 December 2026. Steps S0 to S2 of section 19 are built
+**Status:** approved on 31 December 2026. Steps S0 to S3 of section 19 are built
 **Target:** Tamra 0.3.0
 **For:** people who maintain Tamra, add providers or write engineering skills
 **Origin:** Rajendra's specification of December 2026, checked against the code of Tamra 0.2.0. Section 22 lists what was changed and why.
@@ -83,7 +83,7 @@ The code goes into `crates/tamra/src/skills/`: `package.rs`, `registry.rs`, `sto
 
 ### 4.3 The guide gets smaller
 
-`guide.md` keeps what holds for all work in Tamra: tools, plans, saving, diagrams, the six stages in one line each. What it says about each stage today moves into six built-in skills. An assistant that works on parts then does not read about routing.
+`guide.md` keeps what holds for all work in Tamra: tools, plans, saving, diagrams, the six stages with the few rules that hold also when a skill is off or was not read. What it said about each stage today moves into six built-in skills. An assistant that works on parts then does not read about routing.
 
 ## 5. Terms
 

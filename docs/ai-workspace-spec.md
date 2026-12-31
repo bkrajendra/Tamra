@@ -408,7 +408,7 @@ A path check in Tamra is not a sandbox and is not described as one.
   - Review is the last `design_readiness` in `.thingsvu/journal.jsonl` that covers the schematic, the parts list and the board. It holds as long as the files have the hashes noted there. "Candidate" is not ready.
   - Manufacturing files count when those that `fab/<name>-checks.json` lists are there and newer than the schematic and the board.
 - Tamra refuses a recorded review and `pcb_fab_package` while something is not saved, because their results are taken for those of the files.
-- The guidance is one markdown file, `crates/tamra/src/agent/guide.md`, given to every provider as `Start.instructions`. It is the same for all conversations, because Claude Code keeps what it was told first.
+- The guidance is one markdown file, `crates/tamra/src/agent/guide.md`, given to every provider as `Start.instructions`. After it comes the list of [skills](skill-system-spec.md), as it is when the program starts, because Claude Code keeps what it was told first. The method for each stage is in a skill.
 - The last stage says that an engineer must review the design before it is ordered.
 - `kicad-ai-mcp` is required for all of this. Without it Tamra says so and offers to install it. The agent can then only read and answer.
 - The full flow needs KiCad 11. With KiCad 10, Tamra shows saved files only, as today.
