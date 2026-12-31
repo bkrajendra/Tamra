@@ -56,10 +56,9 @@ impl Starter {
         contents.extend(wishes.map(|text| (WISHES.to_owned(), text.to_owned())));
         contents.extend(more);
         for (file, text) in contents {
-            let path = made.dir.join(file);
-            if let Err(e) = made.write(&path, &text) {
+            if let Err(why) = made.add(&file, &text) {
                 made.remove();
-                return Err(format!("{} could not be written: {e}", path.display()));
+                return Err(why);
             }
         }
         Ok(made)
@@ -67,6 +66,13 @@ impl Starter {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Puts one more file into the new project, by its path in there.
+    pub fn add(&mut self, file: &str, text: &str) -> Result<(), String> {
+        let path = self.dir.join(file);
+        self.write(&path, text)
+            .map_err(|e| format!("{} could not be written: {e}", path.display()))
     }
 
     fn write(&mut self, path: &Path, text: &str) -> std::io::Result<()> {
@@ -166,8 +172,10 @@ mod tests {
         made.remove();
         let left: Vec<_> = fs::read_dir(dir.path().join("a")).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "only what Tamra made is taken back");
-        let made = Starter::create(dir.path(), "b", Some("# Mine"), None).unwrap();
+        let mut made = Starter::create(dir.path(), "b", Some("# Mine"), None).unwrap();
         assert_eq!(fs::read_to_string(made.dir().join(WISHES)).unwrap(), "# Mine");
+        made.add(".tamra/more.json", "{}").unwrap();
+        assert!(made.add(".tamra/more.json", "[]").is_err());
         made.remove();
         assert!(!dir.path().join("b").exists());
     }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { readPages, savePages, saveSheetPage, type Pages, type PageSettings, type Sheet } from './api';
+import { readFab, readPages, saveFab, savePages, saveSheetPage, type FabProfile, type Pages, type PageSettings, type Sheet, type WantedPages } from './api';
 import { Dialog } from './Dialog';
+import { FabChoice, KEPT } from './FabChoice';
 import { PageForm, TemplateChoice } from './PageForm';
 import { fieldNames, textOf, withText } from './pages';
 
@@ -8,7 +9,8 @@ interface Props {
   /** The sheet file whose page is changed. `null` for the whole project's. */
   file: string | null;
   sheets: Sheet[];
-  onSaved: () => void;
+  /** `paged` if the drawings have another page now. */
+  onSaved: (paged: boolean) => void;
   onClose: () => void;
 }
 
@@ -27,10 +29,10 @@ export function PageWindow({ file, sheets, onSaved, onClose }: Props) {
       done = true;
     };
   }, []);
-  const save = (work: Promise<void>) => {
+  const save = (work: Promise<unknown>, paged = true) => {
     setSaving(true);
     setProblem(null);
-    work.then(onSaved, (failure: Error) => {
+    work.then(() => onSaved(paged), (failure: Error) => {
       setProblem(failure.message);
       setSaving(false);
     });
@@ -42,7 +44,13 @@ export function PageWindow({ file, sheets, onSaved, onClose }: Props) {
       {pages === null ? (
         !problem && <p className="quiet">Reading…</p>
       ) : file === null ? (
-        <OfProject pages={pages} names={names} onSave={(settings, template) => save(savePages({ settings, template }))} />
+        <OfProject pages={pages} names={names} onSave={(wanted, fab) => {
+          const change = async () => {
+            if (wanted) await savePages(wanted);
+            if (fab !== KEPT) await saveFab(fab || null);
+          };
+          save(change(), wanted !== null);
+        }} />
       ) : (
         pages.sheets[file] && (
           <OfSheet pages={pages} file={file} names={names(file)} onSave={(settings, own) => save(saveSheetPage(file, settings, own))} />
@@ -68,12 +76,27 @@ export function PageWindow({ file, sheets, onSaved, onClose }: Props) {
 interface ProjectProps {
   pages: Pages;
   names: (file: string) => string[];
-  onSave: (settings: PageSettings, template: string) => void;
+  /** Without pages, only the fab was changed. */
+  onSave: (pages: WantedPages | null, fab: string) => void;
 }
 
 function OfProject({ pages, names, onSave }: ProjectProps) {
   const [settings, setSettings] = useState(pages.project);
   const [template, setTemplate] = useState(pages.template);
+  const [kept, setKept] = useState<FabProfile | null>(null);
+  // Without a word from the user the project keeps what it has, also a copy that cannot be read.
+  const [fab, setFab] = useState(KEPT);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let done = false;
+    readFab().then(
+      (read) => !done && setKept(read),
+      (failure: Error) => !done && setProblem(failure.message),
+    );
+    return () => {
+      done = true;
+    };
+  }, []);
   const all = Object.entries(pages.sheets);
   const own = all.filter(([, sheet]) => sheet.own.length > 0);
   const behind = all.filter(([, sheet]) => sheet.behind).flatMap(([file]) => names(file));
@@ -83,9 +106,12 @@ function OfProject({ pages, names, onSave }: ProjectProps) {
       className="page-form scroll"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(settings, template);
+        const paged = settings !== pages.project || template !== pages.template || behind.length > 0;
+        onSave(paged || fab === KEPT ? { settings, template } : null, fab);
       }}
     >
+      <FabChoice kept={kept} value={fab === KEPT && !kept ? '' : fab} onChoose={setFab} />
+      {problem && fab === KEPT && <p className="bad">{problem} Choose a fab to replace it.</p>}
       <p>The page and title block of all sheets in the schematic. A sheet can have its own in its properties.</p>
       <TemplateChoice settings={settings} template={template} other={pages.otherTemplate} onTemplate={setTemplate} />
       <PageForm settings={settings} template={template} onSettings={setSettings} />
