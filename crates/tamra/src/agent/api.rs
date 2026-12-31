@@ -13,12 +13,13 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
+use super::compared::{Drawings, Lists};
 use super::manager::{Change, ConversationView, Prompt, ProviderView, Refusal};
 use super::past::PastView;
 use super::store::Log;
 use super::{Access, Answer, Model};
 use crate::host::Host;
-use crate::server::Current;
+use crate::server::{drawing, Current};
 
 /// The longest prompt, in bytes.
 const LONGEST_PROMPT: usize = 256 * 1024;
@@ -37,6 +38,9 @@ pub fn routes() -> Router<Arc<Host>> {
         .route("/conversations/{id}/events", get(events))
         .route("/history", get(history).delete(clear_history))
         .route("/history/{id}/back", post(go_back))
+        .route("/history/{id}/changes", get(changes))
+        .route("/history/{id}/drawings", get(drawings))
+        .route("/history/{id}/assets/{asset}", get(past_asset))
 }
 
 impl IntoResponse for Refusal {
@@ -234,6 +238,26 @@ async fn go_back(
 ) -> Result<StatusCode, Refusal> {
     whole(async move { host.go_back(open, id, agreed.discard, agreed.anyway).await }).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn changes(Current(open): Current, Path(id): Path<u64>) -> Result<Json<Lists>, Refusal> {
+    let compared = open.past.compared(id).await;
+    Ok(Json(there(compared)?.lists().clone()))
+}
+
+async fn drawings(Current(open): Current, Path(id): Path<u64>) -> Result<Json<Drawings>, Refusal> {
+    Ok(Json(there(open.past.drawings(id).await)?))
+}
+
+async fn past_asset(Current(open): Current, Path((id, asset)): Path<(u64, String)>) -> Response {
+    drawing(&asset, open.past.asset(id, &asset).await)
+}
+
+fn there<T>(found: Result<Option<T>, String>) -> Result<T, Refusal> {
+    let refusal = |code, error: String| Refusal { code, error };
+    found
+        .map_err(|why| refusal("start-failed", why))?
+        .ok_or_else(|| refusal("not-found", "Tamra does not keep this change any more.".into()))
 }
 
 /// Goes on when the page that asked is gone, so that nothing is left half done.

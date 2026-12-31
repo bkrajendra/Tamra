@@ -498,7 +498,12 @@ fn refused(message: String) -> Response {
 }
 
 async fn asset(Current(open): Current, Path(id): Path<String>) -> Response {
-    let Some(content) = open.state.asset(&id).await else {
+    drawing(&id, open.state.asset(&id).await)
+}
+
+/// The answer to a page that asked for a drawing.
+pub fn drawing(id: &str, content: Option<std::io::Result<Vec<u8>>>) -> Response {
+    let Some(content) = content else {
         return StatusCode::NOT_FOUND.into_response();
     };
     match content {

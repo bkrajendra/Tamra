@@ -23,9 +23,9 @@ use crate::scene::{Made, Scenes};
 const CHECK: Duration = Duration::from_secs(5);
 
 /// The files that a schematic's drawings and nets depend on.
-const SCHEMATIC_FILES: [&str; 3] = ["kicad_sch", "kicad_pro", "kicad_wks"];
+pub const SCHEMATIC_FILES: [&str; 3] = ["kicad_sch", "kicad_pro", "kicad_wks"];
 /// The same for a board.
-const BOARD_FILES: [&str; 3] = ["kicad_pcb", "kicad_pro", "kicad_dru"];
+pub const BOARD_FILES: [&str; 3] = ["kicad_pcb", "kicad_pro", "kicad_dru"];
 
 pub struct State {
     project: Project,
@@ -337,6 +337,37 @@ impl State {
         }
     }
 
+    /// A project that does not change any more. Without KiCad, its nets are not known.
+    pub async fn of_the_past(project: Project, install: Option<&KicadInstall>) -> Result<(Self, Loaded), String> {
+        let read = project.clone();
+        let mut loaded = tokio::task::spawn_blocking(move || read.load(&tamra_kicad::Unsaved::default()))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let state = Self::new(project, &loaded);
+        let root = loaded.schematic_path();
+        if let (
+            Some(install),
+            Some(Ok(Contents {
+                details: Some(Details::Schematic(details)),
+                ..
+            })),
+        ) = (install, &mut loaded.sheets)
+        {
+            let dir = work_folder()?;
+            let netlist = export::schematic_netlist(install, &root, dir.path())
+                .await
+                .inspect_err(|error| tracing::warn!(error, "no netlist, so connections cannot be compared"))
+                .ok();
+            nets::name(details, netlist.as_ref());
+            *state.netlist.lock().unwrap() = LastNetlist {
+                snapshot: Some(loaded.snapshot.hash(&SCHEMATIC_FILES)),
+                netlist,
+            };
+        }
+        Ok((state, loaded))
+    }
+
     pub fn view(&self) -> ProjectView {
         let (schematic, board, live) = {
             let live = self.live.lock().unwrap();
@@ -552,7 +583,7 @@ impl State {
     }
 
     /// Draws whatever changed since the last time.
-    async fn draw(&self, install: &KicadInstall) {
+    pub async fn draw(&self, install: &KicadInstall) {
         let unsaved = self.live.lock().unwrap().unsaved();
         let (project, documents) = (self.project.clone(), unsaved.clone());
         let loaded = match tokio::task::spawn_blocking(move || project.load(&documents)).await {

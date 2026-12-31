@@ -303,6 +303,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
 | GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
 | POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
+| GET | `/history/{entry}/changes` | What is different between before and after that entry, in lists: connections, parts, board, rules, and what is only drawn differently |
+| GET | `/history/{entry}/drawings`, `/history/{entry}/assets/{asset}` | Both states as KiCad draws them. The first call waits for KiCad |
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 

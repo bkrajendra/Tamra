@@ -24,7 +24,7 @@ The second one lets Tamra update itself from a release made on the spot, and go 
 
 CI runs on Linux and Windows. It runs on macOS only when the version in `Cargo.toml` changes, or when it is started by hand, because GitHub often has no Mac free. So run `cargo test --workspace` and `node tests/agent.mjs target/debug/tamra` on a Mac now and then, and always before a release.
 
-`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, `tests/live/checks.py` compares ERC and DRC with KiCad's own run, and `tests/live/scene.py` the board in 3D. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
+`tests/live/bridge.py` checks live changes, and `tests/live/saves.py` saved files, with a real KiCad 11 and `kicad-ai-mcp` on a copy of a project. `tests/live/picking.py` needs only KiCad and checks nets, links and places against its output, `tests/live/checks.py` compares ERC and DRC with KiCad's own run, and `tests/live/scene.py` the board in 3D. `node tests/live/compare.mjs` changes a KiCad demo and checks what Tamra lists as changed. CI has no KiCad, so run them by hand after changing the bridge, how files are followed, or how projects are read.
 
 `scripts/sample.mjs` records the sample board again, for when the data that the page reads changes.
 

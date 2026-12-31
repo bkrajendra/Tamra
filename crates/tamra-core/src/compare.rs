@@ -62,6 +62,17 @@ pub struct Renamed {
     pub after: String,
 }
 
+/// Where to look for something, in the state that the entry's `id` or `part` is from.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Place {
+    /// The sheet's id. `None` on a board.
+    pub sheet: Option<String>,
+    /// The side of the board.
+    pub layer: Option<String>,
+    pub at_mm: [f64; 2],
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PinChange {
     /// The id of its part, in the newer state.
@@ -72,6 +83,7 @@ pub struct PinChange {
     /// The net it was on, by its older name. `None` for no connection.
     pub before: Option<String>,
     pub after: Option<String>,
+    pub place: Place,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -80,6 +92,7 @@ pub struct PartChange {
     pub id: String,
     pub reference: String,
     pub value: String,
+    pub place: Place,
     #[serde(flatten)]
     pub what: PartWhat,
 }
@@ -110,6 +123,7 @@ pub struct Move {
     pub turned_deg: f64,
     /// The side it is on now, if it changed sides.
     pub side: Option<String>,
+    pub place: Place,
 }
 
 /// What one net gained and lost on the board.
@@ -160,10 +174,20 @@ pub fn schematics(before: &SchematicDetails, after: &SchematicDetails) -> Schema
     };
     let (old, new) = (all(before), all(after));
     // Two uses of a sheet share the ids of its symbols, but not their paths.
-    let pairs = Pairs::of(&old, &new, |p| p.links.first().unwrap_or(&p.id).clone());
+    let pairs = Pairs::of(&old, &new, |p| path(p).to_owned());
+    let sheets: HashMap<&str, &str> = [before, after]
+        .into_iter()
+        .flat_map(|details| &details.sheets)
+        .flat_map(|(id, sheet)| sheet.parts.iter().map(move |p| (path(p), id.as_str())))
+        .collect();
+    let on_sheet = |part: &Part| Place {
+        sheet: sheets.get(path(part)).map(|id| (*id).to_owned()),
+        layer: None,
+        at_mm: part.at_mm,
+    };
     let known = |parts: &[Part], nets: &[String]| !nets.is_empty() || parts.iter().all(|p| p.pins.is_empty());
     let connections = (known(&old, &before.nets) && known(&new, &after.nets))
-        .then(|| connections(&pairs, &before.nets, &after.nets, Missing::Unknown));
+        .then(|| connections(&pairs, &before.nets, &after.nets, Missing::Unknown, &on_sheet));
     let only_in = |a: &SchematicDetails, b: &SchematicDetails| -> Vec<String> {
         a.sheets
             .keys()
@@ -181,10 +205,23 @@ pub fn schematics(before: &SchematicDetails, after: &SchematicDetails) -> Schema
     });
     SchematicChanges {
         connections,
-        parts: part_changes(&pairs),
+        parts: part_changes(&pairs, &on_sheet),
         sheets_added: only_in(after, before),
         sheets_removed: only_in(before, after),
         drawing: drawing.collect(),
+    }
+}
+
+/// A symbol's own path, which tells apart the uses of a sheet.
+fn path(symbol: &Part) -> &str {
+    symbol.links.first().unwrap_or(&symbol.id)
+}
+
+fn on_board(part: &Part) -> Place {
+    Place {
+        sheet: None,
+        layer: part.layer.clone(),
+        at_mm: part.at_mm,
     }
 }
 
@@ -200,6 +237,7 @@ pub fn boards(before: &BoardDetails, after: &BoardDetails) -> BoardChanges {
             distance_mm: distance,
             turned_deg: turned,
             side,
+            place: on_board(new),
         })
     });
     let mut board = Changes::default();
@@ -207,7 +245,7 @@ pub fn boards(before: &BoardDetails, after: &BoardDetails) -> BoardChanges {
     board.add("Size", size(before), size(after));
     let thickness = |b: &BoardDetails| b.thickness_mm.map(|t| format!("{} mm", number(t)));
     board.add("Thickness", thickness(before), thickness(after));
-    let layers = |b: &BoardDetails| Some(b.copper_layers.to_string());
+    let layers = |b: &BoardDetails| (b.copper_layers > 0).then(|| b.copper_layers.to_string());
     board.add("Copper layers", layers(before), layers(after));
     let stackup = |b: &BoardDetails| {
         let layers = b
@@ -218,11 +256,11 @@ pub fn boards(before: &BoardDetails, after: &BoardDetails) -> BoardChanges {
     };
     board.add("Stackup", stackup(before), stackup(after));
     board.add("Finish", before.finish.clone(), after.finish.clone());
-    let zones = |b: &BoardDetails| Some(b.zones.to_string());
+    let zones = |b: &BoardDetails| (b.zones > 0).then(|| b.zones.to_string());
     board.add("Zones", zones(before), zones(after));
     BoardChanges {
-        connections: connections(&pairs, &before.nets, &after.nets, Missing::Nothing),
-        parts: part_changes(&pairs),
+        connections: connections(&pairs, &before.nets, &after.nets, Missing::Nothing, &on_board),
+        parts: part_changes(&pairs, &on_board),
         moved: moved.collect(),
         board: board.0,
         copper: copper(before, after),
@@ -347,7 +385,13 @@ fn is_made_up(net: &str) -> bool {
     net.starts_with("Net-(")
 }
 
-fn connections(pairs: &Pairs, old_nets: &[String], new_nets: &[String], missing: Missing) -> Connections {
+fn connections(
+    pairs: &Pairs,
+    old_nets: &[String],
+    new_nets: &[String],
+    missing: Missing,
+    place: &dyn Fn(&Part) -> Place,
+) -> Connections {
     // The pins of each net. Pins are the same in both states if their parts and numbers are.
     type Pins = BTreeMap<usize, BTreeSet<(usize, String)>>;
     let pins_of = |parts: &[&Part], nets: &[String]| {
@@ -450,6 +494,7 @@ fn connections(pairs: &Pairs, old_nets: &[String], new_nets: &[String], missing:
                     .unwrap_or_default(),
                 before: name(before, old_nets),
                 after: name(after, new_nets),
+                place: place(new),
             });
         }
     }
@@ -503,11 +548,12 @@ fn same_nets(
     same
 }
 
-fn part_changes(pairs: &Pairs) -> Vec<PartChange> {
+fn part_changes(pairs: &Pairs, place: &dyn Fn(&Part) -> Place) -> Vec<PartChange> {
     let whole = |part: &Part, what| PartChange {
         id: part.id.clone(),
         reference: part.reference.clone(),
         value: part.value.clone(),
+        place: place(part),
         what,
     };
     let mut all: Vec<PartChange> = pairs.new.iter().map(|p| whole(p, PartWhat::Added)).collect();

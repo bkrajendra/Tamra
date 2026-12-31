@@ -3068,12 +3068,12 @@ a.button {
   min-width: 0;
 }
 
-.changed.undone summary {
+.changed.undone > details > summary {
   color: var(--quiet);
 }
 
-.changed ul,
-.changed p {
+.changed > details > ul,
+.changed > details > p {
   margin: 6px 0 0;
   padding: 0;
   color: var(--quiet);
@@ -3082,17 +3082,173 @@ a.button {
   overflow-wrap: anywhere;
 }
 
-.changed summary {
+.changed > details > summary {
   padding: 0;
   cursor: pointer;
 }
 
-.changed button {
+.changed > button {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 5px;
   color: var(--accent);
+}
+
+.compare {
+  width: min(1240px, calc(100vw - 32px));
+  height: calc(100dvh - 64px);
+}
+
+.compare .dialog-body {
+  height: 100%;
+}
+
+.compare-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(260px, 360px) 1fr;
+  gap: 12px;
+  min-height: 0;
+  padding: 0 10px 6px;
+}
+
+.compare-lists {
+  overflow: auto;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.compare-lists h3 {
+  padding: 0;
+  margin: 14px 0 4px;
+  font-size: 14px;
+}
+
+.compare-lists section:first-child h3 {
+  margin-top: 0;
+}
+
+.compare-lists h4 {
+  margin: 10px 0 2px;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.compare-lists ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.compare-lists li {
+  padding: 3px 6px;
+  white-space: pre-line;
+}
+
+.compare-lists li:has(> button) {
+  padding: 0;
+}
+
+.compare-lists li > button {
+  width: 100%;
+  height: auto;
+  padding: 3px 6px;
+  text-align: start;
+  white-space: pre-line;
+  border-radius: 6px;
+}
+
+.compare-lists li > button:hover,
+.compare-lists li > button[aria-pressed='true'] {
+  background: var(--hover);
+}
+
+.compare-lists .warn {
+  color: var(--warn);
+}
+
+.compare-wait {
+  place-self: center;
+  color: var(--quiet);
+}
+
+.compare-drawing {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.compare-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.compare-bar select {
+  height: 32px;
+  max-width: 260px;
+  padding: 0 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.compare-bar .segments {
+  flex: 0 1 220px;
+}
+
+.compare-stage {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.compare-over {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.compare-line {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  margin-inline-start: -1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.compare-split {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.compare-split input {
+  flex: 1;
+}
+
+.compare-mark {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+@media (width < 760px) {
+  .compare-body {
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-columns: 1fr;
+  }
 }
 
 .history {
