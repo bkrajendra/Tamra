@@ -206,6 +206,21 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
                     }
                     false
                 }
+                // What a reviewer may, and what it may not.
+                "Review" => {
+                    let file = std::env::current_dir().unwrap().join("mixer.kicad_sch");
+                    let input = json!({ "schematic_path": file });
+                    let page = Tool {
+                        kind: Kind::Other,
+                        name: "WebFetch".to_owned(),
+                        files: vec![],
+                        input: json!({ "url": "https://example.com/" }),
+                    };
+                    use_kicad(&orders, "session_open", input, json!({}))
+                        || use_kicad(&orders, "sch_apply_plan", json!({}), json!({}))
+                        || ask(&orders, Kind::Write, "Write", "agent.txt")
+                        || use_tool(&orders, page, || "a page".to_owned())
+                }
                 "model" => {
                     text(model.as_deref().unwrap_or("default"));
                     false

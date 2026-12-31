@@ -198,6 +198,7 @@ impl Tools {
                 name: KICAD,
                 at: At::Program {
                     path: path.into(),
+                    args: &[],
                     // Its changes are to be seen here, whatever the user chose for other assistants.
                     env: &[("THINGSVU_VIEWER", "on")],
                 },

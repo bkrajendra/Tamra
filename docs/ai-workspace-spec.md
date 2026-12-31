@@ -304,6 +304,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
+| GET, POST | `/reviews` | List the reviews of the open project, or start one with a `provider` and a `model`. It is followed, answered, stopped and deleted under `/conversations/{id}` |
 | GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
 | POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
 | GET | `/history/{entry}/changes` | What is different between before and after that entry, in lists: connections, parts, board, rules, and what is only drawn differently |
@@ -348,6 +349,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 - "Edit" still asks about a plan that Tamra did not see and a document outside the project.
 - A turn that ran nothing but reading, or changed no file of the design, leaves nothing behind.
 - A tool that Tamra does not know asks, and "Look" denies it.
+- **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--read-only`.
+- A review runs beside the conversation at rest, whose program keeps what it has open. One runs at a time, no turn starts meanwhile, and none starts during a turn or while something is not saved. It has one turn. Then its program ends and the copy is deleted.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
 - The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.
 

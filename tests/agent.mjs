@@ -253,6 +253,45 @@ try {
     assert.equal((await app.ask('GET', 'agent/conversations')).body.length, 1);
   });
 
+  await check('reviews a copy, beside a conversation at rest', async () => {
+    await prompt(app, id, 'hello');
+    at = last(await follow(app, id, at, is('turn-finished')));
+    const made = await app.ask('POST', 'agent/reviews', { provider: 'fake' });
+    assert.equal(made.status, 201, JSON.stringify(made));
+    const review = made.body.id;
+    const seen = await follow(app, review, 0, is('approval-wanted'));
+    assert.deepEqual(seen.filter(is('tool-finished')).map((e) => e.data.ok), [true, false, false]);
+    const copy = seen.find(is('tool-started')).data.tool.input.schematic_path;
+    assert.equal(copy.startsWith(project), false);
+    assert.equal(readFileSync(copy, 'utf8'), sheet);
+    const refused = await app.ask('POST', `agent/conversations/${id}/prompts`, { id: 'x', text: 'x' });
+    assert.deepEqual([refused.status, refused.body.error], [409, 'A review is running. Stop it first, or wait.']);
+    assert.equal((await app.ask('POST', 'agent/reviews', { provider: 'fake' })).status, 409);
+    const { request, tool } = seen.at(-1).data;
+    assert.equal(tool.name, 'WebFetch');
+    assert.equal((await app.ask('POST', `agent/conversations/${review}/approvals/${request}`, { allow: true })).status, 204);
+    const rest = await follow(app, review, last(seen), is('ended'));
+    assert.equal(rest.find(is('turn-finished')).data.result, 'done');
+    for (const started = Date.now(); existsSync(copy); await pause(50)) {
+      assert.ok(Date.now() - started < 5000, 'the copy was left behind');
+    }
+    assert.equal(existsSync(written), false);
+    assert.equal(readFileSync(join(project, 'mixer.kicad_sch'), 'utf8'), sheet);
+
+    const [listed] = (await app.ask('GET', 'agent/reviews')).body;
+    assert.deepEqual([listed.id, listed.access, listed.state, listed.reviewed.length], [review, 'review', 'ended', 64]);
+    assert.equal((await app.ask('GET', 'agent/conversations')).body.some((c) => c.id === review), false);
+    assert.equal((await prompt(app, review, 'more')).body.code, 'ended');
+    assert.equal((await app.ask('POST', 'agent/conversations', { provider: 'fake', access: 'review' })).status, 422);
+    assert.equal((await app.ask('PATCH', `agent/conversations/${id}`, { access: 'review' })).status, 409);
+    // The conversation is still there, with the same program.
+    await prompt(app, id, 'hello');
+    const again = await follow(app, id, at, is('turn-finished'));
+    assert.equal(again.some(is('started')), false);
+    at = last(again);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${review}`)).status, 204);
+  });
+
   await check('tells what it took, and changes the model and the access on the way', async () => {
     const { body: models } = await app.ask('GET', 'agent/providers/fake/models');
     assert.deepEqual(models.map((m) => m.id), ['default', 'small']);

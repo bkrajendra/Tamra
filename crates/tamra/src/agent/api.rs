@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::compared::{Drawings, Lists};
-use super::manager::{Change, ConversationView, Prompt, ProviderView, Refusal};
+use super::manager::{refuse, Change, ConversationView, Prompt, ProviderView, Refusal};
 use super::past::PastView;
 use super::store::Log;
 use super::{Access, Answer, Model};
@@ -37,6 +37,7 @@ pub fn routes() -> Router<Arc<Host>> {
         .route("/conversations/{id}/interrupt", post(interrupt))
         .route("/conversations/{id}/approvals/{request}", post(answer))
         .route("/conversations/{id}/events", get(events))
+        .route("/reviews", get(reviews).post(review))
         .route("/history", get(history).delete(clear_history))
         .route("/history/{id}/back", post(go_back))
         .route("/history/{id}/changes", get(changes))
@@ -106,6 +107,13 @@ fn check_model(model: Option<&str>) -> Result<(), Refusal> {
     }
 }
 
+fn check_update(host: &Host) -> Result<(), Refusal> {
+    match host.updates().is_working() {
+        true => refuse("turn-running", "Tamra is being updated. Ask again in a moment."),
+        false => Ok(()),
+    }
+}
+
 /// Gives a conversation another access level or model, also while it runs.
 async fn change(
     Shared(host): Shared<Arc<Host>>,
@@ -160,12 +168,7 @@ async fn prompt(
             error: "The prompt is empty or too long.".to_owned(),
         });
     }
-    if host.updates().is_working() {
-        return Err(Refusal {
-            code: "turn-running",
-            error: "Tamra is being updated. Ask again in a moment.".to_owned(),
-        });
-    }
+    check_update(&host)?;
     whole(async move {
         let prompt = Prompt {
             skills: Arc::new(host.offer(&open, asked.text.clone(), asked.skills).await),
@@ -215,6 +218,28 @@ async fn answer(
     };
     host.agents().answer(open.state.dir(), &id, request, answer).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reviews(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Json<Vec<ConversationView>> {
+    Json(host.agents().reviews(open.state.dir()))
+}
+
+#[derive(Deserialize)]
+struct Reviewer {
+    provider: String,
+    model: Option<String>,
+}
+
+/// Starts a review. It is followed, stopped and deleted like a conversation.
+async fn review(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Json(reviewer): Json<Reviewer>,
+) -> Result<Response, Refusal> {
+    check_model(reviewer.model.as_deref())?;
+    check_update(&host)?;
+    let made = whole(async move { host.review(open, &reviewer.provider, reviewer.model).await }).await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
 }
 
 /// What there is to go back to.

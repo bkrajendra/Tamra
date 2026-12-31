@@ -26,7 +26,7 @@ use tokio::sync::mpsc;
 use crate::skills::offer::Attached;
 pub use api::routes;
 pub use design::{is_inside, KICAD};
-pub use manager::{not_saved, refuse, Manager, Refusal, Status, Use};
+pub use manager::{not_saved, refuse, ConversationView, Manager, Refusal, Status, Use};
 pub use past::Past;
 pub use policy::PARTS;
 #[cfg(debug_assertions)]
@@ -104,6 +104,8 @@ pub struct Start {
 
 /// The same for all conversations: a program may keep what it was told first.
 pub const GUIDE: &str = include_str!("guide.md");
+/// Instead of it, for one that reviews a copy of the design.
+pub const REVIEWER: &str = include_str!("reviewer.md");
 
 #[derive(Debug, Clone)]
 pub struct Server {
@@ -115,6 +117,7 @@ pub struct Server {
 pub enum At {
     Program {
         path: PathBuf,
+        args: &'static [&'static str],
         /// What it gets besides the user's own environment.
         env: &'static [(&'static str, &'static str)],
     },
@@ -132,6 +135,15 @@ pub enum Access {
     Ask,
     /// Change the design once Tamra has kept it as it was, and ask before everything else.
     Edit,
+    /// Read a copy of the design, and ask before each look at the web. Only a review has it.
+    Review,
+}
+
+impl Access {
+    /// Whether it can lead to a change, even if the user is asked first.
+    pub fn changes(self) -> bool {
+        matches!(self, Self::Ask | Self::Edit)
+    }
 }
 
 /// A running program. It ends when `commands` is dropped, and `events` closes once it is gone.
