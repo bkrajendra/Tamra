@@ -5,6 +5,7 @@
 pub mod checks;
 pub mod cli;
 pub mod export;
+pub mod fab_rules;
 pub mod keep;
 pub mod nets;
 pub mod pages;

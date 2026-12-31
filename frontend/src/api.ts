@@ -92,6 +92,18 @@ export interface Stage {
   id: Paper | 'schematic' | 'board' | 'review' | 'files';
   state: 'open' | 'waiting' | 'running' | 'bad' | 'outdated' | 'done';
   why: string;
+  /** The fab of the board, and whether DRC goes by its limits. */
+  fab?: {
+    name: string;
+    old: boolean;
+    /** DRC found no errors, under the rules as they are. */
+    passed: boolean;
+    looser: string[];
+    unchecked: string[];
+    open: string[];
+    /** Has the assistant set the rules. */
+    ask: string | null;
+  };
 }
 
 /** A text that the user approves. */
