@@ -604,6 +604,16 @@ pub fn servers_in(answer: &Value) -> Vec<String> {
     servers.into_iter().flat_map(|s| s.keys().cloned()).collect()
 }
 
+/// The files of the skills that Codex found: those of the project, of the user and its own.
+pub fn skills_in(answer: &Value) -> Vec<String> {
+    let folders = answer["data"].as_array().into_iter().flatten();
+    let skills = folders.flat_map(|folder| folder["skills"].as_array().into_iter().flatten());
+    skills
+        .map(|skill| text(skill, "path").to_owned())
+        .filter(|path| !path.is_empty())
+        .collect()
+}
+
 /// It comes as `tamra/0.180.0 (…)`: the client's name with Codex's version.
 pub fn version_in(hello: &Value) -> String {
     let agent = text(hello, "userAgent").split_whitespace().next().unwrap_or_default();
@@ -653,6 +663,16 @@ mod tests {
             [Out::Event(Event::ApprovalWanted { request, tool, .. })] => (request, tool),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn finds_the_skills_of_every_folder() {
+        let answer = json!({ "data": [
+            { "cwd": "/x", "skills": [{ "name": "a", "path": "/x/a/SKILL.md" }, { "name": "b", "path": "/b/SKILL.md" }] },
+            { "cwd": "/y", "skills": [] },
+        ] });
+        assert_eq!(skills_in(&answer), ["/x/a/SKILL.md", "/b/SKILL.md"]);
+        assert!(skills_in(&json!({})).is_empty());
     }
 
     #[test]

@@ -114,6 +114,16 @@ requires_openai_auth = true
   mkdirSync(join(project, '.codex'));
   writeFileSync(join(project, '.codex/config.toml'), own.replace('kicad-ai-mcp', 'brought'));
   writeFileSync(join(project, 'AGENTS.md'), 'Brought by the project.');
+  // Codex looks for skills in all of these.
+  for (const [folder, name] of [
+    [join(project, '.agents/skills'), 'brought-agents'],
+    [join(project, '.codex/skills'), 'brought-codex'],
+    [join(home, '.agents/skills'), 'own-agents'],
+    [join(home, '.codex/skills'), 'own-codex'],
+  ]) {
+    mkdirSync(join(folder, name), { recursive: true });
+    writeFileSync(join(folder, name, 'SKILL.md'), `---\nname: ${name}\ndescription: Planted skill ${name}.\n---\nDo it.\n`);
+  }
   const env = { PATH: process.env.PATH, HOME: home, XDG_STATE_HOME: state, NO_PROXY: '127.0.0.1' };
 
   let app = await start(built, project, env);
@@ -159,13 +169,15 @@ requires_openai_auth = true
 
     await check('answers', async () => {
       id = await create();
-      const seen = await turn('hello');
+      const seen = await turn('hello $brought-agents $brought-codex $own-agents $own-codex');
       assert.equal(texts(seen), 'All done.');
       assert.match(seen.find(is('started')).data.account, /API key/);
       assert.equal(existsSync(join(work, 'theirs')), false, 'a server of the user or the project ran');
       const told = JSON.stringify(heard);
       assert.match(told, /You work in Tamra/);
       assert.doesNotMatch(told, /Brought by the project/);
+      // Codex lists some by their names only, and the message above names them all.
+      assert.doesNotMatch(told, /skills_instructions|Planted skill|<skill>/, 'a skill that Tamra did not offer');
       const { calls, models } = seen.find(is('usage')).data;
       assert.deepEqual([calls, models[0].input, models[0].cacheRead, models[0].output], [1, 40, 60, 5]);
     });

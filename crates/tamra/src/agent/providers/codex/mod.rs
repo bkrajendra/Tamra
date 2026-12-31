@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use self::messages::{account_of, models_in, servers_in, version_in, Reader, OWN};
+use self::messages::{account_of, models_in, servers_in, skills_in, version_in, Reader, OWN};
 use super::super::process::{Line, Program};
 use super::super::{At, BoxFuture, Detected, Info, Model, Provider, Readiness, Server, Session, Start, WAITING};
 use super::talk::{talk, text};
@@ -259,13 +259,14 @@ async fn begin(line: &mut Connection, start: &Start) -> Result<Reader, String> {
         .ask("config/read", json!({ "cwd": start.dir, "includeLayers": false }))
         .await?;
     let theirs = servers_in(&config);
+    let skills = skills_in(&line.ask("skills/list", json!({ "cwds": [start.dir] })).await?);
     let method = if start.resume.is_some() {
         "thread/resume"
     } else {
         "thread/start"
     };
     let thread = line
-        .ask(method, thread(start, &theirs))
+        .ask(method, thread(start, &theirs, &skills))
         .await
         .map_err(|why| match &start.resume {
             Some(id) if why.contains(id.as_str()) => {
@@ -309,7 +310,7 @@ Codex tells you that the sandbox is read-only. That is where a command begins, a
 /// Asks before every command, also one that only reads.
 const POLICY: &str = "untrusted";
 
-fn thread(start: &Start, theirs: &[String]) -> Value {
+fn thread(start: &Start, theirs: &[String], skills: &[String]) -> Value {
     // Those of the user stay out, also one for the same program: it can have tools that run without asking.
     let mut servers: serde_json::Map<_, _> = theirs
         .iter()
@@ -318,6 +319,11 @@ fn thread(start: &Start, theirs: &[String]) -> Value {
     for server in &start.servers {
         servers.insert(format!("{OWN}{}", server.name), server_of(server));
     }
+    // Without the list of them, `$name` in a message would still bring one in.
+    let skills: Vec<_> = skills
+        .iter()
+        .map(|path| json!({ "path": path, "enabled": false }))
+        .collect();
     let mut thread = json!({
         "cwd": start.dir,
         "approvalPolicy": POLICY,
@@ -331,6 +337,7 @@ fn thread(start: &Start, theirs: &[String]) -> Value {
             "web_search": "disabled",
             // Instructions that a downloaded project brings.
             "project_doc_max_bytes": 0,
+            "skills": { "include_instructions": false, "config": skills },
             "features": {
                 "apps": false,
                 "goals": false,
@@ -393,12 +400,16 @@ mod tests {
             ],
             instructions: "Be brief.",
         };
-        let thread = thread(&start, &["kicad-ai-mcp".into(), "a.b".into()]);
+        let thread = thread(&start, &["kicad-ai-mcp".into(), "a.b".into()], &["/x/SKILL.md".into()]);
         assert_eq!(thread["sandbox"], "read-only");
         assert_eq!(thread["approvalPolicy"], "untrusted");
         assert_eq!(thread["approvalsReviewer"], "user");
         assert!(text(&thread, "developerInstructions").starts_with("Be brief.\n"));
         assert_eq!((&thread["threadId"], &thread["model"]), (&json!("id"), &json!("big")));
+        assert_eq!(
+            thread["config"]["skills"],
+            json!({ "include_instructions": false, "config": [{ "path": "/x/SKILL.md", "enabled": false }] })
+        );
         let servers = &thread["config"]["mcp_servers"];
         for theirs in ["kicad-ai-mcp", "a.b"] {
             assert_eq!(servers[theirs], json!({ "enabled": false }));
