@@ -1,0 +1,178 @@
+{
+  "schema": 1,
+  "id": "jlcpcb-4-layer",
+  "fab": "JLCPCB",
+  "service": "4 layers, FR-4, 1 oz copper outside and 0.5 oz inside",
+  "checked": "2026-12-30",
+  "layers": 4,
+  "copper_oz": {
+    "outer": 1.0,
+    "inner": 0.5
+  },
+  "limits": {
+    "track_width": {
+      "min": 0.09,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "track_gap": {
+      "min": 0.09,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "smd_pad_gap": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "Between pads of different nets."
+    },
+    "via_hole": {
+      "min": 0.15,
+      "advised": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "0.10 mm costs more, and needs a board of at most 1 mm with ENIG or OSP."
+    },
+    "via_diameter": {
+      "min": 0.25,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "via_ring": {
+      "min": 0.05,
+      "advised": 0.075,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "worked_out": "Half of the 0.1 mm, better 0.15 mm, by which the via has to be larger than its hole."
+    },
+    "pad_ring": {
+      "min": 0.15,
+      "advised": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "npth_pad_ring": {
+      "min": 0.45,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "For a hole without plating that has a pad."
+    },
+    "hole": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "0.10 mm costs more. Holes from 6.3 mm on are routed."
+    },
+    "via_hole_to_hole": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "pad_hole_to_hole": {
+      "min": 0.45,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "via_hole_to_copper": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "pad_hole_to_copper": {
+      "min": 0.28,
+      "advised": 0.35,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "npth_to_copper": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "plated_slot_width": {
+      "min": 0.35,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "Make a slot at least twice as long as it is wide."
+    },
+    "npth_slot_width": {
+      "min": 1.0,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "copper_to_edge": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "For a routed outline and routed slots."
+    },
+    "copper_to_v_cut": {
+      "min": 0.4,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "mask_web": {
+      "min": 0.1,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "Green, red, yellow, blue and purple. Black and white need 0.13 mm."
+    },
+    "mask_to_copper": {
+      "min": 0.09,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+      "note": "From a mask opening to a neighbouring track."
+    },
+    "silk_line": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "silk_height": {
+      "min": 1.0,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "silk_to_pad": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "inner_via_hole_to_copper": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    },
+    "inner_pad_hole_to_copper": {
+      "min": 0.3,
+      "unit": "mm",
+      "source": "https://jlcpcb.com/capabilities/pcb-capabilities"
+    }
+  },
+  "board_size": {
+    "min": [
+      3.0,
+      3.0
+    ],
+    "max": [
+      663.0,
+      593.0
+    ],
+    "unit": "mm",
+    "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+    "note": "Up to 1016 × 596 mm as a special case."
+  },
+  "board_thickness": {
+    "offered": [
+      0.8,
+      1.0,
+      1.2,
+      1.6,
+      2.0
+    ],
+    "unit": "mm",
+    "source": "https://jlcpcb.com/capabilities/pcb-capabilities",
+    "note": "0.4 and 0.6 mm are offered too, with a smaller largest size."
+  },
+  "bom_preset": "jlcpcb"
+}
