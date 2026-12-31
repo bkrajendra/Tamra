@@ -24,7 +24,7 @@ export function nameOf(tool: Tool): string {
     case 'shell':
       return inputOf(tool, 'description') ?? 'Run a command';
     case 'other':
-      return tool.name;
+      return tool.name === 'ToolSearch' ? 'Look up tools' : tool.name;
   }
 }
 
