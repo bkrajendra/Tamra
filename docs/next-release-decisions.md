@@ -1,0 +1,11 @@
+# Tamra 0.3.0: decisions taken on the way
+
+Rajendra asked on 31 December 2026 that critical decisions are taken during the work and noted here for a later review. The newest is at the end.
+
+| # | Date | Decision | Why | How to turn it back |
+| --- | --- | --- | --- | --- |
+| 1 | 31 Dec 2026 | No separate agent for each stage. One conversation changes its role, and only the reviewer is an agent of its own. **Decided by Rajendra** | Cost and lost context, see [improvements.md](improvements.md), section 10 | Roles are data, so a role can be given a program of its own later |
+| 2 | 31 Dec 2026 | Skills inside a project are off until the user allows their exact text | A downloaded project could otherwise instruct the assistant | One rule in the registry |
+| 3 | 31 Dec 2026 | PCB Power is the first Indian fab profile | It publishes its limits for rigid boards | Profiles are files. Add or replace one |
+| 4 | 31 Dec 2026 | A change stays two calls, plan and apply, instead of one | Approval comes before a tool runs. With one call the user would approve before the checked plan exists | Needs another way to ask for approval |
+| 5 | 31 Dec 2026 | Task pull requests are merged after a review against the plan and a green CI, without a question for each | Read from "review yourself for docs and each tasks" and "review later" | Say so, and each one waits again |
