@@ -54,6 +54,18 @@ try {
   let id;
   let at = 0;
 
+  await check('reviews also before there is any conversation', async () => {
+    const made = await app.ask('POST', 'agent/reviews', { provider: 'fake' });
+    assert.equal(made.status, 201, JSON.stringify(made));
+    const { id: review } = made.body;
+    await follow(app, review, 0, is('approval-wanted'));
+    assert.equal((await app.ask('POST', `agent/conversations/${review}/interrupt`)).status, 202);
+    const seen = await follow(app, review, 0, is('ended'));
+    assert.equal(seen.find(is('turn-finished')).data.result, 'interrupted');
+    assert.equal(seen.some(is('findings')), false);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${review}`)).status, 204);
+  });
+
   await check('answers, and asks before it writes', async () => {
     assert.deepEqual((await app.ask('GET', 'agent/providers')).body.map((p) => [p.id, p.state]), [['fake', 'ready']]);
     assert.equal((await fetch(`${app.origin}/api/v1/agent/providers`)).status, 401);
@@ -272,6 +284,9 @@ try {
     assert.equal((await app.ask('POST', `agent/conversations/${review}/approvals/${request}`, { allow: true })).status, 204);
     const rest = await follow(app, review, last(seen), is('ended'));
     assert.equal(rest.find(is('turn-finished')).data.result, 'done');
+    const { findings, notChecked, dropped } = rest.find(is('findings')).data;
+    assert.deepEqual([findings.map((f) => f.title), notChecked], [['Real', 'Made up'], ['The rest']]);
+    assert.deepEqual(dropped, [], 'this design has no parts to compare with');
     for (const started = Date.now(); existsSync(copy); await pause(50)) {
       assert.ok(Date.now() - started < 5000, 'the copy was left behind');
     }
