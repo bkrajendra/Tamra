@@ -91,8 +91,10 @@ impl Design {
             "sch_apply_plan" | "pcb_apply_plan" | "sch_set_field" | "sch_create_demo_circuit" => {
                 let planned = tool.input["apply"] == false;
                 if let Some(document) = document.filter(|_| !planned && (ok || may_have_changed(&output))) {
-                    document.unsaved = document.in_memory;
-                    document.unsaved_below |= document.in_memory && below;
+                    // With `save`, it tells what came of that.
+                    let saved = ok && output["result"]["save"]["state"] == "saved";
+                    document.unsaved = document.in_memory && !saved;
+                    document.unsaved_below = document.in_memory && !saved && (document.unsaved_below || below);
                 }
             }
             "sch_save" | "pcb_save" | "session_reload" | "pcb_reload" if ok => {
@@ -264,6 +266,13 @@ pub mod tests {
             design.finished("c", false, &output.to_string());
             assert_eq!(design.unsaved().len(), left, "{state}");
         }
+        // In one step, where only a save that worked counts.
+        for (state, left) in [("failed", 1), ("not_run", 1), ("saved", 0)] {
+            let input = json!({ "session": "s", "save": true });
+            design.did("sch_apply_plan", input, json!({ "save": { "state": state } }));
+            assert_eq!(design.unsaved().len(), left, "{state}");
+        }
+        design.did("sch_apply_plan", on("s"), json!({}));
         design.did("session_close", on("s"), json!({}));
         assert!(design.unsaved().is_empty());
 
@@ -287,7 +296,12 @@ pub mod tests {
             design.did("sch_apply_plan", json!({ "session": "s", "plan_id": id }), json!({}));
             assert_eq!(design.unseen().len(), unseen, "{id}");
         }
-        design.did("sch_save", json!({ "session": "s" }), json!({}));
+        let saved = json!({ "save": { "state": "saved" } });
+        design.did(
+            "sch_apply_plan",
+            json!({ "session": "s", "plan_id": "sub", "save": true }),
+            saved,
+        );
         assert!(design.unseen().is_empty());
     }
 

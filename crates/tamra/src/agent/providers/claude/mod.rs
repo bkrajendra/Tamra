@@ -187,7 +187,7 @@ fn arguments(start: &Start, guide: &Path) -> Vec<OsString> {
 fn servers_of(servers: &[Server]) -> Value {
     let servers = servers.iter().map(|server| {
         let at = match &server.at {
-            At::Program { path, args, env } => {
+            At::Program { path, args, env, .. } => {
                 let env: serde_json::Map<_, _> = env.iter().map(|(k, v)| ((*k).to_owned(), json!(v))).collect();
                 json!({ "command": path.to_string_lossy(), "args": args, "env": env })
             }
@@ -249,6 +249,7 @@ mod tests {
                     at: At::Program {
                         path: "/bin/k".into(),
                         args: &["--quiet"],
+                        reading: &[],
                         env: &[("SHOWN", "on")],
                     },
                 },

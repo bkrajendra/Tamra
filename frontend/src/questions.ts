@@ -55,6 +55,17 @@ export interface Question {
 
 const once = (title: string, text: string): Question => ({ title, text, yes: 'Allow once' });
 
+/** A change can also be saved and checked in the same step. */
+function applying(tool: Tool, where: string, files: string, check: 'ERC' | 'DRC'): Question {
+  const [saves, checks] = [isSet(tool, 'save'), isSet(tool, 'check')];
+  const then = saves ? ' and saved' : ', and not saved yet';
+  return {
+    title: `Do you want to make this change ${where}?`,
+    text: `It is made${files ? ` in ${files}` : ''}${then}.${checks ? ` Then KiCad runs ${check} and the assistant sees what is new.` : ''}`,
+    yes: saves && checks ? `Apply, save and run ${check}` : saves ? 'Apply and save' : checks ? `Apply and run ${check}` : 'Allow once',
+  };
+}
+
 /** What the user is asked before a tool runs. */
 export function questionOf(tool: Tool): Question {
   const files = tool.files.map(fileName).join(', ');
@@ -80,9 +91,9 @@ export function questionOf(tool: Tool): Question {
     case 'pcb_save':
       return { title: 'Do you want to save the board?', text: `The assistant's changes are written${to}. Until then they exist only in this conversation.`, yes: 'Save' };
     case 'sch_apply_plan':
-      return once('Do you want to make this change in the schematic?', `It is made${files ? ` in ${files}` : ''}, and not saved yet.`);
+      return applying(tool, 'in the schematic', files, 'ERC');
     case 'pcb_apply_plan':
-      return once('Do you want to make this change on the board?', `It is made${files ? ` in ${files}` : ''}, and not saved yet.`);
+      return applying(tool, 'on the board', files, 'DRC');
     case 'sch_set_field':
       return once('Do you want to change this field?', `It is changed${files ? ` in ${files}` : ''}, and not saved yet.`);
     case 'lib_apply_plan':

@@ -351,7 +351,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 - "Edit" still asks about a plan that Tamra did not see and a document outside the project.
 - A turn that ran nothing but reading, or changed no file of the design, leaves nothing behind.
 - A tool that Tamra does not know asks, and "Look" denies it.
-- **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--read-only`.
+- **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--tools review`, or before 0.26.0 with `--read-only`.
 - A review runs beside the conversation at rest, whose program keeps what it has open. One runs at a time, no turn starts meanwhile, and none starts during a turn or while something is not saved. It has one turn. Then its program ends and the copy is deleted.
 - The reviewer writes its findings as JSON into its answer, in a block `findings`. Tamra compares the parts, pins and nets they name with the copy, and leaves out a finding if none of its places is there. It says which ones.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
@@ -360,6 +360,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 ### 10.3 The approval card
 
 `kicad-ai-mcp` changes a design in two steps: a plan tool describes the change, then `sch_apply_plan` or `pcb_apply_plan` makes it. Tamra asks at the second step.
+
+With `kicad-ai-mcp` 0.26.0 the apply can also save and run ERC or DRC. The card then says "Apply, save and run ERC". The change counts as saved only if the answer says so.
 
 The apply request carries only the plan's id, not the change. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. It also says so when a long list was shortened. For other tools the card shows the tool, its input and the files concerned.
 
