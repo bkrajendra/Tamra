@@ -607,11 +607,13 @@ fn made(dir: &Path, name: &str) -> Option<Made> {
         None if last.made_from.is_some() => return None,
         None => last,
     };
+    // One that tells what it was made from also has the hash of each file.
+    let has_hashes = package.made_from.is_some();
     let is_there = |file: &Packed| {
         let path = folder.join(&file.path);
         is_inside(&folder, Path::new(&file.path))
             && std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == file.bytes)
-            && file.sha256.as_ref().is_none_or(|known| is_same(&path, known))
+            && file.sha256.as_ref().map_or(!has_hashes, |known| is_same(&path, known))
     };
     let fits = if package.files.is_empty() || !package.files.iter().all(is_there) {
         Fits::Damaged
@@ -619,7 +621,10 @@ fn made(dir: &Path, name: &str) -> Option<Made> {
         let mut all = sheets.iter().chain([board]);
         if all.clone().any(|s| s.sha256.is_none()) {
             Fits::Unsaved
-        } else if all.all(|s| is_drawn(Path::new(&s.file)) && is_same(&dir.join(&s.file), s.sha256.as_ref().unwrap())) {
+        } else if all.all(|s| {
+            let file = Path::new(&s.file);
+            is_drawn(file) && is_inside(dir, file) && is_same(&dir.join(file), s.sha256.as_ref().unwrap())
+        }) {
             Fits::Yes
         } else {
             Fits::No
@@ -655,8 +660,12 @@ fn is_drawn(path: &Path) -> bool {
 /// Whether a file has this SHA-256. The names come from a file that something else could have
 /// written, so nothing but a plain file is read.
 fn is_same(path: &Path, known: &str) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.is_file())
-        && std::fs::read(path).is_ok_and(|bytes| tamra_core::hex(&Sha256::digest(&bytes)) == known)
+    let hash = || {
+        let mut hash = Sha256::new();
+        std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+        std::io::Result::Ok(tamra_core::hex(&hash.finalize()))
+    };
+    std::fs::metadata(path).is_ok_and(|m| m.is_file()) && hash().is_ok_and(|hash| hash == known)
 }
 
 /// FNV-1a, as the journal has it.
@@ -928,6 +937,16 @@ mod tests {
         outside["package"]["files"][0]["sha256"] = hash("(x)").into();
         write(&outside);
         assert_eq!(found(), Some(Fits::Damaged), "only files in fab count");
+        let mut unnamed = report(Some(hash("(x)")));
+        unnamed["package"]["files"][0]["sha256"] = json!(null);
+        write(&unnamed);
+        assert_eq!(found(), Some(Fits::Damaged), "each file has its hash");
+        let other = tempfile::NamedTempFile::with_suffix(".kicad_pcb").unwrap();
+        std::fs::write(other.path(), "(x)").unwrap();
+        let mut elsewhere = report(Some(hash("(x)")));
+        elsewhere["package"]["made_from"]["board"]["file"] = json!(other.path());
+        write(&elsewhere);
+        assert_eq!(found(), Some(Fits::No), "only files of the project count");
         let mut single = report(Some(hash("(x)")));
         single.as_object_mut().unwrap().remove("package");
         write(&single);

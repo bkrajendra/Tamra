@@ -18,7 +18,7 @@ use tokio::sync::Mutex;
 use crate::agent::compared::{Compared, Drawings, Files, Lists};
 use crate::agent::past::{kept_in, look};
 use crate::agent::Refusal;
-use crate::host::Host;
+use crate::host::{Host, Open};
 use crate::render::State;
 use crate::server::{drawing, Current};
 
@@ -90,18 +90,20 @@ impl Orders {
     }
 
     /// Keeps the design as it is saved, with `files` of its `fab` folder.
-    pub async fn add(&self, name: String, files: Vec<String>) -> Result<(), String> {
+    pub async fn add(&self, name: String, files: Vec<String>) -> Result<u64, String> {
         let project = self.state.project().clone();
         self.with(move |kept| {
             let files: Vec<_> = files.iter().map(|f| format!("{FAB}{f}")).collect();
             let files: Vec<_> = files.iter().map(String::as_str).collect();
             kept.begin(&name, &look(&project, &Default::default(), &files)?)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     pub async fn forget(&self, id: u64) -> Result<(), String> {
+        // The next order can get the same number.
+        let mut last = self.compared.lock().await;
+        *last = None;
         self.with(move |kept| kept.forget(id)).await
     }
 
@@ -205,15 +207,29 @@ async fn add(Current(open): Current, Json(sent): Json<Sent>) -> Result<StatusCod
     if name.is_empty() || name.len() > LONGEST_NAME {
         return Err(refusal("limit-reached", "The name is empty or too long."));
     }
+    // Goes on when the page that asked is gone.
+    let adding = tokio::spawn(async move {
+        let files = package(&open).await?;
+        let failed = |why| refusal("start-failed", why);
+        let id = open.orders.add(name, files).await.map_err(failed)?;
+        // What was kept is what was looked at only if it still fits.
+        if let Err(changed) = package(&open).await {
+            open.orders.forget(id).await.map_err(failed)?;
+            return Err(changed);
+        }
+        Ok(StatusCode::CREATED)
+    });
+    adding
+        .await
+        .unwrap_or_else(|e| Err(refusal("start-failed", e.to_string())))
+}
+
+/// The manufacturing files, if they belong to the design as it is saved.
+async fn package(open: &Open) -> Result<Vec<String>, Refusal> {
     let flow = open.flow.clone();
     let package = tokio::task::spawn_blocking(move || flow.package()).await;
     let files = package.unwrap_or_else(|e| Err(e.to_string()));
-    let files = files.map_err(|why| refusal("outdated", why))?;
-    // Goes on when the page that asked is gone.
-    let adding = tokio::spawn(async move { open.orders.add(name, files).await });
-    let added = adding.await.unwrap_or_else(|e| Err(e.to_string()));
-    added.map_err(|why| refusal("start-failed", why))?;
-    Ok(StatusCode::CREATED)
+    files.map_err(|why| refusal("outdated", why))
 }
 
 async fn forget(Current(open): Current, Named(id): Named<u64>) -> Result<StatusCode, Refusal> {

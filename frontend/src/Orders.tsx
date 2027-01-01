@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { addOrder, forgetOrder, orderFile, readOrders, type Order } from './agent';
 import { Compare } from './Compare';
 import { fileName } from './questions';
 
 const dayOf = (ms: number) => new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+const failure = (work: Promise<unknown>): Promise<string | null> =>
+  work.then(
+    () => null,
+    (e: Error) => e.message,
+  );
 
 interface Props {
   /** The files belong to the design as it is, so they can be what was sent. */
@@ -19,24 +25,23 @@ export function Orders({ current, fab }: Props) {
   const [shown, setShown] = useState<Order | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const act = useCallback(
-    (work: Promise<unknown>) =>
-      work
-        .then(readOrders)
-        .then(setOrders)
-        .then(
-          () => {
-            setProblem(null);
-            return true;
-          },
-          (e: Error) => {
-            setProblem(e.message);
-            return false;
-          },
-        ),
-    [],
-  );
-  useEffect(() => void act(Promise.resolve()), [act]);
+  const [busy, setBusy] = useState(false);
+  const last = useRef(0);
+  const list = useCallback(async () => {
+    const turn = ++last.current;
+    const now = await readOrders();
+    // One that was asked for later knows better.
+    if (turn === last.current) setOrders(now);
+  }, []);
+  /** Shows the list again also when the work failed, as part of it can be done. */
+  const act = async (work: Promise<unknown>) => {
+    setBusy(true);
+    const [done, listed] = [await failure(work), await failure(list())];
+    setProblem(done ?? listed);
+    setBusy(false);
+    return !done;
+  };
+  useEffect(() => void failure(list()).then(setProblem), [list]);
   return (
     <div className="orders">
       {problem && (
@@ -48,7 +53,7 @@ export function Orders({ current, fab }: Props) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim()) void act(addOrder(name.trim())).then((kept) => kept && setName(null));
+            if (!busy && name.trim()) void act(addOrder(name.trim())).then((kept) => kept && setName(null));
           }}
         >
           <label>
@@ -57,7 +62,7 @@ export function Orders({ current, fab }: Props) {
           </label>
           <p>Tamra keeps the files and the design under this name, on this computer. It sends nothing.</p>
           <div className="buttons">
-            <button type="submit" className="button main" disabled={!name.trim()}>
+            <button type="submit" className="button main" disabled={busy || !name.trim()}>
               Keep
             </button>
             <button type="button" className="button" onClick={() => setName(null)}>
