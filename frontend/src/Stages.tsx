@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { approvePaper, readPaper, runCheck, type Flow, type Paper, type PaperText, type Stage } from './api';
 import { Answer } from './Answer';
 import { Dialog } from './Dialog';
+import { Orders } from './Orders';
 
 const ICONS: Record<Stage['state'], LucideIcon> = {
   open: CircleDashed,
@@ -96,6 +97,12 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen, warning, onReview }:
           <div className="buttons">
             <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} onReview={onReview} />
           </div>
+          {stage.id === 'files' && (
+            <Orders
+              current={stage.state === 'done' || stage.state === 'waiting'}
+              fab={flow.stages.find((s) => s.fab)?.fab?.name ?? ''}
+            />
+          )}
           <button type="button" className="icon" aria-label="Close" onClick={() => onOpen(null)}>
             <X size={14} aria-hidden="true" />
           </button>

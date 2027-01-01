@@ -114,6 +114,7 @@ pub fn router(host: Arc<Host>, port: u16, token: String) -> Router {
         .route("/update/check", post(look_for_update))
         .nest("/agent", agent::routes())
         .nest("/skills", crate::skills::routes())
+        .nest("/orders", crate::orders::routes())
         .with_state(host)
         .fallback(|| async { StatusCode::NOT_FOUND })
         .layer(middleware::from_fn_with_state(access.clone(), require_cookie));

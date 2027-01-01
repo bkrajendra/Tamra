@@ -160,9 +160,11 @@ The strip above the chat shows six stages. Press one to see how far it is and wh
 | Schematic | It draws the circuit one block at a time | ERC finds no errors |
 | Board | It places and routes the board | DRC finds no errors and every net is routed. If you chose a fab, the board's rules also have to be as strict as its limits |
 | Review | `kicad-ai-mcp` reviews the whole design | The review calls the design ready |
-| Files | It makes the Gerber and drill files, the parts list and the placement file | The files are in the project's `fab` folder and newer than the design |
+| Files | It makes the Gerber and drill files, the parts list and the placement file | The files are in the project's `fab` folder and were made from the design as it is saved now, and the Review stage is green |
 
 You can begin at any stage, also with a project you made in KiCad. If the design changes later, the stages it affects go back.
+
+After you have uploaded the files, press "I sent these files to the fab" in the Files stage and give the order a name. Tamra keeps the files and the design on your computer. Months later, "Sent to a fab" still has them, and "What changed since?" compares that design with the one you have now.
 
 Green means that these checks passed. It does not prove that the circuit works. **Have an engineer review the design before you order it.** Tamra never orders a board and never uploads your files to a manufacturer.
 

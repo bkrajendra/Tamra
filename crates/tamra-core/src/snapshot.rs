@@ -70,11 +70,20 @@ impl Snapshot {
         self.files.iter().map(|(path, hash)| (path.as_path(), hash))
     }
 
+    /// SHA-256 over the names and contents of all files.
+    pub fn hash_of_all(&self) -> String {
+        self.hash_of(|_| true)
+    }
+
     /// SHA-256 over the names and contents of the files with one of `extensions`.
     pub fn hash(&self, extensions: &[&str]) -> String {
+        self.hash_of(|path| extensions.iter().any(|e| path.extension().is_some_and(|x| x == *e)))
+    }
+
+    fn hash_of(&self, wanted: impl Fn(&Path) -> bool) -> String {
         let mut hash = Sha256::new();
         for (path, content) in &self.files {
-            if extensions.iter().any(|e| path.extension().is_some_and(|x| x == *e)) {
+            if wanted(path) {
                 let name = path.to_string_lossy();
                 hash.update((name.len() as u64).to_le_bytes());
                 hash.update(name.as_bytes());

@@ -2601,7 +2601,7 @@ a.button {
   list-style: none;
 }
 
-.stages li button {
+.stages ol button {
   display: grid;
   justify-items: center;
   gap: 2px;
@@ -2610,8 +2610,8 @@ a.button {
   font-size: 11px;
 }
 
-.stages li button:hover,
-.stages li button[aria-expanded='true'] {
+.stages ol button:hover,
+.stages ol button[aria-expanded='true'] {
   background: var(--hover);
 }
 
@@ -3865,4 +3865,39 @@ a.button {
   display: grid;
   gap: 4px;
   margin: 0 20px 10px;
+}
+
+.orders {
+  margin-top: 8px;
+}
+
+.orders form,
+.orders label,
+.orders li {
+  display: grid;
+  gap: 6px;
+}
+
+.orders form p {
+  margin: 0;
+}
+
+.stage .orders ul {
+  padding: 8px 0 0;
+  list-style: none;
+}
+
+.orders li + li {
+  margin-top: 12px;
+}
+
+.orders li > a {
+  width: fit-content;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.orders li > span {
+  color: var(--quiet);
+  font-size: 12px;
 }

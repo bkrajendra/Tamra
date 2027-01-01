@@ -312,8 +312,12 @@ export class Refused extends Error {
   }
 }
 
-async function ask<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', what: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/v1/agent/${what}`, {
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+const ask = <T,>(method: Method, what: string, body?: unknown) => request<T>(method, `agent/${what}`, body);
+
+/** Asks for something below `/api/v1`, and tells why it was refused. */
+export async function request<T>(method: Method, what: string, body?: unknown): Promise<T> {
+  const response = await fetch(`/api/v1/${what}`, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -462,8 +466,25 @@ export interface Drawings {
   after: Project | null;
 }
 
-export const readChanges = (entry: number) => ask<Changes>('GET', `history/${entry}/changes`);
+/** `of` is where the two states are kept, such as `agent/history/5`. */
+export const readChanges = (of: string) => request<Changes>('GET', `${of}/changes`);
 /** Takes until KiCad has drawn both. */
-export const readDrawings = (entry: number) => ask<Drawings>('GET', `history/${entry}/drawings`);
-export const pastAsset = (entry: number, asset: string) => `/api/v1/agent/history/${entry}/assets/${asset}`;
+export const readDrawings = (of: string) => request<Drawings>('GET', `${of}/drawings`);
+export const pastAsset = (of: string, asset: string) => `/api/v1/${of}/assets/${asset}`;
+/** What the user sent to a fab, newest first. */
+export interface Order {
+  id: number;
+  /** In milliseconds since 1970. */
+  at: number;
+  name: string;
+  /** The manufacturing files, below the project's folder. */
+  files: string[];
+}
+
+export const readOrders = () => request<Order[]>('GET', 'orders');
+/** Keeps the manufacturing files and the design as they are now. */
+export const addOrder = (name: string) => request<void>('POST', 'orders', { name });
+export const forgetOrder = (id: number) => request<void>('DELETE', `orders/${id}`);
+export const orderFile = (id: number, file: string) => `/api/v1/orders/${id}/file?path=${encodeURIComponent(file)}`;
+
 export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;

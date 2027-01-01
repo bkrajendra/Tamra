@@ -40,8 +40,15 @@ const SIDES: [Side, string][] = [
 ];
 const NOTHING = () => {};
 
-/** What a turn changed: the lists first, and the drawings before and after beside them. */
-export function Compare({ entry, onClose }: { entry: number; onClose: () => void }) {
+interface Props {
+  /** Where its two states are kept, such as `agent/history/5`. */
+  of: string;
+  title?: string;
+  onClose: () => void;
+}
+
+/** What changed: the lists first, and the drawings before and after beside them. */
+export function Compare({ of, title = 'What changed', onClose }: Props) {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [drawings, setDrawings] = useState<Drawings | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -51,11 +58,11 @@ export function Compare({ entry, onClose }: { entry: number; onClose: () => void
     let current = true;
     const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
     const draw = () =>
-      readDrawings(entry).then(
+      readDrawings(of).then(
         (all) => current && setDrawings(all),
         (e) => current && setUndrawn(messageOf(e)),
       );
-    readChanges(entry).then(
+    readChanges(of).then(
       (all) => {
         if (!current) return;
         setChanges(all);
@@ -66,9 +73,9 @@ export function Compare({ entry, onClose }: { entry: number; onClose: () => void
     return () => {
       current = false;
     };
-  }, [entry]);
+  }, [of]);
   return (
-    <Dialog title="What changed" className="compare" onClose={onClose}>
+    <Dialog title={title} className="compare" onClose={onClose}>
       {problem ? (
         <p className="bad" role="alert">
           {problem}
@@ -81,7 +88,7 @@ export function Compare({ entry, onClose }: { entry: number; onClose: () => void
             <Lists changes={changes} mark={mark} onMark={setMark} />
           </div>
           {drawings ? (
-            <Drawn entry={entry} drawings={drawings} mark={mark} />
+            <Drawn of={of} drawings={drawings} mark={mark} />
           ) : (
             <p className="compare-wait" role={undrawn ? 'alert' : 'status'}>
               {undrawn ?? 'KiCad is drawing both…'}
@@ -291,12 +298,12 @@ function Properties({ all }: { all: Property[] }) {
 }
 
 interface DrawnProps {
-  entry: number;
+  of: string;
   drawings: Drawings;
   mark: Mark | null;
 }
 
-function Drawn({ entry, drawings, mark }: DrawnProps) {
+function Drawn({ of, drawings, mark }: DrawnProps) {
   const views = useMemo(() => viewsOf(drawings), [drawings]);
   const [chosen, setChosen] = useState<string | null>(null);
   const [side, setSide] = useState<Side>('after');
@@ -318,7 +325,7 @@ function Drawn({ entry, drawings, mark }: DrawnProps) {
   }
   const view = views.find((v) => v.id === chosen) ?? views.find((v) => v.changed) ?? views[0];
   if (!view) return <p className="compare-wait">There is nothing to draw.</p>;
-  const [before, after] = [picturesOf(entry, drawings.before, view), picturesOf(entry, drawings.after, view)];
+  const [before, after] = [picturesOf(of, drawings.before, view), picturesOf(of, drawings.after, view)];
   // Where a state does not have it, the other one is all there is to see.
   const shown: Side = !before.area ? 'after' : !after.area ? 'before' : side;
   const main = shown === 'after' ? after : before;
@@ -431,13 +438,13 @@ function viewsOf({ before, after }: Drawings): View[] {
   ];
 }
 
-function picturesOf(entry: number, project: Project | null, view: View): { pictures: Picture[]; area: ViewBox | null } {
+function picturesOf(of: string, project: Project | null, view: View): { pictures: Picture[]; area: ViewBox | null } {
   const items = view.layers
     ? view.layers.map((id) => project?.board.items.find((l: Layer) => l.id === id))
     : [project?.schematic.items.find((s) => s.id === view.id)];
   const drawn = items.filter((i) => i !== undefined).filter((i) => i.asset !== null);
   return {
-    pictures: drawn.map((i) => ({ id: i.id, src: pastAsset(entry, i.asset ?? ''), label: i.name })),
+    pictures: drawn.map((i) => ({ id: i.id, src: pastAsset(of, i.asset ?? ''), label: i.name })),
     area: drawn[0]?.viewBox ?? null,
   };
 }
