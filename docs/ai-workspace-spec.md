@@ -314,7 +314,7 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 
 `/api/v1/orders` lists what the user sent to a fab, and with a `name` on `POST` keeps the current package with its design. `/orders/{id}/changes`, `/drawings` and `/assets/{asset}` compare it with the saved design, as under `/history`. `/orders/{id}/file?path=` gives one of the manufacturing files back, and `DELETE /orders/{id}` lets go of all of it.
 
-The Files stage goes by the hashes that `kicad-ai-mcp` 0.26.0 writes into `<name>-checks.json`: of the board, each sheet and each file of the package. Without them it goes by the times of the files. For files that can be ordered it also has `sheet`, which tells whether there is a `docs/bring-up.md`. That changes no state. Undo covers this file and `docs/decisions.md` like the brief.
+The Files stage goes by the hashes that `kicad-ai-mcp` 0.26.0 writes into `<name>-checks.json`: of the board, each sheet and each file of the package. Without them it goes by the times of the files. For files that belong to the design it also has `sheet`, which tells whether there is a `docs/bring-up.md`. That changes no state. Undo covers this file and `docs/decisions.md` like the brief.
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 

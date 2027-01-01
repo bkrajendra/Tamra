@@ -34,8 +34,8 @@ Offer it when the files are made, and write it if the user agrees. Someone who h
 Write the steps in this order, each with what to do, what to expect with a tolerance, and what to suspect otherwise:
 
 1. **Look,** without power: turn of chips, diodes, electrolytic capacitors and connectors, solder bridges, missing parts.
-2. **Measure resistance,** without power: each supply net to ground, by the name of its test point or part pin. A few ohms or less is a short. Charging capacitors make the value climb.
-3. **First power,** with nothing else connected: the voltage to set, and a current limit a little above what the board draws with its processor empty, with the sum that you got it from. Switch off at once if the limit is reached or a part gets hot.
+2. **Measure resistance,** without power: each supply net to ground, by the name of its test point or part pin. Say what to expect from the parts on the net: a processor core supply or a heater can be a few ohms and healthy. Charging capacitors make the value climb. Suspect a short where the value is far below what the parts explain, stays near zero, or differs between two boards.
+3. **First power,** with nothing else connected: the voltage to set, and a current limit with the sum that you got it from: what the board draws at start with its processor empty, with some margin, and below what the weakest part in the path may carry. The supply may limit for a moment while capacitors charge. Switch off if it still limits after about a second, if the voltage does not come up, or if a part gets hot.
 4. **Supplies,** in the order in which they start: a table with net, where to measure, expected voltage, lowest and highest from the regulator's and the divider's tolerances.
 5. **Clock, reset and boot pins:** the level of each while the board starts.
 6. **First program:** how to connect, and the smallest program that proves that the processor runs.

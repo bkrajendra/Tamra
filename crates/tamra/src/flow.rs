@@ -89,7 +89,7 @@ pub struct Stage {
     /// The fab that the board is made for, and whether DRC goes by its limits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fab: Option<ForFab>,
-    /// Whether the project says how to test the first board. Only for files that can be ordered.
+    /// Whether the project says how to test the first board. Only for files that belong to the design.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sheet: Option<bool>,
 }
@@ -198,6 +198,8 @@ pub struct Flow {
     kept: Option<PathBuf>,
     approved: Mutex<Approved>,
     found: Mutex<Found>,
+    /// Held while the files are read, so that what was read last is also what stays.
+    looking: Mutex<()>,
 }
 
 impl Flow {
@@ -214,6 +216,7 @@ impl Flow {
             approved: Mutex::new(kept.as_deref().and_then(json::read).unwrap_or_default()),
             kept,
             found: Mutex::default(),
+            looking: Mutex::default(),
         }
     }
 
@@ -253,6 +256,7 @@ impl Flow {
 
     /// Reads the project's files. Tells whether something is new.
     pub fn look(&self) -> bool {
+        let _alone = self.looking.lock().unwrap();
         let hash = |paper| self.read(paper).ok().map(|t| t.hash);
         let next = Found {
             brief: hash(Paper::Brief),
@@ -644,7 +648,7 @@ fn made(dir: &Path, name: &str) -> Option<Made> {
         older_than(dir, &about)?
     };
     Some(Made {
-        sheet: dir.join(BRING_UP).is_file(),
+        sheet: is_inside(dir, Path::new(BRING_UP)) && dir.join(BRING_UP).is_file(),
         fits,
         accepted: package.accepted_by_user.map_or(0, |a| a.problems.len()),
         files: package.files.into_iter().map(|f| f.path).collect(),
