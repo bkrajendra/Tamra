@@ -3795,3 +3795,74 @@ a.button {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Review */
+
+.review .heading h2 {
+  flex: 1;
+}
+
+.review > .approval {
+  margin: 4px 10px 10px;
+}
+
+.review > .select {
+  margin: 0 14px 8px;
+}
+
+.review .working {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review > details {
+  margin: 0 14px 10px;
+}
+
+.review summary {
+  color: var(--quiet);
+  cursor: pointer;
+}
+
+.review .texts {
+  padding-inline-start: 18px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+
+.review li > .finding {
+  display: grid;
+  gap: 4px;
+  padding: 0 8px 10px;
+  color: var(--quiet);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.review .finding p {
+  margin: 0;
+}
+
+.review .finding form {
+  display: grid;
+  gap: 6px;
+}
+
+.review .finding .buttons {
+  display: flex;
+  justify-content: end;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 0 0;
+}
+
+.review > details > summary {
+  padding: 0;
+}
+
+.start-review label {
+  display: grid;
+  gap: 4px;
+  margin: 0 20px 10px;
+}

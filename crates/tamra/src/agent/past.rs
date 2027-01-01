@@ -16,6 +16,9 @@ use super::compared::{files_of, Compared, Drawings};
 use super::findings::Names;
 use crate::render::{short_hash, State};
 
+/// The files that make up the state of the design that a review is about.
+pub const DESIGN: &[&str] = &["kicad_sch", "kicad_pcb", "kicad_pro", "kicad_dru"];
+
 /// Besides the files that KiCad knows.
 const PAPERS: &[&str] = &[
     "docs/brief.md",
@@ -92,6 +95,11 @@ impl Past {
         let copying = tokio::task::spawn_blocking(move || look(&project, &Unsaved::default()));
         let seen = copying.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
         Ok((seen.snapshot, seen.gaps))
+    }
+
+    /// Names the state of the design, as it is saved.
+    pub async fn design(&self) -> Result<String, String> {
+        Ok(self.copy().await?.0.hash(DESIGN))
     }
 
     /// The names of the parts, pins and nets in a copy of the project.

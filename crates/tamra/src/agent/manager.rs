@@ -18,7 +18,7 @@ use tokio::time::Instant;
 
 use super::design::Design;
 use super::findings;
-use super::past::{changed_files, Past};
+use super::past::{changed_files, Past, DESIGN};
 use super::policy::{decide, is_harmless, Verdict};
 use super::store::{now, Conversation, Hold, Log, Store};
 use super::{
@@ -42,8 +42,6 @@ const LONGEST_TEXT: usize = 32 * 1024;
 const TITLE: usize = 60;
 /// The most of a review's answer in which findings are looked for, in bytes.
 const LONGEST_REVIEW: usize = 4 * 1024 * 1024;
-/// What makes a design another one, so that a review is not about it any more.
-const DESIGN: &[&str] = &["kicad_sch", "kicad_pcb", "kicad_pro", "kicad_dru"];
 /// The most of an error that is kept for a report, in characters.
 const LONGEST_PROBLEM: usize = 500;
 
@@ -123,7 +121,7 @@ fn without_home(text: &str) -> String {
 #[derive(Serialize)]
 pub struct ConversationView {
     #[serde(flatten)]
-    conversation: Conversation,
+    pub conversation: Conversation,
     state: State,
 }
 
@@ -641,6 +639,20 @@ impl Manager {
         deleted.or_else(|e| refuse("start-failed", format!("The conversation could not be deleted: {e}")))
     }
 
+    /// Notes why a finding of a review is no problem, or with no reason that it may be one after all.
+    pub fn judge(&self, project: &Path, id: &str, finding: usize, reason: Option<String>) -> Result<(), Refusal> {
+        self.conversation(project, id)?;
+        let Some(_hold) = self.store.hold(id) else {
+            return refuse("turn-running", "The review is still running. Wait until it is done.");
+        };
+        let log = self.store.log(id);
+        if finding >= log.findings() {
+            return refuse("not-found", "The review has no such finding.");
+        }
+        log.add(Event::Judged { finding, reason });
+        Ok(())
+    }
+
     /// Notes in the conversations that the user went back. Their agents read it with the next prompt.
     pub fn went_back(&self, went: &Went) {
         for id in &went.conversations {
@@ -997,7 +1009,7 @@ impl Work {
             Event::Ended { reason } => return Next::End(reason),
             // The manager's own.
             Event::Prompt { .. } | Event::Skills(_) | Event::ApprovalSettled { .. } => {}
-            Event::Changed { .. } | Event::WentBack { .. } | Event::Findings(_) => {}
+            Event::Changed { .. } | Event::WentBack { .. } | Event::Findings(_) | Event::Judged { .. } => {}
             Event::Started { ref native, .. } => {
                 if self.conversation.native.as_ref() != Some(native) {
                     self.conversation.native = Some(native.clone());

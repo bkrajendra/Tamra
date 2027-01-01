@@ -146,7 +146,31 @@ export type AgentEvent =
   | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
+  | { type: 'findings'; data: Found }
+  | { type: 'judged'; data: { finding: number; reason: string | null } }
   | { type: 'ended'; data: { reason: string | null } };
+
+/** What a finding is about. */
+export type ReviewPlace = { part: string; pin: string } | { part: string } | { net: string };
+
+/** What a second assistant says about the design. It may be wrong. */
+export interface ReviewFinding {
+  severity: 'must' | 'should' | 'could';
+  title: string;
+  detail: string;
+  places: ReviewPlace[];
+  /** Without it, the finding is only suspected. */
+  evidence: string | null;
+  check: string | null;
+}
+
+export interface Found {
+  findings: ReviewFinding[];
+  /** What the reviewer did not look at. */
+  notChecked: string[];
+  /** What named nothing that is in the design. */
+  dropped: string[];
+}
 
 /** One thing in the conversation as it is shown. */
 export type Item =
@@ -180,9 +204,13 @@ export interface Talk {
   limits: Limit[];
   /** The limit that the last turn ended at. */
   endedAt: Limit | null;
+  /** Of a review. */
+  found: Found | null;
+  /** Why findings are no problem, by their place in the list. */
+  judged: Record<number, string>;
 }
 
-export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null, limits: [], endedAt: null };
+export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null, limits: [], endedAt: null, found: null, judged: {} };
 
 const change = (items: Item[], key: string, next: (item: Item) => Item) =>
   items.map((item) => (item.key === key ? next(item) : item));
@@ -260,6 +288,13 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return add({ kind: 'went', key: `w${sequence}`, ...event.data });
     case 'notice':
       return note(event.data.text);
+    case 'findings':
+      return { ...talk, found: event.data, judged: {} };
+    case 'judged': {
+      const { [event.data.finding]: _, ...judged } = talk.judged;
+      const { finding, reason } = event.data;
+      return { ...talk, judged: reason === null ? judged : { ...judged, [finding]: reason } };
+    }
     case 'changed':
       return add({ kind: 'changed', key: `h${sequence}`, ...event.data });
     case 'ended':
@@ -277,7 +312,7 @@ export class Refused extends Error {
   }
 }
 
-async function ask<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', what: string, body?: unknown): Promise<T> {
+async function ask<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', what: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/v1/agent/${what}`, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
@@ -318,6 +353,20 @@ export const sendPrompt = (id: string, prompt: string, text: string, skills: Wan
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });
+/** A conversation in which an assistant read a copy of the design. */
+export interface Review extends Omit<Conversation, 'access'> {
+  /** In milliseconds since 1970. */
+  created: number;
+  /** The design is not what was reviewed any more. */
+  outdated: boolean;
+}
+
+export const readReviews = () => ask<Review[]>('GET', 'reviews');
+export const startReview = (provider: string, model: string | null) => ask<Review>('POST', 'reviews', { provider, model });
+/** Without a reason the finding counts again. */
+export const judge = (id: string, finding: number, reason: string | null) =>
+  ask<void>('PUT', `reviews/${encodeURIComponent(id)}/findings/${finding}`, { reason });
+
 /** What the project held before and after a turn. */
 export interface Kept {
   id: number;

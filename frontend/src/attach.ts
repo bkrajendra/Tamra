@@ -1,3 +1,4 @@
+import type { ReviewFinding, ReviewPlace } from './agent';
 import type { Finding, Part, Sheet } from './api';
 import { mm, partName } from './facts';
 import { isSelected, partsOf, type Documents, type Selection } from './selection';
@@ -57,6 +58,21 @@ export function ofFinding(finding: Finding, check: 'ERC' | 'DRC', sheets: Sheet[
   const items = finding.items.map((i) => i.text + (i.atMm ? ` at ${mm(i.atMm[0])}, ${mm(i.atMm[1])} mm` : ''));
   const text = `${check} ${finding.severity} ${finding.rule}${sheet ? ` on sheet ${sheet.name}` : ''}: ${finding.message}. ${items.join('; ')}`;
   return { key: text, label: `${check}: ${finding.message}`, text: text.trim() };
+}
+
+export const placeName = (place: ReviewPlace) =>
+  'net' in place ? `net ${place.net}` : 'pin' in place ? `${place.part} pin ${place.pin}` : place.part;
+
+export function ofReview({ severity, title, detail, places, evidence, check }: ReviewFinding): Attachment {
+  const lines = [
+    `A review of the saved design says (${severity} be fixed, not confirmed): ${title}`,
+    detail,
+    places.length > 0 && `Places: ${places.map(placeName).join(', ')}`,
+    evidence ? `Source: ${evidence}` : 'The reviewer gave no source.',
+    check && `To check it: ${check}`,
+  ];
+  const text = lines.filter(Boolean).join('. ').replace(/\s+/g, ' ').replaceAll('..', '.');
+  return { key: text, label: `Review: ${title}`, text };
 }
 
 export const ofSheet = (sheet: Sheet): Attachment => ({

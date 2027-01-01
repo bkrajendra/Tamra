@@ -8,9 +8,9 @@ use axum::extract::{Path, Query, State as Shared};
 use axum::http::StatusCode;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::compared::{Drawings, Lists};
@@ -25,6 +25,8 @@ use crate::skills::offer;
 /// The longest prompt, in bytes.
 const LONGEST_PROMPT: usize = 256 * 1024;
 const LONGEST_NAME: usize = 200;
+/// Why a finding is no problem, in bytes.
+const LONGEST_REASON: usize = 2000;
 
 pub fn routes() -> Router<Arc<Host>> {
     Router::new()
@@ -38,6 +40,7 @@ pub fn routes() -> Router<Arc<Host>> {
         .route("/conversations/{id}/approvals/{request}", post(answer))
         .route("/conversations/{id}/events", get(events))
         .route("/reviews", get(reviews).post(review))
+        .route("/reviews/{id}/findings/{finding}", put(judge))
         .route("/history", get(history).delete(clear_history))
         .route("/history/{id}/back", post(go_back))
         .route("/history/{id}/changes", get(changes))
@@ -220,8 +223,51 @@ async fn answer(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn reviews(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Json<Vec<ConversationView>> {
-    Json(host.agents().reviews(open.state.dir()))
+#[derive(Serialize)]
+struct ReviewView {
+    #[serde(flatten)]
+    review: ConversationView,
+    /// The design is not what was reviewed any more. Also when that is not known.
+    outdated: bool,
+}
+
+async fn reviews(Shared(host): Shared<Arc<Host>>, Current(open): Current) -> Json<Vec<ReviewView>> {
+    let reviews = host.agents().reviews(open.state.dir());
+    if reviews.is_empty() {
+        return Json(vec![]);
+    }
+    let design = open.past.design().await.ok();
+    let view = |review: ConversationView| ReviewView {
+        outdated: design.is_none() || review.conversation.reviewed != design,
+        review,
+    };
+    Json(reviews.into_iter().map(view).collect())
+}
+
+#[derive(Deserialize)]
+struct Judgement {
+    /// Why the finding is no problem. Without one it may be one after all.
+    reason: Option<String>,
+}
+
+async fn judge(
+    Shared(host): Shared<Arc<Host>>,
+    Current(open): Current,
+    Path((id, finding)): Path<(String, usize)>,
+    Json(Judgement { reason }): Json<Judgement>,
+) -> Result<StatusCode, Refusal> {
+    let reason = reason.map(|r| r.trim().to_owned());
+    if reason
+        .as_ref()
+        .is_some_and(|r| r.is_empty() || r.len() > LONGEST_REASON)
+    {
+        return Err(Refusal {
+            code: "limit-reached",
+            error: "The reason is empty or too long.".to_owned(),
+        });
+    }
+    whole(async move { host.agents().judge(open.state.dir(), &id, finding, reason) }).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]

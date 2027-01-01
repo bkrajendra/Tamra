@@ -66,7 +66,8 @@ export function App() {
   if (!open && (TOOLS.some(({ id }) => tools[id].state === 'searching') || (first && !introduced))) {
     return <Splash tools={tools} />;
   }
-  const busy = host.agent !== null && host.agent.state !== 'ready' && host.agent.state !== 'ended';
+  const working = host.agent !== null && host.agent.state !== 'ready' && host.agent.state !== 'ended';
+  const busy = working || host.review !== null;
   const unsaved = host.agent?.unsaved ?? [];
   /** Does it at once, or after asking when that would cut an agent's work short or lose it. */
   const ending = (work: (stop: boolean) => void) => (busy || unsaved.length > 0 ? setWaiting(() => () => work(true)) : work(false));
@@ -124,6 +125,7 @@ export function App() {
           version={version}
           chat={host.settings.chat}
           agent={host.agent}
+          review={host.review}
           begin={begin?.path === open.path ? begin.prompt : null}
           onBegun={() => setBegin(null)}
         />

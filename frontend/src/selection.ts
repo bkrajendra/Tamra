@@ -1,3 +1,4 @@
+import type { ReviewPlace } from './agent';
 import type { BoardDetails, Part, Pin, Point, SchematicDetails, SheetDetails } from './api';
 import { area, boxOf, distanceToLine, distanceToPad, distanceToTrack, inside, type Box } from './geometry';
 import { height } from './layers';
@@ -124,4 +125,60 @@ export function netBoxOnBoard(board: BoardDetails, index: number): Box | null {
   const vias = board.vias.filter((v) => v.net === index).map((v) => v.atMm);
   const fills = board.fills.filter((f) => f.net === index).flatMap((f) => f.points);
   return boxOf([...tracks, ...vias, ...fills, ...pinsOf(board.parts).flatMap(({ pin }) => (pin.net === index ? [pin.atMm] : []))]);
+}
+
+export interface Spot {
+  view: 'schematic' | 'board';
+  sheet?: string;
+  box: Box | null;
+  selection: Selection;
+}
+
+/** Where the first of the places is that one of the documents has, looking at `first` first. */
+export function spotOf(places: ReviewPlace[], documents: Documents, first: 'schematic' | 'board'): Spot | null {
+  const views = first === 'board' ? (['board', 'schematic'] as const) : (['schematic', 'board'] as const);
+  for (const place of places) {
+    for (const view of views) {
+      const spot = view === 'board' ? onBoard(place, documents.board) : onSheets(place, documents.schematic);
+      if (spot) return spot;
+    }
+  }
+  return null;
+}
+
+/** The part, and the pin if one is named and there. A symbol with more units is where that pin is. */
+function named<T>(place: Exclude<ReviewPlace, { net: string }>, all: T[], of: (one: T) => Part) {
+  const own = all.filter((one) => of(one).reference === place.part);
+  const wanted = 'pin' in place ? place.pin : null;
+  const pinOf = (one: T) => of(one).pins.find((p) => p.number === wanted) ?? of(one).pins.find((p) => p.name === wanted) ?? null;
+  const held = (wanted !== null && own.find(pinOf)) || own[0];
+  return held ? { held, pin: pinOf(held) } : null;
+}
+
+const boxOfPart = (part: Part, pin: Pin | null) => (pin ? boxOf([pin.atMm]) : partBox(part));
+
+function onBoard(place: ReviewPlace, board: BoardDetails | null): Spot | null {
+  if (!board) return null;
+  if ('net' in place) {
+    const index = board.nets.indexOf(place.net);
+    return index < 0 ? null : { view: 'board', box: netBoxOnBoard(board, index), selection: { kind: 'net', name: place.net } };
+  }
+  const found = named(place, board.parts, (p) => p);
+  return found && { view: 'board', box: boxOfPart(found.held, found.pin), selection: selectPart(found.held, found.pin) };
+}
+
+function onSheets(place: ReviewPlace, schematic: SchematicDetails | null): Spot | null {
+  if (!schematic) return null;
+  if ('net' in place) {
+    const index = schematic.nets.indexOf(place.net);
+    for (const [sheet, held] of Object.entries(schematic.sheets)) {
+      const box = index < 0 ? null : netBoxOnSheet(held, index);
+      if (box) return { view: 'schematic', sheet, box, selection: { kind: 'net', name: place.net } };
+    }
+    return null;
+  }
+  const found = named(place, partsOf(schematic), (on) => on.part);
+  if (!found) return null;
+  const { sheet, part } = found.held;
+  return { view: 'schematic', sheet, box: boxOfPart(part, found.pin), selection: selectPart(part, found.pin) };
 }

@@ -337,6 +337,17 @@ impl Log {
         events.any(|(e, _)| matches!(e.event, Event::Prompt { .. }))
     }
 
+    /// How many findings a review has.
+    pub fn findings(&self) -> usize {
+        let inner = self.inner.lock().unwrap();
+        let mut events = inner.events.iter().rev();
+        let found = events.find_map(|(e, _)| match &e.event {
+            Event::Findings(found) => Some(found.findings.len()),
+            _ => None,
+        });
+        found.unwrap_or(0)
+    }
+
     /// How the user went back since the last prompt: the number of turns, and whether they came back.
     pub fn went_back(&self) -> Vec<(usize, bool)> {
         let inner = self.inner.lock().unwrap();

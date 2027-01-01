@@ -222,7 +222,9 @@ pub fn program(resume: Option<String>, mut model: Option<String>, sleep: bool) {
                         || use_tool(&orders, page, || "a page".to_owned())
                         || {
                             let of = |title: &str, part: &str| json!({ "severity": "must", "title": title, "places": [{ "part": part }] });
-                            let found = json!({ "findings": [of("Real", "R1"), of("Made up", "U99")], "notChecked": ["The rest"] });
+                            let mut real = of("Real", "R1");
+                            real["evidence"] = "The datasheet, page 3".into();
+                            let found = json!({ "findings": [real, of("Made up", "U99"), { "severity": "could", "title": "Guess", "places": [{ "net": "GND" }] }], "notChecked": ["The rest"] });
                             text(&format!("\n```findings\n{found}\n```\n"));
                             false
                         }
