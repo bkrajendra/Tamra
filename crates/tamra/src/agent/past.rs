@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 
 use super::compared::{files_of, Compared, Drawings};
 use super::findings::Names;
+use crate::flow::BRING_UP;
 use crate::render::{short_hash, State};
 
 /// The files that make up the state of the design that a review is about.
@@ -25,6 +26,7 @@ const PAPERS: &[&str] = &[
     "docs/parts.md",
     "docs/preferences.md",
     "docs/decisions.md",
+    BRING_UP,
     ".tamra/fab.json",
 ];
 

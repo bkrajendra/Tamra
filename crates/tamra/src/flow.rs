@@ -27,6 +27,9 @@ const LOOK: Duration = Duration::from_secs(2);
 /// The longest text that is shown for approval.
 const LONGEST: u64 = 1024 * 1024;
 
+/// How to test the first board, if the project says so.
+pub const BRING_UP: &str = "docs/bring-up.md";
+
 /// What the user approves by reading it. Each is a file that the agent writes.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,6 +89,9 @@ pub struct Stage {
     /// The fab that the board is made for, and whether DRC goes by its limits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fab: Option<ForFab>,
+    /// Whether the project says how to test the first board. Only for files that belong to the design.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -112,6 +118,7 @@ fn stage(id: Id, state: Is, why: impl Into<String>) -> Stage {
         state,
         why,
         fab: None,
+        sheet: None,
     }
 }
 
@@ -163,6 +170,8 @@ struct Review {
 /// The last manufacturing files.
 #[derive(Debug, Clone, PartialEq)]
 struct Made {
+    /// Whether there is a [`BRING_UP`].
+    sheet: bool,
     files: Vec<String>,
     /// Problems that were there, and that the user accepted.
     accepted: usize,
@@ -189,6 +198,8 @@ pub struct Flow {
     kept: Option<PathBuf>,
     approved: Mutex<Approved>,
     found: Mutex<Found>,
+    /// Held while the files are read, so that what was read last is also what stays.
+    looking: Mutex<()>,
 }
 
 impl Flow {
@@ -205,6 +216,7 @@ impl Flow {
             approved: Mutex::new(kept.as_deref().and_then(json::read).unwrap_or_default()),
             kept,
             found: Mutex::default(),
+            looking: Mutex::default(),
         }
     }
 
@@ -244,6 +256,7 @@ impl Flow {
 
     /// Reads the project's files. Tells whether something is new.
     pub fn look(&self) -> bool {
+        let _alone = self.looking.lock().unwrap();
         let hash = |paper| self.read(paper).ok().map(|t| t.hash);
         let next = Found {
             brief: hash(Paper::Brief),
@@ -286,7 +299,9 @@ impl Flow {
         let found = self.found.lock().unwrap().clone();
         let unsaved = project.schematic.unsaved || project.board.unsaved;
         let review = reviewed(found.review, unsaved);
-        let files = files(found.made, unsaved, review.state);
+        let sheet = found.made.as_ref().map(|m| m.sheet);
+        let mut files = files(found.made, unsaved, review.state);
+        files.sheet = sheet.filter(|_| matches!(files.state, Is::Done | Is::Waiting));
         let stages = vec![
             text(Id::Brief, "brief", &found.brief, &approved.brief),
             text(Id::Parts, "list of parts", &found.parts, &approved.parts),
@@ -633,6 +648,7 @@ fn made(dir: &Path, name: &str) -> Option<Made> {
         older_than(dir, &about)?
     };
     Some(Made {
+        sheet: is_inside(dir, Path::new(BRING_UP)) && dir.join(BRING_UP).is_file(),
         fits,
         accepted: package.accepted_by_user.map_or(0, |a| a.problems.len()),
         files: package.files.into_iter().map(|f| f.path).collect(),
@@ -711,6 +727,7 @@ fn marks(dir: &Path) -> Vec<Option<(u64, SystemTime)>> {
     let fixed = [
         Paper::Brief.file(),
         Paper::Parts.file(),
+        BRING_UP,
         ".thingsvu/journal.jsonl",
         "fab",
         fab::KEPT,

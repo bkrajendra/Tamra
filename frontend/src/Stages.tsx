@@ -93,6 +93,7 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen, warning, onReview }:
           {stage.id === 'files' && <p>An engineer has to review the design before you order it.</p>}
           {flow.missing && (stage.id === 'schematic' || stage.id === 'board') && <p className="warn">{flow.missing}</p>}
           {stage.fab && <Fab of={stage.fab} />}
+          {stage.sheet === false && <p>The project does not say yet how to test the first board.</p>}
           {warning && <p className="warn">{warning}</p>}
           <div className="buttons">
             <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} onReview={onReview} />
@@ -148,7 +149,7 @@ function Fab({ of: { name, old, looser, unchecked, open } }: { of: NonNullable<S
   );
 }
 
-function Actions({ stage: { id, state, fab }, canAsk, onAsk, onRead, onReview }: ActionsProps) {
+function Actions({ stage: { id, state, fab, sheet }, canAsk, onAsk, onRead, onReview }: ActionsProps) {
   const [problem, setProblem] = useState<string | null>(null);
   const { asks } = ABOUT[id];
   const ask = (label: string, prompt: string) => (
@@ -185,6 +186,7 @@ function Actions({ stage: { id, state, fab }, canAsk, onAsk, onRead, onReview }:
         state === 'bad' &&
         ask('Ask for repairs', 'Repair what the review found where there is one right answer, and ask me about the rest.')}
       {ask(asks.label, asks.prompt)}
+      {sheet === false && ask('Ask for a bring-up sheet', 'Write the bring-up sheet for the first board.')}
       {id === 'review' && (
         <button type="button" className="button" disabled={!canAsk} title="Reads a copy of the design and changes nothing" onClick={onReview}>
           Second opinion

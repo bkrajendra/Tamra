@@ -396,19 +396,22 @@ try {
     assert.equal((await app.ask('DELETE', `agent/conversations/${editing}`)).status, 204);
   });
 
+  /** The stages as a page is told them. */
+  const flow = async () => {
+    const stop = new AbortController();
+    const response = await fetch(`${app.origin}/api/v1/updates`, { headers: { cookie: app.cookie }, signal: stop.signal });
+    let text = '';
+    for await (const part of response.body) {
+      text += Buffer.from(part).toString();
+      if (text.includes('\n\n')) break;
+    }
+    stop.abort();
+    const all = JSON.parse(text.split('\n\n')[0].slice(5)).open.flow.stages;
+    return Object.fromEntries(all.map((s) => [s.id, s]));
+  };
+
   await check('goes through the stages by checks and approvals', async () => {
-    const stages = async () => {
-      const stop = new AbortController();
-      const response = await fetch(`${app.origin}/api/v1/updates`, { headers: { cookie: app.cookie }, signal: stop.signal });
-      let text = '';
-      for await (const part of response.body) {
-        text += Buffer.from(part).toString();
-        if (text.includes('\n\n')) break;
-      }
-      stop.abort();
-      const all = JSON.parse(text.split('\n\n')[0].slice(5)).open.flow.stages;
-      return Object.fromEntries(all.map((s) => [s.id, s.state]));
-    };
+    const stages = async () => Object.fromEntries(Object.values(await flow()).map((s) => [s.id, s.state]));
     const until = async (id, state) => {
       for (const started = Date.now(); (await stages())[id] !== state; await pause(200)) {
         assert.ok(Date.now() - started < 20_000, `${id} did not become ${state}`);
@@ -444,6 +447,16 @@ try {
     writeFileSync(join(project, 'fab/mixer-gerbers.zip'), 'zip');
     writeFileSync(join(project, 'fab/mixer-checks.json'), JSON.stringify({ files: [], package: { made_from, files } }));
     assert.equal((await send(' ')).status, 422);
+    const sheet = async (known) => {
+      for (const started = Date.now(); (await flow()).files.sheet !== known; await pause(200)) {
+        assert.ok(Date.now() - started < 20_000, `the sheet did not become ${known}`);
+      }
+    };
+    await sheet(false);
+    mkdirSync(join(project, 'docs'));
+    writeFileSync(join(project, 'docs/bring-up.md'), '# First board');
+    await sheet(true);
+    rmSync(join(project, 'docs'), { recursive: true });
     assert.equal((await send('First five')).status, 201);
     const [order] = (await app.ask('GET', 'orders')).body;
     assert.deepEqual([order.name, order.files], ['First five', ['fab/mixer-gerbers.zip']]);
