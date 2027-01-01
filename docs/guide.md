@@ -102,7 +102,7 @@ If the chat is closed when the assistant needs you, its button says "Waiting for
 
 ### Save the changes
 
-A change you allow appears in the drawing at once, but it may not be in the file yet. The chat then says "Not saved yet" and has a "Save" button. Tamra warns you before you quit or switch projects with unsaved changes, because they would be lost.
+A change you allow appears in the drawing at once. If the button says "Apply, save and run ERC" (or DRC), it is also saved and checked. Otherwise it may not be in the file yet. The chat then says "Not saved yet" and has a "Save" button. Tamra warns you before you quit or switch projects with unsaved changes, because they would be lost.
 
 Avoid editing the same file in KiCad while the assistant is working on it.
 

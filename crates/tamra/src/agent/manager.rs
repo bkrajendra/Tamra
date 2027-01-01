@@ -1213,9 +1213,10 @@ const ONLY_REVIEWS: &str = "A review is started by itself, and ends with its ans
 /// The server without its tools that change something, and without a word to the pages.
 fn only_reading(server: Server) -> Server {
     let at = match server.at {
-        At::Program { path, .. } => At::Program {
+        At::Program { path, reading, .. } => At::Program {
             path,
-            args: &["--read-only"],
+            args: reading,
+            reading,
             env: &[],
         },
         at => at,
