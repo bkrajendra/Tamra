@@ -164,6 +164,8 @@ The strip above the chat shows six stages. Press one to see how far it is and wh
 
 You can begin at any stage, also with a project you made in KiCad. If the design changes later, the stages it affects go back.
 
+The Files stage also offers a bring-up sheet, `docs/bring-up.md`. It says how to test the first board step by step: what to look at, which resistances to measure before you connect power, the current limit, and the voltage to expect at each point. During the design the assistant notes why it chose something in `docs/decisions.md`, so that the reasons are still there when the chat is gone.
+
 After you have uploaded the files, press "I sent these files to the fab" in the Files stage and give the order a name. Tamra keeps the files and the design on your computer. Months later, "Sent to a fab" still has them, and "What changed since?" compares that design with the one you have now.
 
 Green means that these checks passed. It does not prove that the circuit works. **Have an engineer review the design before you order it.** Tamra never orders a board and never uploads your files to a manufacturer.

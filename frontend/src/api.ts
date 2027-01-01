@@ -94,6 +94,8 @@ export interface Stage {
   id: Paper | 'schematic' | 'board' | 'review' | 'files';
   state: 'open' | 'waiting' | 'running' | 'bad' | 'outdated' | 'done';
   why: string;
+  /** Whether the project says how to test the first board. Only for files that can be ordered. */
+  sheet?: boolean;
   /** The fab of the board, and whether DRC goes by its limits. */
   fab?: {
     name: string;
