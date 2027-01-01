@@ -305,7 +305,8 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
-| GET, POST | `/reviews` | List the reviews of the open project, or start one with a `provider` and a `model`. It is followed, answered, stopped and deleted under `/conversations/{id}` |
+| GET, POST | `/reviews` | List the reviews of the open project, or start one with a `provider` and a `model`. Each one in the list says with `outdated` whether the design has changed since. It is followed, answered, stopped and deleted under `/conversations/{id}` |
+| PUT | `/reviews/{id}/findings/{n}` | Keep a `reason` why a finding is no problem, or take it back with `null` |
 | GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
 | POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
 | GET | `/history/{entry}/changes` | What is different between before and after that entry, in lists: connections, parts, board, rules, and what is only drawn differently |

@@ -1,9 +1,9 @@
 import { Box as BoxIcon, CircleAlert, CircleCheck, CircleDashed, Cpu, File, Search, Spline, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import type { AgentStatus } from './agent';
+import type { AgentStatus, ReviewPlace } from './agent';
 import type { Projects } from './App';
 import { ActivityList } from './ActivityList';
-import { ofFinding, ofSelection, ofSheet } from './attach';
+import { ofFinding, ofReview, ofSelection, ofSheet, type Attachment } from './attach';
 import {
   assetUrl,
   runCheck,
@@ -37,9 +37,10 @@ import { BoardOverlay, SheetOverlay } from './Overlay';
 import { PageWindow } from './PageWindow';
 import { BoardProperties, FIND_PART, SceneProperties, SheetProperties } from './Properties';
 import { RenderQuestion } from './RenderQuestion';
+import { ReviewCard, StartReview } from './Review';
 import { SceneSettings } from './SceneSettings';
 import { Selected } from './Selected';
-import { netOf, partBox, pickOnBoard, pickOnSheet, selectPart, type Selection } from './selection';
+import { netOf, partBox, pickOnBoard, pickOnSheet, selectPart, spotOf, type Selection } from './selection';
 import { ancestors, Sheets } from './SheetList';
 import { StatusBar } from './StatusBar';
 import { TabStrip } from './TabStrip';
@@ -145,6 +146,8 @@ interface Props {
   /** Whether the user wants the chat. */
   chat?: boolean;
   agent?: AgentStatus | null;
+  /** The review that runs beside it. */
+  review?: AgentStatus | null;
   /** What the chat asks at once, for a project that was just made. */
   begin?: string | null;
   onBegun?: () => void;
@@ -162,6 +165,7 @@ export function Workspace({
   projects,
   chat = false,
   agent = null,
+  review = null,
   begin = null,
   onBegun,
 }: Props) {
@@ -216,6 +220,10 @@ export function Workspace({
   const dark = useDark();
   const background = look.background ?? backgroundFor(dark);
   const [help, setHelp] = useState(false);
+  /** The window in which a review is started. */
+  const [starting, setStarting] = useState(false);
+  /** On its way into the chat. */
+  const [handed, setHanded] = useState<Attachment | null>(null);
   const [cameras, setCameras] = useState<Record<string, Camera>>({});
   const [selection, setSelection] = useState<Selection | null>(null);
   /** Waits here until the view it is for is on screen. */
@@ -322,6 +330,12 @@ export function Workspace({
     const on = view === 'schematic' ? (picked.sheet ?? sheet?.id) : undefined;
     show({ view: kind, sheet: on, box: at && [at[0] - around, at[1] - around, at[2] + around, at[3] + around], room: 4 });
   };
+  const onReviewed = (places: ReviewPlace[]) => {
+    const spot = spotOf(places, documents, kind);
+    if (!spot) return;
+    setSelection(spot.selection);
+    show({ ...spot, room: 5 });
+  };
   const netIn = (nets: string[]) => (net === null ? -1 : nets.indexOf(net));
   let overlay = null;
   if (selection && view === 'board' && documents.board) {
@@ -358,6 +372,9 @@ export function Workspace({
     openRight(true);
     setTab(next);
   };
+  useEffect(() => {
+    if (review?.state === 'waiting') openTab('checks');
+  }, [review?.state]);
   /** The panel opens beside the drawing, which must not hide what was clicked. */
   const onOpen = (at: Point, reach: number) => {
     if (!pick(at, reach)) return;
@@ -443,6 +460,7 @@ export function Workspace({
       board: ready && board.status.state !== 'absent' && board.check.state !== 'running',
       run: startCheck,
       show: () => openTab('checks'),
+      review: chat && review === null ? () => setStarting(true) : null,
     },
     findPart,
     clear: selection ? () => setSelection(null) : null,
@@ -712,6 +730,18 @@ export function Workspace({
                 onPick={onFinding}
               />
             )}
+            {tab === 'checks' && chat && (
+              <ReviewCard
+                status={review}
+                design={`${schematic.snapshot} ${board.snapshot}`}
+                onStart={() => setStarting(true)}
+                onGo={onReviewed}
+                onFix={(finding) => {
+                  setHanded(ofReview(finding));
+                  openChat(true);
+                }}
+              />
+            )}
             {tab === 'activity' && <ActivityList live={project.live} onShow={goToView} />}
           </div>
         </div>
@@ -733,6 +763,9 @@ export function Workspace({
           onClose={() => openChat(false)}
           begin={begin}
           onBegun={onBegun}
+          handed={handed}
+          onTaken={() => setHanded(null)}
+          onReview={() => setStarting(true)}
         />
       )}
 
@@ -763,6 +796,15 @@ export function Workspace({
             if (!paged) return;
             showFrame(true);
             pages.again();
+          }}
+        />
+      )}
+      {starting && (
+        <StartReview
+          onClose={() => setStarting(false)}
+          onStarted={() => {
+            setStarting(false);
+            openTab('checks');
           }}
         />
       )}

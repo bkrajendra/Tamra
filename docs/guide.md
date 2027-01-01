@@ -120,6 +120,18 @@ Proposed connections appear as a diagram with a table of pins below it. Click th
 
 You can hide the chat altogether in Settings.
 
+### Get a second opinion
+
+ERC and DRC find broken rules. They can't tell that a chip's enable pin is active low. For that, a second assistant can review the design:
+
+1. Save the design, then press "Start" in "Review" under "Checks". The Review stage and the Inspect menu have the same.
+2. Choose the assistant and model. Another one than the one that made the design is better. The review uses your plan with that provider, and the chat waits until it is done or stopped.
+3. It reads a private copy and can't change your project. It asks you before it opens a web page. With Codex it can't look at the web at all.
+
+Each finding says how serious it is, what it is about and where the reviewer has it from. One without a source is marked "suspected". Pick a finding to go to the place. "Fix this" puts it into the chat, where you can add to it before you send it. "Not a problem" asks why, and keeps your reason with that review.
+
+The list also says what the reviewer did not look at. After a change to the design, the review is marked "Out of date". It can be wrong and can miss faults, so it never turns a stage green.
+
 ### Skills
 
 A skill is a text with a method for one kind of work, such as how to lay out a board step by step. Tamra comes with one for each stage. The chip at the message field, such as "Board: 1 skill", shows what Tamra tells the assistant to read with your message. Press it to see the exact text, leave a skill out or add another one. After you have sent the message, a line in the chat says which skills the assistant opened. It cannot tell whether the assistant followed them.

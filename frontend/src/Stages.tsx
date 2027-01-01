@@ -63,10 +63,12 @@ interface Props {
   onOpen: (stage: Stage['id'] | null) => void;
   /** What speaks against something long now. */
   warning: string | null;
+  /** Has a second assistant review a copy. */
+  onReview: () => void;
 }
 
 /** The way from a brief to manufacturing files, and how far the project is. */
-export function Stages({ flow, canAsk, onAsk, open, onOpen, warning }: Props) {
+export function Stages({ flow, canAsk, onAsk, open, onOpen, warning, onReview }: Props) {
   const [reading, setReading] = useState<Paper | null>(null);
   const stage = flow.stages.find((s) => s.id === open);
   return (
@@ -92,7 +94,7 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen, warning }: Props) {
           {stage.fab && <Fab of={stage.fab} />}
           {warning && <p className="warn">{warning}</p>}
           <div className="buttons">
-            <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} />
+            <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} onReview={onReview} />
           </div>
           <button type="button" className="icon" aria-label="Close" onClick={() => onOpen(null)}>
             <X size={14} aria-hidden="true" />
@@ -111,7 +113,7 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen, warning }: Props) {
   );
 }
 
-interface ActionsProps extends Pick<Props, 'canAsk' | 'onAsk'> {
+interface ActionsProps extends Pick<Props, 'canAsk' | 'onAsk' | 'onReview'> {
   stage: Stage;
   onRead: (paper: Paper) => void;
 }
@@ -139,7 +141,7 @@ function Fab({ of: { name, old, looser, unchecked, open } }: { of: NonNullable<S
   );
 }
 
-function Actions({ stage: { id, state, fab }, canAsk, onAsk, onRead }: ActionsProps) {
+function Actions({ stage: { id, state, fab }, canAsk, onAsk, onRead, onReview }: ActionsProps) {
   const [problem, setProblem] = useState<string | null>(null);
   const { asks } = ABOUT[id];
   const ask = (label: string, prompt: string) => (
@@ -176,6 +178,11 @@ function Actions({ stage: { id, state, fab }, canAsk, onAsk, onRead }: ActionsPr
         state === 'bad' &&
         ask('Ask for repairs', 'Repair what the review found where there is one right answer, and ask me about the rest.')}
       {ask(asks.label, asks.prompt)}
+      {id === 'review' && (
+        <button type="button" className="button" disabled={!canAsk} title="Reads a copy of the design and changes nothing" onClick={onReview}>
+          Second opinion
+        </button>
+      )}
     </>
   );
 }

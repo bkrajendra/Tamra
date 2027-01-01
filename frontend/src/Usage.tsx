@@ -53,6 +53,19 @@ function toolsIn(items: Item[]) {
   return [...groups].sort(([, a], [, b]) => b.calls - a.calls);
 }
 
+/** What the turns took, in one sentence. */
+export function Took({ turns }: { turns: Talk['turns'] }) {
+  const models = turns.flatMap((t) => t.models);
+  if (models.length === 0) return null;
+  const cost = costOf(models);
+  return (
+    <>
+      It read {count.format(sum(models, read))} tokens and wrote {count.format(sum(models, (m) => m.output))}
+      {cost !== null && `, ${dollars(cost)} at list price`}.
+    </>
+  );
+}
+
 /** What a conversation took: calls of models, tokens and tools. */
 export function UsagePanel({ talk }: { talk: Talk }) {
   const { turns, items, limits } = talk;

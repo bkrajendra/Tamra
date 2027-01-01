@@ -77,6 +77,8 @@ export interface Host {
   update: NewVersion;
   /** The conversation whose agent runs. */
   agent: AgentStatus | null;
+  /** The review that runs beside it. */
+  review: AgentStatus | null;
   /** `id` is another one each time a project is opened. */
   open: { id: number; path: string; project: Project; flow: Flow } | null;
 }

@@ -32,10 +32,9 @@ import {
   type Item,
   type Kept,
   type Model,
-  type Plan,
-  type Tool,
 } from './agent';
 import { Answer } from './Answer';
+import { Approval, Input } from './Approval';
 import type { Flow, Stage, Tools } from './api';
 import { Changed, stampOf, useGoBack, usePast } from './Changed';
 import { withAttached, type Attachment } from './attach';
@@ -43,7 +42,7 @@ import { readCookie, writeCookie } from './cookie';
 import { MenuButton, type MenuItem } from './Menu';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
-import { inputOf, nameOf, placeOf, questionOf } from './questions';
+import { nameOf, placeOf } from './questions';
 import { fullest, GoOn, limitWords, warningOf } from './Limits';
 import { MissingSkills, NO_SKILLS, SkillsChip, SkillsLine, usePreview } from './Skills';
 import { Stages } from './Stages';
@@ -93,9 +92,13 @@ interface Props {
   /** Asked at once in a new conversation, or left in the field when nobody is there to ask. */
   begin?: string | null;
   onBegun?: () => void;
+  /** Something from elsewhere on the page for the next message. */
+  handed: Attachment | null;
+  onTaken: () => void;
+  onReview: () => void;
 }
 
-export function Chat({ status, tools, flow, offers, view, onView, follows, onFollows, width, onWidth, onSettings, onClose, begin = null, onBegun }: Props) {
+export function Chat({ status, tools, flow, offers, view, onView, follows, onFollows, width, onWidth, onSettings, onClose, begin = null, onBegun, handed, onTaken, onReview }: Props) {
   const list = useProviders(true);
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   /** `null` for one that starts with the next prompt. */
@@ -113,6 +116,13 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
   /** What the user types. */
   const [text, setText] = useState('');
   const [attached, setAttached] = useState<Attachment[]>([]);
+  useEffect(() => {
+    if (!handed) return;
+    setTab('chat');
+    setAttached((all) => [...all.filter((a) => a.key !== handed.key), handed]);
+    setText((typed) => typed || 'Check this finding, and repair it if it is right.');
+    onTaken();
+  }, [handed]);
   /** The stage that is open above the conversation. */
   const [stage, setStage] = useState<Stage['id'] | null>(null);
   /** The skills that the user added to the message, or took off. */
@@ -338,7 +348,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       </div>
 
       {tab === 'usage' && <UsagePanel talk={talk} />}
-      {tab === 'chat' && flow && <Stages flow={flow} open={stage} onOpen={setStage} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} warning={warningOf(limit)} />}
+      {tab === 'chat' && flow && <Stages flow={flow} open={stage} onOpen={setStage} canAsk={usable && !busy} onAsk={(prompt) => void send(prompt)} warning={warningOf(limit)} onReview={onReview} />}
 
       {tab === 'chat' && (
         <Items key={current} items={talk.items} past={past} busy={status !== null && status.state !== 'ready'} onBack={back} working={busy && mine !== 'waiting'} starting={mine === 'starting'}>
@@ -626,32 +636,6 @@ const SETTLED = {
   withdrawn: 'No longer needed',
 } as const;
 
-/** What a tool works with, for people. */
-function Input({ tool }: { tool: Tool }) {
-  const [command, content, diff, before, next] = ['command', 'content', 'diff', 'old_string', 'new_string'].map((k) => inputOf(tool, k));
-  const written = content ?? diff;
-  if (tool.kind === 'shell' && command) return <pre tabIndex={0}>{command}</pre>;
-  if (tool.kind === 'write' && written !== null) {
-    return (
-      <>
-        <p className="path">{tool.files.join(', ')}</p>
-        <pre tabIndex={0}>{written}</pre>
-      </>
-    );
-  }
-  if (tool.kind === 'write' && before !== null && next !== null) {
-    return (
-      <>
-        <p className="path">{tool.files.join(', ')}</p>
-        <pre tabIndex={0} className="removed">{before}</pre>
-        <pre tabIndex={0} className="added">{next}</pre>
-      </>
-    );
-  }
-  const text = JSON.stringify(tool.input, null, 2);
-  return text === '{}' || text === 'null' || text === undefined ? null : <pre tabIndex={0}>{text}</pre>;
-}
-
 function ToolLine({ tool, ok, output }: Extract<Item, { kind: 'tool' }>) {
   const Icon = ok === null ? ChevronRight : ok ? CircleCheck : CircleAlert;
   return (
@@ -663,58 +647,6 @@ function ToolLine({ tool, ok, output }: Extract<Item, { kind: 'tool' }>) {
       <Input tool={tool} />
       {output && <pre tabIndex={0}>{output}</pre>}
     </details>
-  );
-}
-
-interface ApprovalProps {
-  tool: Tool;
-  plan: Plan | undefined;
-  noWayBack: string | undefined;
-  onAnswer: (allow: boolean, reason?: string) => void;
-}
-
-function Approval({ tool, plan, noWayBack, onAnswer }: ApprovalProps) {
-  const [reason, setReason] = useState('');
-  const isMcp = typeof tool.kind === 'object';
-  const question = questionOf(tool);
-  // What a person has to judge stays in sight. The words for a machine do not.
-  const input = <Input tool={tool} />;
-  return (
-    <div className="approval" role="group" aria-label="Waiting for you">
-      <strong>{question.title}</strong>
-      <p>{question.text}</p>
-      {noWayBack && <p className="bad">There is no way back from this: Tamra could not keep the project as it is now. {noWayBack}</p>}
-      {isMcp && tool.name.endsWith('_apply_plan') && !plan && (
-        <p className="bad">Tamra did not see what this plan changes. If you are not sure, deny it and ask for a new plan.</p>
-      )}
-      {plan ? (
-        <PlanView plan={plan} input={tool.input} />
-      ) : isMcp ? (
-        <details>
-          <summary>Details</summary>
-          <p className="path">{tool.name}</p>
-          {input}
-        </details>
-      ) : (
-        input
-      )}
-      <input
-        type="text"
-        className="field"
-        placeholder="If not, why? (optional)"
-        aria-label="Reason for not allowing it"
-        value={reason}
-        onChange={(e) => setReason(e.target.value)}
-      />
-      <div className="buttons">
-        <button type="button" className="button" onClick={() => onAnswer(false, reason || undefined)}>
-          Deny
-        </button>
-        <button type="button" className="button main" onClick={() => onAnswer(true)}>
-          {question.yes}
-        </button>
-      </div>
-    </div>
   );
 }
 

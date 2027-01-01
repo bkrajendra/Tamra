@@ -286,7 +286,9 @@ try {
     assert.equal(rest.find(is('turn-finished')).data.result, 'done');
     const { findings, notChecked, dropped } = rest.find(is('findings')).data;
     assert.deepEqual([findings.map((f) => f.title), notChecked], [['Real', 'Made up'], ['The rest']]);
-    assert.deepEqual(dropped, [], 'this design has no parts to compare with');
+    // It has no parts to compare with, but nets.
+    assert.equal(dropped.length, 1);
+    assert.match(dropped[0], /Guess.*GND/);
     for (const started = Date.now(); existsSync(copy); await pause(50)) {
       assert.ok(Date.now() - started < 5000, 'the copy was left behind');
     }
@@ -295,6 +297,20 @@ try {
 
     const [listed] = (await app.ask('GET', 'agent/reviews')).body;
     assert.deepEqual([listed.id, listed.access, listed.state, listed.reviewed.length], [review, 'review', 'ended', 64]);
+    const outdated = async () => (await app.ask('GET', 'agent/reviews')).body[0].outdated;
+    assert.equal(await outdated(), false);
+    writeFileSync(join(project, 'mixer.kicad_sch'), `${sheet}\n`);
+    assert.equal(await outdated(), true, 'the design is another one');
+    writeFileSync(join(project, 'mixer.kicad_sch'), sheet);
+    assert.equal(await outdated(), false);
+
+    const judge = (finding, reason) => app.ask('PUT', `agent/reviews/${review}/findings/${finding}`, { reason });
+    assert.equal((await judge(1, ' ')).status, 422);
+    assert.equal((await judge(2, 'there is none')).status, 404);
+    assert.equal((await judge(1, 'It is fine')).status, 204);
+    assert.equal((await judge(1, null)).status, 204);
+    const judged = (await follow(app, review, last(rest), (e) => e.type === 'judged' && e.data.reason === null)).filter(is('judged'));
+    assert.deepEqual(judged.map((e) => e.data), [{ finding: 1, reason: 'It is fine' }, { finding: 1, reason: null }]);
     assert.equal((await app.ask('GET', 'agent/conversations')).body.some((c) => c.id === review), false);
     assert.equal((await prompt(app, review, 'more')).body.code, 'ended');
     assert.equal((await app.ask('POST', 'agent/conversations', { provider: 'fake', access: 'review' })).status, 422);

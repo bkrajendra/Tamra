@@ -246,6 +246,12 @@ pub enum Event {
     },
     /// What a review found. It comes before the turn's end. The manager adds it.
     Findings(Findings),
+    /// The user says why a finding is no problem, or takes that back. The manager adds it.
+    Judged {
+        /// Its place in the list.
+        finding: usize,
+        reason: Option<String>,
+    },
     /// The user went back to before turns of this conversation, or took that back. The manager adds
     /// it.
     WentBack {
