@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tamra_core::checks::Check;
 use tamra_core::fab::{self, Date, Profile};
 use tamra_core::model::{ProjectView, Section, Status};
@@ -165,8 +166,19 @@ struct Made {
     files: Vec<String>,
     /// Problems that were there, and that the user accepted.
     accepted: usize,
-    /// They are all there, and newer than the design.
-    current: bool,
+    fits: Fits,
+}
+
+/// Whether manufacturing files belong to the design as it is now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fits {
+    Yes,
+    /// The design has changed since.
+    No,
+    /// A file is missing, or is not the one that was made.
+    Damaged,
+    /// They were made from a board that was not saved.
+    Unsaved,
 }
 
 pub struct Flow {
@@ -246,6 +258,15 @@ impl Flow {
         new
     }
 
+    /// The manufacturing files, if they belong to the design as it is saved now.
+    pub fn package(&self) -> Result<Vec<String>, String> {
+        match made(&self.dir, &self.name) {
+            Some(made) if made.fits == Fits::Yes => Ok(made.files),
+            Some(_) => Err("The manufacturing files do not belong to the design as it is now. Make them again.".into()),
+            None => Err("There are no manufacturing files yet.".into()),
+        }
+    }
+
     /// The stage to work on: the first that is not done.
     pub fn now(&self, project: &ProjectView) -> Option<Id> {
         let stages = self.view(project, None).stages;
@@ -264,6 +285,8 @@ impl Flow {
         let approved = self.approved.lock().unwrap().clone();
         let found = self.found.lock().unwrap().clone();
         let unsaved = project.schematic.unsaved || project.board.unsaved;
+        let review = reviewed(found.review, unsaved);
+        let files = files(found.made, unsaved, review.state);
         let stages = vec![
             text(Id::Brief, "brief", &found.brief, &approved.brief),
             text(Id::Parts, "list of parts", &found.parts, &approved.parts),
@@ -273,8 +296,8 @@ impl Flow {
                 found.fab,
                 project.board.items.iter().filter(|l| l.copper).count(),
             ),
-            reviewed(found.review, unsaved),
-            files(found.made, unsaved),
+            review,
+            files,
         ];
         View {
             stages,
@@ -431,17 +454,32 @@ fn reviewed(review: Option<Review>, unsaved: bool) -> Stage {
     }
 }
 
-fn files(made: Option<Made>, unsaved: bool) -> Stage {
+fn files(made: Option<Made>, unsaved: bool, review: Is) -> Stage {
     let is = |state, why: &str| stage(Id::Files, state, why);
-    match made {
-        None => is(Is::Open, "There are no manufacturing files yet."),
-        Some(made) if unsaved || !made.current => is(Is::Outdated, "The design changed after these files were made."),
-        Some(made) => {
+    let Some(made) = made else {
+        return is(Is::Open, "There are no manufacturing files yet.");
+    };
+    match made.fits {
+        Fits::Damaged => is(Is::Bad, "A file in fab is missing, or is not the one that was made. Make them again."),
+        Fits::Unsaved => is(
+            Is::Outdated,
+            "These files were made from a board that was not saved, so nobody can tell later what is in them. Save the board and make them again.",
+        ),
+        Fits::No => is(Is::Outdated, "The design changed after these files were made."),
+        Fits::Yes if unsaved => is(Is::Outdated, "The design changed after these files were made."),
+        Fits::Yes => {
             let accepted = match made.accepted {
-                0 => String::new(),
-                _ => "\nThey were made although a check had failed, because that was accepted.".to_owned(),
+                0 => "",
+                _ => "\nThey were made although a check had failed, because that was accepted.",
             };
-            is(Is::Done, &format!("In fab: {}.{accepted}", made.files.join(", ")))
+            let why = format!("In fab: {}.{accepted}", made.files.join(", "));
+            match review {
+                Is::Done => is(Is::Done, &why),
+                _ => is(
+                    Is::Waiting,
+                    &format!("{why}\nThey belong to this design, but its review does not call it ready. Look at the Review stage before you order."),
+                ),
+            }
         }
     }
 }
@@ -515,10 +553,20 @@ fn review(dir: &Path, name: &str) -> Option<Review> {
     })
 }
 
-/// What `pcb_fab_package` tells about its files.
+/// What `kicad-ai-mcp` tells about the files in `fab`.
+#[derive(Deserialize)]
+struct Report {
+    /// The package for the fab. Before version 0.26.0 the report is about nothing else.
+    package: Option<Package>,
+    #[serde(flatten)]
+    last: Package,
+}
+
 #[derive(Deserialize)]
 struct Package {
     accepted_by_user: Option<Accepted>,
+    /// Since version 0.26.0.
+    made_from: Option<Origin>,
     files: Vec<Packed>,
 }
 
@@ -532,24 +580,83 @@ struct Accepted {
 struct Packed {
     path: String,
     bytes: u64,
+    sha256: Option<String>,
+}
+
+/// The files of the design that a package was made from.
+#[derive(Deserialize)]
+struct Origin {
+    board: Source,
+    sheets: Vec<Source>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    file: String,
+    /// `None` when the package is not from the file as it was saved.
+    sha256: Option<String>,
 }
 
 fn made(dir: &Path, name: &str) -> Option<Made> {
     let folder = dir.join("fab");
     let about = folder.join(format!("{name}-checks.json"));
-    let package: Package = json::read(&about)?;
-    let written = std::fs::metadata(&about).ok()?.modified().ok()?;
-    let there = |file: &Packed| std::fs::metadata(folder.join(&file.path)).is_ok_and(|m| m.len() == file.bytes);
-    // The project file is left out: KiCad also writes it when only a window was moved.
-    let drawn = |path: &Path| path.extension().is_some_and(|e| e == "kicad_pcb" || e == "kicad_sch");
-    let older = |(path, (_, changed)): (&PathBuf, &(u64, Option<SystemTime>))| {
-        !drawn(path) || changed.is_some_and(|changed| changed <= written)
+    let Report { package, last } = json::read(&about)?;
+    let package = match package {
+        Some(package) => package,
+        // Only single files were exported, which are not all that a fab needs.
+        None if last.made_from.is_some() => return None,
+        None => last,
+    };
+    let is_there = |file: &Packed| {
+        let path = folder.join(&file.path);
+        is_inside(&folder, Path::new(&file.path))
+            && std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == file.bytes)
+            && file.sha256.as_ref().is_none_or(|known| is_same(&path, known))
+    };
+    let fits = if package.files.is_empty() || !package.files.iter().all(is_there) {
+        Fits::Damaged
+    } else if let Some(Origin { board, sheets }) = &package.made_from {
+        let mut all = sheets.iter().chain([board]);
+        if all.clone().any(|s| s.sha256.is_none()) {
+            Fits::Unsaved
+        } else if all.all(|s| is_drawn(Path::new(&s.file)) && is_same(&dir.join(&s.file), s.sha256.as_ref().unwrap())) {
+            Fits::Yes
+        } else {
+            Fits::No
+        }
+    } else {
+        older_than(dir, &about)?
     };
     Some(Made {
-        current: !package.files.is_empty() && package.files.iter().all(there) && scan(dir).iter().all(older),
+        fits,
         accepted: package.accepted_by_user.map_or(0, |a| a.problems.len()),
         files: package.files.into_iter().map(|f| f.path).collect(),
     })
+}
+
+/// Goes by the times, for a package without hashes.
+fn older_than(dir: &Path, about: &Path) -> Option<Fits> {
+    let written = std::fs::metadata(about).ok()?.modified().ok()?;
+    // The project file is left out: KiCad also writes it when only a window was moved.
+    let older = |(path, (_, changed)): (&PathBuf, &(u64, Option<SystemTime>))| {
+        !is_drawn(path) || changed.is_some_and(|changed| changed <= written)
+    };
+    Some(if scan(dir).iter().all(older) {
+        Fits::Yes
+    } else {
+        Fits::No
+    })
+}
+
+fn is_drawn(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "kicad_pcb" || e == "kicad_sch")
+}
+
+/// Whether a file has this SHA-256. The names come from a file that something else could have
+/// written, so nothing but a plain file is read.
+fn is_same(path: &Path, known: &str) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+        && std::fs::read(path).is_ok_and(|bytes| tamra_core::hex(&Sha256::digest(&bytes)) == known)
 }
 
 /// FNV-1a, as the journal has it.
@@ -770,10 +877,10 @@ mod tests {
         let folder = Folder::new();
         folder.write("a.kicad_pcb", "(x)");
         let package = json!({ "accepted_by_user": null, "files": [{ "path": "a-gerbers.zip", "bytes": 3 }] });
-        let of = || files(made(folder.dir(), "a"), false).state;
+        let of = || files(made(folder.dir(), "a"), false, Is::Done).state;
         assert_eq!(of(), Is::Open);
         folder.write("fab/a-checks.json", &package.to_string());
-        assert_eq!(of(), Is::Outdated);
+        assert_eq!(of(), Is::Bad);
         folder.write("fab/a-gerbers.zip", "zip");
         assert_eq!(of(), Is::Done);
         let later = SystemTime::now() + Duration::from_secs(60);
@@ -782,6 +889,49 @@ mod tests {
             .open(folder.dir().join("a.kicad_pcb"));
         board.unwrap().set_modified(later).unwrap();
         assert_eq!(of(), Is::Outdated);
+    }
+
+    #[test]
+    fn a_package_with_hashes_belongs_to_one_state_of_the_design() {
+        let folder = Folder::new();
+        let hash = |text: &str| tamra_core::hex(&Sha256::digest(text));
+        let report = |board: Option<String>| {
+            let sheet = json!({ "file": "sheets/b.kicad_sch", "sha256": hash("(s)") });
+            let from = json!({ "board": { "file": "a.kicad_pcb", "sha256": board }, "sheets": [sheet] });
+            let zip = json!({ "path": "a-gerbers.zip", "bytes": 3, "sha256": hash("zip") });
+            let package = json!({ "accepted_by_user": null, "made_from": from, "files": [zip] });
+            // What was exported last can be something else.
+            json!({ "made_from": from, "files": [], "package": package })
+        };
+        let write = |report: &serde_json::Value| folder.write("fab/a-checks.json", &report.to_string());
+        let found = || made(folder.dir(), "a").map(|m| m.fits);
+        folder.write("a.kicad_pcb", "(x)");
+        folder.write("sheets/b.kicad_sch", "(s)");
+        folder.write("fab/a-gerbers.zip", "zip");
+        write(&report(Some(hash("(x)"))));
+        assert_eq!(found(), Some(Fits::Yes));
+        assert_eq!(files(made(folder.dir(), "a"), false, Is::Bad).state, Is::Waiting);
+        // A copy of the folder has new times, and the same files.
+        folder.write("a.kicad_pcb", "(x)");
+        assert_eq!(found(), Some(Fits::Yes));
+        folder.write("sheets/b.kicad_sch", "(t)");
+        assert_eq!(found(), Some(Fits::No));
+        folder.write("sheets/b.kicad_sch", "(s)");
+        folder.write("fab/a-gerbers.zip", "piz");
+        assert_eq!(found(), Some(Fits::Damaged));
+        folder.write("fab/a-gerbers.zip", "zip");
+        write(&report(None));
+        assert_eq!(found(), Some(Fits::Unsaved));
+
+        let mut outside = report(Some(hash("(x)")));
+        outside["package"]["files"][0]["path"] = "../a.kicad_pcb".into();
+        outside["package"]["files"][0]["sha256"] = hash("(x)").into();
+        write(&outside);
+        assert_eq!(found(), Some(Fits::Damaged), "only files in fab count");
+        let mut single = report(Some(hash("(x)")));
+        single.as_object_mut().unwrap().remove("package");
+        write(&single);
+        assert_eq!(found(), None);
     }
 
     #[test]

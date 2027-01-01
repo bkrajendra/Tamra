@@ -3,6 +3,7 @@
 //   node tests/agent.mjs <a tamra of a debug build>
 // The agent is the fake one that is part of a debug build. What it does is said in the prompts.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -430,6 +431,38 @@ try {
     await until('brief', 'outdated');
     rmSync(join(project, 'docs'), { recursive: true });
     await until('brief', 'open');
+  });
+
+  await check('keeps what was sent to a fab, with the design', async () => {
+    const send = (name) => app.ask('POST', 'orders', { name });
+    assert.equal((await send('Too early')).body.error, 'There are no manufacturing files yet.');
+    const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+    const from = (file) => ({ file, sha256: sha(readFileSync(join(project, file))) });
+    const made_from = { board: from('mixer.kicad_pcb'), sheets: ['mixer.kicad_sch', 'channel.kicad_sch'].map(from) };
+    const files = [{ path: 'mixer-gerbers.zip', bytes: 3, sha256: sha('zip') }];
+    mkdirSync(join(project, 'fab'));
+    writeFileSync(join(project, 'fab/mixer-gerbers.zip'), 'zip');
+    writeFileSync(join(project, 'fab/mixer-checks.json'), JSON.stringify({ files: [], package: { made_from, files } }));
+    assert.equal((await send(' ')).status, 422);
+    assert.equal((await send('First five')).status, 201);
+    const [order] = (await app.ask('GET', 'orders')).body;
+    assert.deepEqual([order.name, order.files], ['First five', ['fab/mixer-gerbers.zip']]);
+
+    const changes = async () => (await app.ask('GET', `orders/${order.id}/changes`)).body;
+    const same = await changes();
+    assert.deepEqual([same.schematic, same.board, same.settings], [null, null, []]);
+    const board = readFileSync(join(project, 'mixer.kicad_pcb'), 'utf8');
+    writeFileSync(join(project, 'mixer.kicad_pcb'), board.replace(/\(thickness [\d.]+\)/, '(thickness 0.8)'));
+    assert.notEqual((await changes()).board, null);
+    assert.equal((await send('Another board')).status, 409);
+    writeFileSync(join(project, 'mixer.kicad_pcb'), board);
+
+    rmSync(join(project, 'fab'), { recursive: true });
+    const get = (path) => fetch(`${app.origin}/api/v1/orders/${order.id}/file?path=${path}`, { headers: { cookie: app.cookie } });
+    assert.equal(await (await get('fab/mixer-gerbers.zip')).text(), 'zip');
+    assert.equal((await get('mixer.kicad_pcb')).status, 404);
+    assert.equal((await app.ask('DELETE', `orders/${order.id}`)).status, 204);
+    assert.deepEqual((await app.ask('GET', 'orders')).body, []);
   });
 
   for (const [word, reason] of [['crash', /fell over/], ['broken', /no message/], ['long', /too long/]]) {

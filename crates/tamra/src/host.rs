@@ -21,6 +21,7 @@ use crate::bridge::{self, Bridge, Registered};
 use crate::fabs;
 use crate::flow::{self, Flow};
 use crate::folders::shown;
+use crate::orders::Orders;
 use crate::recent::Recent;
 use crate::render::{self, State};
 use crate::settings::{Kept, Settings};
@@ -61,6 +62,7 @@ pub struct Open {
     pub state: Arc<State>,
     pub flow: Arc<Flow>,
     pub past: Arc<Past>,
+    pub orders: Arc<Orders>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
 }
@@ -176,6 +178,7 @@ impl Host {
             path: String::new(),
             flow: Arc::new(Flow::with(state.dir(), "", None)),
             past: Arc::new(Past::new(state.clone(), None)),
+            orders: Arc::new(Orders::new(state.clone(), None)),
             state,
             bridge,
         })));
@@ -367,10 +370,12 @@ impl Host {
         self.recent.add(&path);
         let id = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
         let past = Arc::new(Past::new(state.clone(), bridge::state_dir().as_deref()));
+        let orders = Arc::new(Orders::new(state.clone(), bridge::state_dir().as_deref()));
         self.current.send_replace(Some(Arc::new(Open {
             id,
             path: path.clone(),
             past,
+            orders,
             state,
             flow,
             bridge: bridge.clone(),

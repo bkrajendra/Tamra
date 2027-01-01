@@ -25,7 +25,7 @@ const SETTINGS: [&str; 5] = [
 ];
 
 /// Files by their path in the project.
-type Files = BTreeMap<String, Vec<u8>>;
+pub type Files = BTreeMap<String, Vec<u8>>;
 
 pub struct Compared {
     before: Side,

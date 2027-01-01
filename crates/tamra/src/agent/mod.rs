@@ -6,11 +6,11 @@
 //! program may do, keeps the conversations and tells the pages.
 
 mod api;
-mod compared;
+pub mod compared;
 mod design;
 mod findings;
 mod manager;
-mod past;
+pub mod past;
 mod policy;
 mod process;
 mod providers;
