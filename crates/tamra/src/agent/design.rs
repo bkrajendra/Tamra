@@ -21,8 +21,10 @@ pub struct Design {
     dir: PathBuf,
     /// Copies of skills, which the agent may read too.
     skills: Vec<PathBuf>,
-    /// The calls that go on.
-    calls: HashMap<String, Tool>,
+    /// The calls that go on, each with the number of changes when it began.
+    calls: HashMap<String, (Tool, u64)>,
+    /// How many changes were left unsaved so far.
+    changes: u64,
     /// By the id that `kicad-ai-mcp` gave them.
     documents: HashMap<String, Document>,
     /// By their id.
@@ -36,6 +38,18 @@ struct Document {
     unsaved: bool,
     /// Also in sheets below the first, which KiCad does not give out before they are saved.
     unsaved_below: bool,
+    /// The number of the last change that was left unsaved.
+    changed: u64,
+}
+
+impl Document {
+    /// A save that began after `began` changes. It may not hold one that came while it went on.
+    fn saved(&mut self, began: u64) {
+        if self.changed <= began {
+            self.unsaved = false;
+            self.unsaved_below = false;
+        }
+    }
 }
 
 struct Known {
@@ -50,6 +64,7 @@ impl Design {
             dir,
             skills: vec![],
             calls: HashMap::new(),
+            changes: 0,
             documents: HashMap::new(),
             plans: HashMap::new(),
         }
@@ -75,12 +90,14 @@ impl Design {
 
     pub fn started(&mut self, call: &str, tool: &Tool) {
         if tool.kind == Kind::Mcp(KICAD.to_owned()) {
-            self.calls.insert(call.to_owned(), tool.clone());
+            self.calls.insert(call.to_owned(), (tool.clone(), self.changes));
         }
     }
 
     pub fn finished(&mut self, call: &str, ok: bool, output: &str) {
-        let Some(tool) = self.calls.remove(call) else { return };
+        let Some((tool, began)) = self.calls.remove(call) else {
+            return;
+        };
         // Not every result is an object: a client may shorten one that is long.
         let output: Value = serde_json::from_str(output).unwrap_or_default();
         let session = session_of(&tool.input);
@@ -91,16 +108,20 @@ impl Design {
             "sch_apply_plan" | "pcb_apply_plan" | "sch_set_field" | "sch_create_demo_circuit" => {
                 let planned = tool.input["apply"] == false;
                 if let Some(document) = document.filter(|_| !planned && (ok || may_have_changed(&output))) {
-                    // With `save`, it tells what came of that.
-                    let saved = ok && output["result"]["save"]["state"] == "saved";
-                    document.unsaved = document.in_memory && !saved;
-                    document.unsaved_below = document.in_memory && !saved && (document.unsaved_below || below);
+                    // With `save`, it tells what came of that, also where a later step failed.
+                    if output["result"]["save"]["state"] == "saved" {
+                        document.saved(began);
+                    } else if document.in_memory {
+                        self.changes += 1;
+                        document.changed = self.changes;
+                        document.unsaved = true;
+                        document.unsaved_below |= below;
+                    }
                 }
             }
             "sch_save" | "pcb_save" | "session_reload" | "pcb_reload" if ok => {
                 if let Some(document) = document {
-                    document.unsaved = false;
-                    document.unsaved_below = false;
+                    document.saved(began);
                 }
             }
             "session_close" | "pcb_close" if ok => {
@@ -124,6 +145,7 @@ impl Design {
                 in_memory: !matches!(status["provider"].as_str(), Some("file" | "gui")),
                 unsaved: false,
                 unsaved_below: false,
+                changed: 0,
             };
             self.documents.insert(session.to_owned(), document);
         }
@@ -272,7 +294,12 @@ pub mod tests {
             design.did("sch_apply_plan", input, json!({ "save": { "state": state } }));
             assert_eq!(design.unsaved().len(), left, "{state}");
         }
+        // Two at once: the save is from before the other change, and tells of it only later.
+        let saved = json!({ "ok": true, "result": { "save": { "state": "saved" } } }).to_string();
+        design.started("save", &call("sch_apply_plan", json!({ "session": "s", "save": true })));
         design.did("sch_apply_plan", on("s"), json!({}));
+        design.finished("save", true, &saved);
+        assert_eq!(design.unsaved().len(), 1);
         design.did("session_close", on("s"), json!({}));
         assert!(design.unsaved().is_empty());
 
