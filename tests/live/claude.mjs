@@ -162,6 +162,7 @@ async function tryOut(built) {
         ['Bash', { command: `echo x > '${written}'` }],
         ['mcp__kicad-ai-mcp__sch_apply_plan', {}],
         ['Read', { file_path: '/etc/hosts' }],
+        ['mcp__datasheets__datasheet_get', { url: 'https://example.com/a.pdf', name: 'a' }],
       ]) {
         const asked = await turn(use(tool, input));
         assert.equal(asked.at(-1).type, 'approval-wanted', tool);
@@ -184,6 +185,7 @@ async function tryOut(built) {
       for (const [tool, input, ok] of [
         ['Read', { file_path: written }, true],
         ['mcp__kicad-ai-mcp__sch_list_symbols', {}, true],
+        ['mcp__datasheets__datasheet_list', {}, true],
         ['ToolSearch', { query: 'select:mcp__kicad-ai-mcp__sch_list_symbols', max_results: 1 }, true],
         ['Write', { file_path: sheet, content: 'x' }, false],
       ]) {

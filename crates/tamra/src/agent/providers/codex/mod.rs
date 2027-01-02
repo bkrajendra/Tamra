@@ -395,8 +395,8 @@ mod tests {
                     name: "kicad-ai-mcp",
                     at: At::Program {
                         path: "/bin/k".into(),
-                        args: &["--quiet"],
-                        reading: &[],
+                        args: vec!["--quiet".into()],
+                        reading: vec![],
                         env: &[("SHOWN", "on")],
                     },
                 },

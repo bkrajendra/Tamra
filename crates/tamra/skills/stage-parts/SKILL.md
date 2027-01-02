@@ -10,7 +10,7 @@ license: GPL-3.0-or-later
 1. Break the brief into blocks: supply, processor, each sensor and output, each connector, protection, programming.
 2. Choose the part that limits the others first, often the processor or the radio. Then its supply, then the rest.
 3. Look for each main part with `pcbparts`: stock and price now, package, life cycle. Prefer parts that are active, in stock at more than one supplier, and already have a symbol and footprint in KiCad.
-4. Open the datasheet of each main part. Take from it the supply range, the largest current, the absolute maximum ratings, the reference circuit and the layout advice. Name the document and the section.
+4. Get the datasheet of each main part with `datasheet_get`, so that it stays with the project, and read it with `datasheet_read`. If the maker's site refuses, ask the user to save the PDF in `docs/datasheets`. Take from it the supply range, the largest current, the absolute maximum ratings, the reference circuit and the layout advice. Name the file and the page.
 5. Name one alternative for each part that is not a common one. Say whether it has the same pins, or what would change.
 
 Never invent a part number, a price, a stock or a value. If you did not open the datasheet, write "not checked" beside the value.

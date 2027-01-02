@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 
 use super::compared::{files_of, Compared, Drawings};
 use super::findings::Names;
+use crate::datasheets;
 use crate::flow::BRING_UP;
 use crate::render::{short_hash, State};
 
@@ -94,7 +95,16 @@ impl Past {
     /// A copy of the design as it is saved, with its papers, and what is missing in it.
     pub async fn copy(&self) -> Result<(Snapshot, Vec<String>), String> {
         let project = self.state.project().clone();
-        let copying = tokio::task::spawn_blocking(move || look(&project, &Unsaved::default(), &[]));
+        let copying = tokio::task::spawn_blocking(move || {
+            let (sheets, gap) = match datasheets::files(&project.dir) {
+                Ok(sheets) => (sheets, None),
+                Err(e) => (vec![], Some(format!("the datasheets ({e})"))),
+            };
+            let sheets: Vec<&str> = sheets.iter().map(String::as_str).collect();
+            let mut seen = look(&project, &Unsaved::default(), &sheets)?;
+            seen.gaps.extend(gap);
+            Ok::<_, io::Error>(seen)
+        });
         let seen = copying.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
         Ok((seen.snapshot, seen.gaps))
     }
