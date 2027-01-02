@@ -301,7 +301,11 @@ A conversation ends, and a board lives for years. Three papers hold what the fil
 
 They are plain Markdown. The Files stage does not depend on them, but says if the bring-up sheet is missing. The ThingsVU Node boards that arrived in December are its first real test.
 
-PDFs need work first: Claude Code could not read them in the first run because `pdftoppm` was missing there. The trials find out what each assistant can read by itself. If that is not enough, Tamra gets a way to turn a PDF into text page by page. Until then a value from a datasheet that was not opened is marked "not checked".
+PDFs need work first: Claude Code could not read them in the first run because `pdftoppm` was missing there. The trials showed that Claude Code without that program reads a PDF only as a whole, about 72,000 tokens for 30 pages, and that Codex on Windows cannot read one at all. So Tamra turns a PDF into text page by page, for both:
+
+- `datasheet_read` gives pages, or the lines that have some words with their page. Columns stay columns, because the place of a number says whether it is the lowest or the highest value.
+- `datasheet_get` downloads a PDF from the web into `docs/datasheets/` and writes its address and date into `index.md`. The user is asked each time.
+- It reads only PDFs inside the project. Drawings and curves are not read, and what only they show is marked "not checked".
 
 A smaller fault goes with this: Tamra asks before the assistant reads a web file that the assistant has just fetched itself. The result files of its own program should count as reading.
 

@@ -119,9 +119,9 @@ pub struct Server {
 pub enum At {
     Program {
         path: PathBuf,
-        args: &'static [&'static str],
+        args: Vec<String>,
         /// The same where it may only read.
-        reading: &'static [&'static str],
+        reading: Vec<String>,
         /// What it gets besides the user's own environment.
         env: &'static [(&'static str, &'static str)],
     },

@@ -95,6 +95,20 @@ pub async fn download(address: &str, to: &Path, say: Say<'_>) -> Result<(), Stri
     run(curl, say).await.map_err(|e| format!("The download failed. {e}"))
 }
 
+/// Gets a document from the web, of at most `most` bytes.
+pub async fn document(address: &str, to: &Path, most: u64) -> Result<(), String> {
+    let mut curl = system("curl");
+    curl.args(["-fsSL", "--globoff", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--connect-timeout", "20", "--max-time", "120", "--max-filesize"])
+        .arg(most.to_string())
+        .arg("-o")
+        .arg(to)
+        .arg(address);
+    run(curl, &|_| ())
+        .await
+        .map_err(|e| format!("The download failed. {e}"))
+}
+
 /// A program of the system. On Windows, others with the same name often come first, such as Git's
 /// `tar`, which cannot read a zip file.
 pub fn system(name: &str) -> Command {

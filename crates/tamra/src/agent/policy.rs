@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::design::{is_inside, Design, KICAD};
 use super::{Access, Kind, Tool};
+use crate::datasheets::{self, DATASHEETS};
 
 pub const PARTS: &str = "pcbparts";
 
@@ -124,7 +125,8 @@ pub fn decide(access: Access, design: &Design, tool: &Tool, is_kept: bool) -> Ve
     match access {
         _ if is_harmless(design, tool) => Verdict::Run,
         Access::Look => Verdict::Refuse(ONLY_LOOKS),
-        Access::Review if is_web(tool) => Verdict::Ask,
+        // What it gets goes into its copy.
+        Access::Review if is_web(tool) || is_datasheet(tool, &[datasheets::GET]) => Verdict::Ask,
         Access::Review => Verdict::Refuse(ONLY_REVIEWS),
         Access::Edit if tool.kind == Kind::Mcp(KICAD.to_owned()) => edit(design, tool, is_kept),
         Access::Ask | Access::Edit => Verdict::Ask,
@@ -136,12 +138,16 @@ fn is_web(tool: &Tool) -> bool {
     tool.kind == Kind::Other && ["WebFetch", "WebSearch"].contains(&tool.name.as_str())
 }
 
+fn is_datasheet(tool: &Tool, names: &[&str]) -> bool {
+    tool.kind == Kind::Mcp(DATASHEETS.to_owned()) && names.contains(&tool.name.as_str())
+}
+
 /// Whether a call changes nothing.
 pub fn is_harmless(design: &Design, tool: &Tool) -> bool {
     match &tool.kind {
         Kind::Read => !tool.files.is_empty() && tool.files.iter().all(|file| design.may_read(file)),
         Kind::Mcp(server) if server == KICAD => only_reads(design, tool),
-        Kind::Mcp(server) => server == PARTS,
+        Kind::Mcp(server) => server == PARTS || is_datasheet(tool, &datasheets::READING),
         // Claude Code looks up what its tools are for. Each of them is still decided about by itself.
         Kind::Other => tool.name == "ToolSearch",
         Kind::Write | Kind::Shell => false,
@@ -230,6 +236,8 @@ mod tests {
             (kicad(), "checkpoint_restore"),
             (kicad(), "readiness_accept"),
             (kicad(), "something_new"),
+            (Kind::Mcp(DATASHEETS.into()), datasheets::GET),
+            (Kind::Mcp("other".into()), "datasheet_read"),
             // Another server may name its tools like ours.
             (Kind::Mcp("other".into()), "sch_list_symbols"),
             (Kind::Shell, "Bash"),
