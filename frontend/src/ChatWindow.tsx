@@ -1,5 +1,5 @@
 import { Expand, GripVertical, Maximize2, MessageSquare, Minimize2, Minus, Pin, PinOff, X } from 'lucide-react';
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { readCookie, writeCookie } from './cookie';
 
 /** Shrunk to its title, as the user placed it, over the view, or over all of Tamra. */
@@ -26,6 +26,8 @@ const PANEL = 320;
 const EDGE = { top: 68, side: 8, bottom: 62 };
 /** So far the pointer moves before it drags. */
 const DRAG = 5;
+/** So long it stays where it is before that is remembered. */
+const SAVE_MS = 200;
 
 const between = (least: number, value: number, most: number) => Math.round(Math.max(least, Math.min(value, most)));
 const inColumn = (width: number) => between(NARROWEST, width, WIDEST);
@@ -60,11 +62,17 @@ export interface Placed {
 export function useChatWindow(): Placed {
   const [place, setPlace] = useState(savedPlace);
   const [size, resize] = useState<Size>('normal');
-  const move = (change: Partial<Place>) => {
-    const next = { ...place, ...change };
-    savePlace(next);
-    setPlace(next);
-  };
+  const saved = useRef(place);
+  // Not at each step while it is dragged.
+  useEffect(() => {
+    if (place === saved.current) return;
+    const timer = window.setTimeout(() => {
+      saved.current = place;
+      savePlace(place);
+    }, SAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [place]);
+  const move = (change: Partial<Place>) => setPlace({ ...place, ...change });
   return { place, size, move, resize };
 }
 
@@ -131,7 +139,7 @@ export function ChatWindow({ placed, state, onClose, children }: Props) {
     const height = north
       ? between(LOWEST, box.height - dy, box.bottom - EDGE.top)
       : between(LOWEST, box.height + (side.includes('s') ? dy : 0), window.innerHeight - box.y - EDGE.bottom);
-    const at = place.at && { x: Math.round(west ? box.right - width : box.x), y: Math.round(north ? box.bottom - height : box.y) };
+    const at = place.at && inside({ x: west ? box.right - width : box.x, y: north ? box.bottom - height : box.y }, width, height);
     move({ width, height, at });
   };
 

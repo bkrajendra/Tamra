@@ -23,6 +23,7 @@ Tamra opens KiCad projects in your browser. You see the schematic, the PCB and t
 - **Design by chat.** Describe a board or ask for a change. The assistant plans it, shows you the plan and waits for your approval before it touches the design. You can allow it more, or only let it look.
 - **Go from an idea to manufacturing files.** Six stages lead from a brief through parts, schematic, board and review to the files in `fab`. You approve the brief and the parts. The other stages turn green only when a check has passed.
 - **Follow every change live.** Changes show in the schematic and on the PCB before they are saved. What you save in KiCad shows too, and only the sheets and layers that changed are drawn again.
+- **Undo, and get a second opinion.** See what each turn changed, before and after, and take it back. Another assistant can review the design in a private copy.
 - **Inspect and check.** Pick a part or net and find it in the schematic, on the PCB and in the lists. Run KiCad's own ERC and DRC, and turn the board in 3D with a plain or realistic look.
 
 You can also use Tamra without an assistant, just to view and check projects. That never changes your files.
