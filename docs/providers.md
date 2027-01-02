@@ -45,6 +45,8 @@ Nothing else has to change. The conversations, the rules for approvals, the API 
    - `Deny` has a reason. See that the model gets to read it.
    - Send `Compacted` when the program has shortened the conversation by itself. The manager then names the skills again.
    - Send `Usage` before `TurnFinished`, with only what the program reported. Leave out what it did not.
+   - Send `Limits` when the program tells how much of the user's plan is used. Leave it out for an API key, and never work out a percentage yourself.
+   - `Access::Review` is for a second assistant that reviews a copy of the design. Of the program's own tools, offer it only those that read, and the web if each look at it can be asked about. Give it the servers in `start.servers` as they are: Tamra has limited them already, and asks the user before `datasheet_get`.
    - Say in a `Notice` when the version is outside the range that was tested.
 
 Do not start programs with `std::process::Command`. `fetch::command` keeps console windows away on Windows, and clippy refuses anything else.
