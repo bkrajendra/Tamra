@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   answerApproval,
   changeConversation,
@@ -38,7 +38,7 @@ import { Approval, Input } from './Approval';
 import type { Flow, Stage, Tools } from './api';
 import { Changed, stampOf, useGoBack, usePast } from './Changed';
 import { withAttached, type Attachment } from './attach';
-import { readCookie, writeCookie } from './cookie';
+import { ChatWindow, type Placed } from './ChatWindow';
 import { MenuButton, type MenuItem } from './Menu';
 import { PlanView } from './Plan';
 import { ProviderList, useProviders } from './Providers';
@@ -62,14 +62,6 @@ const ACCESS: { id: Access; label: string; title: string }[] = [
   { id: 'look', label: 'Only look', title: 'Can read and check the project, and change nothing' },
 ];
 
-const WIDTH_COOKIE = 'tamra_chat';
-const NARROWEST = 300;
-const WIDEST = 720;
-const within = (width: number) => Math.min(WIDEST, Math.max(NARROWEST, width));
-
-/** How wide the chat is, as the user left it. */
-export const savedChatWidth = () => within(Number(readCookie(WIDTH_COOKIE)) || 380);
-
 type Document = 'schematic' | 'board';
 
 interface Props {
@@ -85,8 +77,7 @@ interface Props {
   /** Whether the view goes along to where the assistant works, without asking. */
   follows: boolean;
   onFollows: (follows: boolean) => void;
-  width: number;
-  onWidth: (width: number) => void;
+  placed: Placed;
   onSettings: () => void;
   onClose: () => void;
   /** Asked at once in a new conversation, or left in the field when nobody is there to ask. */
@@ -98,7 +89,7 @@ interface Props {
   onReview: () => void;
 }
 
-export function Chat({ status, tools, flow, offers, view, onView, follows, onFollows, width, onWidth, onSettings, onClose, begin = null, onBegun, handed, onTaken, onReview }: Props) {
+export function Chat({ status, tools, flow, offers, view, onView, follows, onFollows, placed, onSettings, onClose, begin = null, onBegun, handed, onTaken, onReview }: Props) {
   const list = useProviders(true);
   const [conversations, setConversations] = useState<Conversation[] | null>(null);
   /** `null` for one that starts with the next prompt. */
@@ -143,6 +134,11 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
 
   /** The document that the running turn works on. */
   const place = busy ? workedOn(talk.items) : null;
+  /** Also makes room for it, where the chat covers the view. */
+  const showPlace = (place: Document) => {
+    if (placed.size !== 'normal') placed.resize('normal');
+    onView(place);
+  };
   /** The document that the user did not want to see. */
   const [stayed, setStayed] = useState<Document | null>(null);
   useEffect(() => {
@@ -302,8 +298,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
   const who = [with_?.name, talk.account ?? with_?.account, limit && limitWords(limit)].filter(Boolean).join(' · ');
   const usable = provider !== undefined || current !== null;
   return (
-    <section className="card chat" aria-label="Chat">
-      <Edge width={width} onWidth={onWidth} />
+    <ChatWindow placed={placed} state={status?.state === 'waiting' ? 'waits' : status?.state === 'working' || status?.state === 'starting' ? 'works' : null} onClose={onClose}>
       <div className="heading">
         <MenuButton
           label={`Model: ${modelName}`}
@@ -320,9 +315,6 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
           <Plus size={18} aria-hidden="true" />
         </button>
         {current !== null && <Remove key={current} disabled={busy} onRemove={() => void remove()} />}
-        <button type="button" className="icon" aria-label="Hide the chat" title="Hide the chat" onClick={onClose}>
-          <X size={18} aria-hidden="true" />
-        </button>
       </div>
       <div className="which">
         <select
@@ -383,7 +375,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
       {place !== null && place !== view && !follows && stayed !== place && (
         <div className="follow" role="status">
           <span>The assistant now works on the {place}.</span>
-          <button type="button" className="button main" onClick={() => onView(place)}>
+          <button type="button" className="button main" onClick={() => showPlace(place)}>
             Show the {place}
           </button>
           <button
@@ -392,7 +384,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
             title="You can change this in the View menu"
             onClick={() => {
               onFollows(true);
-              onView(place);
+              showPlace(place);
             }}
           >
             Always
@@ -445,7 +437,7 @@ export function Chat({ status, tools, flow, offers, view, onView, follows, onFol
           {limit ? `${limit.name}: ${limit.reached ? 'reached' : `${limit.used}%`}` : who}
         </span>
       </Prompt>
-    </section>
+    </ChatWindow>
   );
 }
 
@@ -457,38 +449,6 @@ function workedOn(items: Item[]): Document | null {
     if (place) return place;
   }
   return null;
-}
-
-/** The left edge, which can be moved. */
-function Edge({ width, onWidth }: { width: number; onWidth: (width: number) => void }) {
-  const from = useRef<{ x: number; width: number }>(null);
-  const change = (next: number) => {
-    onWidth(within(next));
-    writeCookie(WIDTH_COOKIE, String(within(next)));
-  };
-  return (
-    <div
-      className="edge"
-      role="separator"
-      tabIndex={0}
-      aria-label="Width of the chat"
-      aria-orientation="vertical"
-      aria-valuenow={width}
-      aria-valuemin={NARROWEST}
-      aria-valuemax={WIDEST}
-      onPointerDown={(e: PointerEvent<HTMLDivElement>) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        from.current = { x: e.clientX, width };
-      }}
-      onPointerMove={(e) => from.current && change(from.current.width + from.current.x - e.clientX)}
-      onPointerUp={() => (from.current = null)}
-      onPointerCancel={() => (from.current = null)}
-      onKeyDown={(e) => {
-        const step = { ArrowLeft: 20, ArrowRight: -20 }[e.key];
-        if (step) change(width + step);
-      }}
-    />
-  );
 }
 
 /** Asks once more before it deletes. */
@@ -533,7 +493,15 @@ function Items({ items, past, busy, onBack, working, starting, children: onAnswe
   useLayoutEffect(() => {
     if (atEnd.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [items, working]);
-  if (items.length === 0) return null;
+  const empty = items.length === 0;
+  useEffect(() => {
+    if (!box.current) return;
+    const shown = box.current;
+    const observer = new ResizeObserver(() => atEnd.current && (shown.scrollTop = shown.scrollHeight));
+    observer.observe(shown);
+    return () => observer.disconnect();
+  }, [empty]);
+  if (empty) return null;
   return (
     <div
       ref={box}

@@ -10,7 +10,7 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
     ['V, H', 'Select tool, pan tool'],
     ['+, -, F', 'Zoom in, zoom out, fit (with the drawing in focus)'],
     ['Arrows', 'Move the drawing, or go through the sheets'],
-    ['Esc', 'Clear the selection'],
+    ['Esc', 'Clear the selection, or leave the full screen of the chat'],
   ];
   return (
     <Dialog title="Keyboard shortcuts" onClose={onClose}>

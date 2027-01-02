@@ -98,7 +98,7 @@ You choose how much the assistant may do in the menu below the message field:
 
 You can change this in the middle of a conversation. A new conversation always starts with "Ask before changes".
 
-If the chat is closed when the assistant needs you, its button says "Waiting for you".
+If the chat is closed or minimised when the assistant needs you, its button says "Waiting for you".
 
 ### Save the changes
 
@@ -127,6 +127,17 @@ Proposed connections appear as a diagram with a table of pins below it. Click th
 "Usage" counts the model calls, tokens and tool calls of the conversation. The price shown is what the tokens would cost with an API key, so it is not your bill if you use a plan. Codex reports no price.
 
 With a plan, it also shows how much of its limits you have used and when they start again, as far as the provider says so.
+
+### Move the chat
+
+The chat is a window at the bottom right of the page. It covers the side panel and leaves the drawing free. Drag its title to move it and its edges to change its size. The buttons in its title are:
+
+- **Pin to the side** puts the chat into a column of its own at the right, so that it covers nothing. "Let it float", or dragging the title away, makes it a window again.
+- **Minimise** leaves only the title. It still says when the assistant works or waits for you, and keeps what you typed.
+- **Maximise** fills the drawing's place. A double click on the title does the same.
+- **Full screen** fills the whole page. Press Esc to go back.
+
+Tamra remembers the place, the size and whether the chat is pinned. With the keyboard, go to the handle at the left of the title: the arrow keys move the window, and with Shift they change its size.
 
 You can hide the chat altogether in Settings.
 
@@ -190,7 +201,7 @@ Green means that these checks passed. It does not prove that the circuit works. 
 
 ## Look at a project
 
-"Open project" in the File menu, or Ctrl+O (⌘O on a Mac), lists the folders on your computer and the KiCad projects in them. You can also type a path. Recent projects are on the start page and in the menu behind the project's name.
+"Open project" in the File menu, or Ctrl+O (⌘O on a Mac), lists the folders on your computer and the KiCad projects in them. You can also type a path. Recent projects are on the start page and in the File menu.
 
 Opening, viewing and checking a project never changes its files. KiCad does not have to be running. When you save in KiCad, Tamra redraws the sheets and layers that changed, usually within two seconds, and keeps your view where it was. Changes you have not saved in the KiCad window do not show. If a file cannot be drawn, the last good drawing stays, marked "Out of date" with the reason.
 

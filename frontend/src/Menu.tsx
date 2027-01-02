@@ -127,8 +127,13 @@ export function MenuButton({ label, className, up, end, items, onOpen, children 
   );
 }
 
-/** The menus above the drawing. With one open, the others open as the pointer reaches them. */
-export function MenuBar({ menus, onOpen }: { menus: { label: string; items: MenuItem[] }[]; onOpen: () => void }) {
+export interface Menu {
+  label: string;
+  items: MenuItem[];
+}
+
+/** The menus in the top bar. With one open, the others open as the pointer reaches them. */
+export function MenuBar({ menus, onOpen }: { menus: Menu[]; onOpen: () => void }) {
   const [open, setOpen] = useState<number | null>(null);
   const around = useDismiss(open !== null, () => setOpen(null));
   return (

@@ -167,8 +167,9 @@ kbd {
 /* Layout */
 
 .app {
+  --top: 60px;
   display: grid;
-  grid-template: 60px minmax(0, 1fr) 44px / minmax(0, 1fr);
+  grid-template: var(--top) minmax(0, 1fr) 44px / minmax(0, 1fr);
   grid-template-areas: 'header' 'center' 'footer';
   gap: 10px;
   height: 100dvh;
@@ -284,30 +285,16 @@ header .actions {
   font-size: 11px;
 }
 
-header > .menu-place {
+header .start {
   flex: 1 1 0;
-  min-width: 0;
-  padding-inline-start: 12px;
-  border-inline-start: 1px solid var(--line);
-}
-
-.project {
   display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 6px 8px;
-  font-size: 16px;
-  font-weight: 550;
+  gap: 12px;
 }
 
-.project span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.project svg {
-  flex: none;
+header .menubar {
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--line);
 }
 
 .views {
@@ -448,7 +435,6 @@ tr[data-picked='true'] {
 .icon:enabled:hover,
 .row:is(button):enabled:not([aria-current], [aria-pressed='true']):hover,
 .menubar button:hover,
-.project:hover,
 .views button:not([aria-pressed='true']):hover,
 .chips button:not([aria-pressed='true']):hover,
 .sides button:enabled:hover,
@@ -567,11 +553,11 @@ input[type='checkbox'] {
 .menubar {
   display: flex;
   gap: 2px;
-  margin-block: -4px;
 }
 
 .menubar button[aria-haspopup] {
-  padding: 4px 10px;
+  padding: 7px 10px;
+  font-weight: 500;
 }
 
 .menubar button[aria-expanded='true'],
@@ -2142,7 +2128,7 @@ footer .version {
   position: absolute;
   right: 0;
   bottom: calc(100% + 14px);
-  z-index: 5;
+  z-index: 9;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2406,6 +2392,214 @@ a.button {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+/* Over the view, where the menus of the top bar still come first. */
+.chat:not([data-place='pinned'][data-size='normal']) {
+  z-index: 8;
+  box-shadow: 0 10px 34px light-dark(rgb(40 30 80 / 24%), rgb(0 0 0 / 60%));
+}
+
+.chat:not([data-place='pinned'])[data-size='normal'] {
+  width: var(--width);
+  height: var(--height);
+}
+
+.chat[data-size='max'] {
+  grid-area: center;
+}
+
+/* Over the side panel, and with its usual width just as wide. */
+.chat[data-size='min'],
+.chat[data-place='corner'][data-size='normal'] {
+  position: fixed;
+  right: 10px;
+  bottom: 64px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - var(--top) - 74px);
+}
+
+.chat[data-place='free'][data-size='normal'] {
+  position: fixed;
+  top: clamp(var(--top) + 8px, var(--y), max(var(--top) + 8px, 100dvh - var(--height) - 62px));
+  left: clamp(8px, var(--x), max(8px, 100vw - var(--width) - 8px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - var(--top) - 70px);
+}
+
+.chat[data-size='full'] {
+  position: fixed;
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* What is covered cannot be reached with the keyboard either. */
+.app:has(> .chat[data-size='full']) > :not(.chat, dialog),
+.app:has(> .chat[data-size='max']) > .center {
+  visibility: hidden;
+}
+
+/* The zoom buttons move out of the way, if there is no side panel to cover. */
+.app:not(.with-right):has(> .chat[data-size='min']) .zoom {
+  right: 278px;
+}
+
+.app:not(.with-right):has(> .chat[data-place='corner'][data-size='normal']) .zoom {
+  right: max(14px, min(var(--chat-width) + 14px, 100% - 190px));
+}
+
+.app.with-right:has(> .chat[data-place='corner'][data-size='normal']) .zoom {
+  right: max(14px, min(var(--chat-width) - 316px, 100% - 190px));
+}
+
+.chat > .title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding-inline: 12px 6px;
+  border-bottom: 1px solid var(--line);
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.chat[data-size='normal'] > .title {
+  cursor: grab;
+}
+
+.chat[data-size='normal'] > .title:active {
+  cursor: grabbing;
+}
+
+.title > .icon {
+  width: 28px;
+  height: 28px;
+}
+
+.title > .grab {
+  display: grid;
+  margin-inline: -8px 2px;
+  padding: 5px 2px;
+  color: var(--quiet);
+  cursor: inherit;
+}
+
+.title > .name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+}
+
+.title > .name span {
+  color: var(--quiet);
+}
+
+.chat[data-size='min'] {
+  width: 264px;
+  overflow: hidden;
+}
+
+.chat[data-size='min'] > .title {
+  border-bottom: 0;
+}
+
+.chat[data-size='min'] > .title[data-state='waits'] {
+  box-shadow: inset 0 0 0 2px var(--warn);
+  border-radius: inherit;
+}
+
+.title[data-state='waits'] > .name span {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Keeps its size, and so the place to which it was scrolled. */
+.chat[data-size='min'] > .chat-body {
+  position: absolute;
+  inset: 36px auto auto 0;
+  width: var(--width);
+  height: calc(var(--height) - 36px);
+  visibility: hidden;
+}
+
+/* Lines that go across a whole screen are hard to read. */
+.chat:is([data-size='max'], [data-size='full']) > .chat-body > :not(.scroll, dialog) {
+  width: calc(100% - 20px);
+  max-width: 880px;
+  margin-inline: auto;
+}
+
+.chat:is([data-size='max'], [data-size='full']) > .chat-body > .scroll {
+  padding-inline: max(14px, calc(50% - 430px));
+}
+
+.chat .side {
+  --over: -4px;
+  position: absolute;
+  z-index: 1;
+  inset: 8px;
+  touch-action: none;
+}
+
+.chat .side[data-side='n'] {
+  inset-block: var(--over) auto;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.chat .side[data-side='s'] {
+  inset-block: auto var(--over);
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.chat .side[data-side='w'] {
+  inset-inline: var(--over) auto;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.chat .side[data-side='e'] {
+  inset-inline: auto var(--over);
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.chat .side:is([data-side='nw'], [data-side='ne'], [data-side='sw'], [data-side='se']) {
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+}
+
+.chat .side[data-side='nw'] {
+  inset: var(--over) auto auto var(--over);
+}
+
+.chat .side[data-side='ne'] {
+  inset: var(--over) var(--over) auto auto;
+  cursor: nesw-resize;
+}
+
+.chat .side[data-side='sw'] {
+  inset: auto auto var(--over) var(--over);
+  cursor: nesw-resize;
+}
+
+.chat .side[data-side='se'] {
+  inset: auto var(--over) var(--over) auto;
 }
 
 .chat .edge {
@@ -3502,12 +3696,12 @@ a.button {
   }
 
   .app.with-chat {
-    grid-template: 60px minmax(0, 1fr) minmax(0, 1fr) 44px / minmax(0, 1fr);
+    grid-template: var(--top) minmax(0, 1fr) minmax(0, 1fr) 44px / minmax(0, 1fr);
     grid-template-areas: 'header' 'center' 'chat' 'footer';
   }
 
   .app.with-left.with-chat {
-    grid-template: 60px minmax(0, 1fr) minmax(0, 1fr) 44px / 220px minmax(0, 1fr);
+    grid-template: var(--top) minmax(0, 1fr) minmax(0, 1fr) 44px / 220px minmax(0, 1fr);
     grid-template-areas: 'header header' 'left center' 'chat chat' 'footer footer';
   }
 
@@ -3516,7 +3710,7 @@ a.button {
   }
 
   .app.with-right {
-    grid-template: 60px minmax(0, 1fr) 240px 44px / minmax(0, 1fr);
+    grid-template: var(--top) minmax(0, 1fr) 240px 44px / minmax(0, 1fr);
     grid-template-areas: 'header' 'center' 'right' 'footer';
   }
 
@@ -3540,6 +3734,36 @@ a.button {
   }
 }
 
+@media (max-width: 800px) {
+  /* The menus get a row of their own. */
+  .app {
+    --top: 92px;
+  }
+
+  header {
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 2px 6px;
+  }
+
+  header .start {
+    display: contents;
+  }
+
+  header .menubar {
+    order: 1;
+    width: 100%;
+    padding: 0;
+    border: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  header .in-menus {
+    display: none;
+  }
+}
+
 @media (max-width: 700px) {
   .app.with-left,
   .app.with-left.with-right {
@@ -3550,8 +3774,20 @@ a.button {
     display: none;
   }
 
-  header {
-    gap: 6px;
+  /* There is no room to move a window. */
+  .chat:not([data-place='pinned'])[data-size='normal'] {
+    position: fixed;
+    inset: calc(var(--top) + 8px) 8px 62px;
+    width: auto;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    margin: 0;
+  }
+
+  .chat .side,
+  .title > .grab {
+    display: none;
   }
 
   .views::before,
