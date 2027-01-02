@@ -184,9 +184,12 @@ impl Sheets {
         fetch::document(address, part.path(), MOST_BYTES, check_address)
             .await
             .map_err(|why| {
-                format!(
-                    "{why}\nSome makers only answer a browser. Then ask the user to save the PDF as {FOLDER}/{name}."
-                )
+                let hint = if why.contains("error: 404") {
+                    "The maker has moved or removed the file. Look for its current address, or"
+                } else {
+                    "Some makers only answer a browser. Then"
+                };
+                format!("{why}\n{hint} ask the user to save the PDF as {FOLDER}/{name}.")
             })?;
         let pdf = Pdf::open(part.path()).map_err(|_| {
             format!("{address} is not a PDF that can be read, so nothing was kept. It may be a web page.")

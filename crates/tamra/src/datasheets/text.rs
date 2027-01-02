@@ -180,7 +180,7 @@ fn laid_out(mut glyphs: Vec<Glyph>) -> String {
     let cell = widths.get(widths.len() / 2).copied().unwrap_or(1.0);
     let mut text = String::new();
     let mut last: Option<(f64, f64)> = None;
-    glyphs.sort_by(|a, b| a.down.total_cmp(&b.down));
+    glyphs.sort_by(|a, b| a.down.total_cmp(&b.down).then(a.at.total_cmp(&b.at)));
     for mut line in lines(glyphs) {
         let (down, size) = base(&line);
         if let Some((before, height)) = last {
@@ -205,6 +205,12 @@ fn base(line: &[Glyph]) -> (f64, f64) {
 fn lines(glyphs: Vec<Glyph>) -> Vec<Vec<Glyph>> {
     let mut lines: Vec<(f64, f64, Vec<Glyph>)> = vec![];
     for glyph in glyphs {
+        // An index may stand so low that it looks like a line of its own.
+        let mut above = lines.iter_mut().rev().take(3);
+        if let Some((_, _, line)) = above.find(|(down, size, line)| is_index(&glyph, *down, *size, line)) {
+            line.push(glyph);
+            continue;
+        }
         match lines.last_mut() {
             Some((down, size, line)) if glyph.down - *down <= 0.5 * size.max(glyph.size) => {
                 if glyph.size > *size {
@@ -216,6 +222,13 @@ fn lines(glyphs: Vec<Glyph>) -> Vec<Vec<Glyph>> {
         }
     }
     lines.into_iter().map(|(_, _, line)| line).collect()
+}
+
+/// Whether a small character follows one of a line closely, a bit lower.
+fn is_index(glyph: &Glyph, down: f64, size: f64, line: &[Glyph]) -> bool {
+    glyph.size < 0.85 * size
+        && (0.0..0.8 * size).contains(&(glyph.down - down))
+        && line.iter().any(|g| (glyph.at - g.end).abs() < 0.2 * size)
 }
 
 fn one_line(line: &[Glyph], left: f64, cell: f64) -> String {
@@ -318,6 +331,30 @@ pub mod tests {
         assert_eq!(supply.find("6.0"), head.find("MAX"), "{text}");
         assert_eq!(pulldown.find("500"), head.find("TYP"), "{text}");
         assert!(pdf.page(3).is_err() && pdf.page(0).is_err());
+    }
+
+    #[test]
+    fn keeps_a_low_index_with_its_letter() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.pdf");
+        let table: &[_] = &[
+            (50.0, 700.0, 10.0, "V"),
+            (56.0, 693.5, 6.0, "IH"),
+            (200.0, 700.0, 10.0, "2.0"),
+            // Small text of a neighbouring cell is no index.
+            (300.0, 693.5, 6.0, "see note"),
+            (50.0, 686.0, 10.0, "V"),
+            (56.0, 679.5, 6.0, "IL"),
+            (200.0, 686.0, 10.0, "0.8"),
+        ];
+        write(&path, &[table]);
+        let text = Pdf::open(&path).unwrap().page(1).unwrap();
+        let lines: Vec<Vec<_>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
+        assert_eq!(
+            lines,
+            [vec!["VIH", "2.0"], vec!["see", "note"], vec!["VIL", "0.8"]],
+            "{text}"
+        );
     }
 
     #[test]
