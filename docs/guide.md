@@ -163,7 +163,7 @@ No skill changes what the assistant may do. What it reads of a skill goes to the
 
 The assistant can read the PDFs in your project. It searches one for a word, or reads single pages, which takes far less of your plan than a whole datasheet. It can also download one. Tamra shows you the address and asks each time.
 
-Datasheets are kept in `docs/datasheets`, and `index.md` there says where each came from and when. You can put PDFs there yourself. That also helps when a maker's website refuses the download, as some only answer a browser. If your project is public, check first that the maker allows you to pass the file on.
+Datasheets are kept in `docs/datasheets`, and `index.md` there says where each download came from and when. You can put PDFs there yourself, and add a line for them if you like. That also helps when a maker's website refuses the download, as some only answer a browser. If your project is public, check first that the maker allows you to pass the file on.
 
 Only the text is read. What stands in a drawing or a curve should come back as "not checked", so look at those yourself.
 
