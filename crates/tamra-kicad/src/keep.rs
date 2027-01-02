@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tamra_core::SourceFile;
 
 use crate::project::LIBRARY_TABLES;
-use crate::{pages, Project, Unsaved};
+use crate::{lock, pages, Project, Unsaved};
 
 /// How far below the project's folder sheets are looked for when the schematic does not name them.
 const DEEPEST: u32 = 6;
@@ -107,7 +107,7 @@ impl Project {
     /// The document that a KiCad has open, if there is one.
     pub fn held_by_kicad(&self) -> Option<String> {
         let names = ["kicad_sch", "kicad_pcb", "kicad_pro"].map(|e| self.path(e));
-        let held = names.into_iter().find(|file| pages::lock_of(file).exists())?;
+        let held = names.into_iter().find(|file| lock::is_open(file))?;
         Some(held.file_name()?.to_string_lossy().into_owned())
     }
 
