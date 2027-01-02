@@ -479,7 +479,10 @@ impl Host {
         if let Some(file) = open.state.project().held_by_kicad() {
             return refuse(
                 "open-in-kicad",
-                format!("{file} is open in KiCad. Close it there first."),
+                format!(
+                    "{file} is open in KiCad. Close it there first. \
+                     If KiCad is not running, delete the file ~{file}.lck beside it."
+                ),
             );
         }
         let went = open.past.go_back(id, anyway).await;

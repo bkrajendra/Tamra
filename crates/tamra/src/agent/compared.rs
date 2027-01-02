@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
+use std::sync::LazyLock;
 
 use serde::Serialize;
 use tamra_core::compare::{boards, schematics, settings, BoardChanges, Change, SchematicChanges};
@@ -23,6 +24,15 @@ const SETTINGS: [&str; 5] = [
     "schematic",
     "text_variables",
 ];
+
+const TOP_SHEETS: &str = "schematic.top_level_sheets";
+
+/// The settings that KiCad 11 writes into a project that has none, at the first time it saves.
+static DEFAULTS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+    let defaults = serde_json::from_str(include_str!("kicad_defaults.json")).unwrap_or_default();
+    let all = settings(&serde_json::Value::Null, &defaults).into_iter();
+    all.filter_map(|c| Some((c.property, c.after?))).collect()
+});
 
 /// Files by their path in the project.
 pub type Files = BTreeMap<String, Vec<u8>>;
@@ -210,8 +220,14 @@ fn settings_changes(name: &str, [before, after]: &[Files; 2]) -> Vec<Change> {
     let mut changes = settings(&json(before), &json(after));
     changes.retain(|change| {
         let is_design = SETTINGS.iter().any(|place| change.property.starts_with(*place));
-        // KiCad counts the format of each group there.
-        is_design && !change.property.ends_with("meta.version")
+        // KiCad counts the format of each group there, and lists the sheets that are compared already.
+        let is_kept = change.property.ends_with("meta.version") || change.property.starts_with(TOP_SHEETS);
+        // A setting that is missing has its default, so nothing is different when KiCad writes it down.
+        let is_default = match (&change.before, &change.after) {
+            (None, Some(value)) | (Some(value), None) => DEFAULTS.get(&change.property) == Some(value),
+            _ => false,
+        };
+        is_design && !is_kept && !is_default
     });
     // Rules are text, so the lines that came and went say the most.
     let lines = |files: &Files| -> Vec<String> {
@@ -296,6 +312,31 @@ mod tests {
         let found: Vec<_> = lists.settings.iter().map(|c| c.property.as_str()).collect();
         assert_eq!(found, ["board.design_settings.rules.min_clearance", "Custom rules"]);
         assert_eq!(lists.settings[1].before.as_deref(), Some("(a)"));
+    }
+
+    #[test]
+    fn leaves_out_what_kicad_writes_at_its_first_save() {
+        let saved = |change: fn(&mut serde_json::Value)| {
+            let mut all = serde_json::from_str(include_str!("kicad_defaults.json")).unwrap();
+            change(&mut all);
+            Files::from([("a.kicad_pro".into(), all.to_string().into())])
+        };
+        let new = || Files::from([("a.kicad_pro".into(), b"{}".to_vec())]);
+        let names = |sides| -> Vec<String> {
+            let changes = settings_changes("a", &sides).into_iter();
+            changes.map(|c| c.property).collect()
+        };
+        let first = saved(|all| all["schematic"]["top_level_sheets"] = serde_json::json!([{ "name": "a" }]));
+        assert_eq!(names([new(), first.clone()]), Vec::<String>::new());
+        assert_eq!(names([first, new()]), Vec::<String>::new());
+
+        let set = saved(|all| {
+            all["board"]["design_settings"]["rules"]["min_clearance"] = 0.15.into();
+            all["text_variables"]["REV"] = "B".into();
+        });
+        let expected = ["board.design_settings.rules.min_clearance", "text_variables.REV"];
+        assert_eq!(names([new(), set.clone()]), expected);
+        assert_eq!(names([saved(|_| ()), set]), expected);
     }
 
     #[tokio::test]

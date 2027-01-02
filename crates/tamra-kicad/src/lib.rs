@@ -7,6 +7,7 @@ pub mod cli;
 pub mod export;
 pub mod fab_rules;
 pub mod keep;
+mod lock;
 pub mod nets;
 pub mod pages;
 pub mod project;

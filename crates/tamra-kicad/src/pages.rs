@@ -14,7 +14,7 @@ use kicad_sexpr::{hierarchy, sheet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::Project;
+use crate::{lock, Project};
 
 pub const KEPT: &str = ".tamra/pages.json";
 const COMMENTS: usize = 9;
@@ -352,7 +352,7 @@ impl Project {
     /// Whether a KiCad has the schematic or the project open.
     pub fn is_open_in_kicad(&self) -> bool {
         let known = ["kicad_sch", "kicad_pro"].map(|e| self.dir.join(format!("{}.{e}", self.name)));
-        known.iter().any(|f| lock_of(f).exists())
+        known.iter().any(|f| lock::is_open(f))
     }
 
     /// The project's drawing sheet, if it is a file in the project's folder.
@@ -460,7 +460,7 @@ impl Project {
         let root = self.dir.join(format!("{}.kicad_sch", self.name));
         let sheets = changes.iter().any(|c| is_sheet(&c.path)).then_some(&root);
         let mut touched = changes.iter().map(|c| &c.path).chain(sheets);
-        if let Some(open) = touched.find(|p| lock_of(p).exists()) {
+        if let Some(open) = touched.find(|p| lock::is_open(p)) {
             let name = open.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!(
                 "{name} is open in KiCad, which would overwrite this change. Close it there and save again. \
@@ -541,12 +541,6 @@ fn in_project(name: &str) -> Option<&str> {
 
 fn is_sheet(path: &Path) -> bool {
     path.extension().is_some_and(|e| e == "kicad_sch")
-}
-
-/// KiCad has this file beside each one that a window of it shows.
-pub(crate) fn lock_of(path: &Path) -> PathBuf {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!("~{name}.lck"))
 }
 
 fn sheet_change(sheet: &SheetFile, settings: &PageSettings) -> Result<Option<Change>, String> {
