@@ -161,6 +161,17 @@ const UNCHECKED: [(Kind, &str); 9] = [
     (Kind::SilkToPad, "silkscreen to pads"),
 ];
 
+/// What to call the limits that share a minimum of the board with others, where they need more than it.
+const MORE: [(Kind, &str); 7] = [
+    (Kind::Hole, "size of holes for parts"),
+    (Kind::ViaHole, "size of via holes"),
+    (Kind::ViaHoleToHole, "via hole to via hole"),
+    (Kind::PadHoleToHole, "pad hole to pad hole"),
+    (Kind::ViaHoleToCopper, "via holes to copper"),
+    (Kind::NpthToCopper, "unplated holes to copper"),
+    (Kind::InnerViaHoleToCopper, "via holes to copper on inner layers"),
+];
+
 /// Reads the rules of the project `name` in `dir`. Blocks.
 pub fn of_project(profile: &Profile, dir: &Path, name: &str) -> Result<Compared, String> {
     let read = |extension: &str| {
@@ -241,9 +252,13 @@ fn compare(profile: &Profile, project: Option<&str>, custom: Option<&str>) -> Re
         .filter(|(kind, _)| profile.limit(*kind).is_some())
         .map(|(_, label)| *label)
         .collect();
-    if let (Some(via), Some(pad)) = (profile.limit(Kind::ViaHoleToHole), profile.limit(Kind::PadHoleToHole)) {
-        if less(via.min, pad.min) {
-            unchecked.push("pad hole to pad hole");
+    // A minimum is for all its objects, so those that need more than the smallest limit are left.
+    for (kind, label) in MORE {
+        let Some(own) = profile.limit(kind) else { continue };
+        let shared = MINIMUMS.iter().find(|m| m.limits.contains(&kind));
+        let set = shared.and_then(|m| limit(m.limits, f64::min));
+        if set.is_some_and(|set| less(set, own.min)) {
+            unchecked.push(label);
         }
     }
     if profile.board_size.is_some() {
@@ -379,5 +394,15 @@ mod tests {
         assert_eq!(count(&rule(SPECIAL[0].condition, "(min 0.1mm))")), 3);
         assert_eq!(count(&rule(SPECIAL[0].condition, "(min 0.18mm)) (severity ignore)")), 3);
         assert_eq!(count(&rule("A.Pad_Type == 'SMD'", "(min 0.18mm))")), 3);
+    }
+
+    #[test]
+    fn says_which_limits_are_stricter_than_the_shared_minimum() {
+        let unchecked = |id: &str| compare(&profile(id), None, None).unwrap().unchecked;
+        assert!(unchecked("pcbway-4-layer").contains(&"unplated holes to copper"));
+        assert!(!unchecked("pcbway-2-layer").contains(&"unplated holes to copper"));
+        for fab in ["pcbway-2-layer", "jlcpcb-4-layer"] {
+            assert!(unchecked(fab).contains(&"pad hole to pad hole"), "{fab}");
+        }
     }
 }

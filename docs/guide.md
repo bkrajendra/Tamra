@@ -208,7 +208,7 @@ Tamra writes these settings into the KiCad files, so KiCad shows the same page. 
 
 ### Choose a fab
 
-Choose the board house in "New project", or later with "Project settings" in the File menu. Tamra comes with profiles for JLCPCB and PCB Power, each for 2 and 4 layers. "Limits" lists what the fab can make, when that was checked, and the page it is from. "Ask the fab about" lists what the page leaves open.
+Choose the board house in "New project", or later with "Project settings" in the File menu. Tamra comes with profiles for JLCPCB, PCB Power and PCBWay, each for 2 and 4 layers. "Limits" lists what the fab can make, when that was checked, and the page it is from. "Ask the fab about" lists what the page leaves open.
 
 Compare the limits with the fab's page before you order, because a fab can change them at any time. After 180 days Tamra reminds you of that.
 
