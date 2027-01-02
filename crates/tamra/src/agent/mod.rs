@@ -6,10 +6,11 @@
 //! program may do, keeps the conversations and tells the pages.
 
 mod api;
-mod compared;
+pub mod compared;
 mod design;
+mod findings;
 mod manager;
-mod past;
+pub mod past;
 mod policy;
 mod process;
 mod providers;
@@ -26,7 +27,8 @@ use tokio::sync::mpsc;
 use crate::skills::offer::Attached;
 pub use api::routes;
 pub use design::{is_inside, KICAD};
-pub use manager::{not_saved, refuse, Manager, Refusal, Status, Use};
+use findings::Findings;
+pub use manager::{not_saved, refuse, ConversationView, Manager, Refusal, Status, Use};
 pub use past::Past;
 pub use policy::PARTS;
 #[cfg(debug_assertions)]
@@ -104,6 +106,8 @@ pub struct Start {
 
 /// The same for all conversations: a program may keep what it was told first.
 pub const GUIDE: &str = include_str!("guide.md");
+/// Instead of it, for one that reviews a copy of the design.
+pub const REVIEWER: &str = include_str!("reviewer.md");
 
 #[derive(Debug, Clone)]
 pub struct Server {
@@ -115,6 +119,9 @@ pub struct Server {
 pub enum At {
     Program {
         path: PathBuf,
+        args: &'static [&'static str],
+        /// The same where it may only read.
+        reading: &'static [&'static str],
         /// What it gets besides the user's own environment.
         env: &'static [(&'static str, &'static str)],
     },
@@ -132,6 +139,15 @@ pub enum Access {
     Ask,
     /// Change the design once Tamra has kept it as it was, and ask before everything else.
     Edit,
+    /// Read a copy of the design, and ask before each look at the web. Only a review has it.
+    Review,
+}
+
+impl Access {
+    /// Whether it can lead to a change, even if the user is asked first.
+    pub fn changes(self) -> bool {
+        matches!(self, Self::Ask | Self::Edit)
+    }
 }
 
 /// A running program. It ends when `commands` is dropped, and `events` closes once it is gone.
@@ -220,6 +236,8 @@ pub enum Event {
     Compacted,
     /// What a turn took. It comes before the turn's end, if the provider tells.
     Usage(Usage),
+    /// How much of the user's plan is used. Only the limits that the provider told now.
+    Limits(Vec<Limit>),
     /// The turn changed files of the design. It comes before the turn's end. The manager adds it.
     Changed {
         /// Its entry in the project's history.
@@ -227,6 +245,14 @@ pub enum Event {
         files: Vec<String>,
         /// What going back would not bring back.
         gaps: Vec<String>,
+    },
+    /// What a review found. It comes before the turn's end. The manager adds it.
+    Findings(Findings),
+    /// The user says why a finding is no problem, or takes that back. The manager adds it.
+    Judged {
+        /// Its place in the list.
+        finding: usize,
+        reason: Option<String>,
     },
     /// The user went back to before turns of this conversation, or took that back. The manager adds
     /// it.
@@ -246,6 +272,20 @@ pub enum Event {
     Ended {
         reason: Option<String>,
     },
+}
+
+/// A limit of the user's plan, which counts over some time and then starts again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    /// E.g. `5-hour limit`.
+    pub name: String,
+    /// In whole percent, if the provider tells.
+    pub used: Option<u8>,
+    /// When it starts again, in seconds since 1970.
+    pub resets_at: Option<u64>,
+    /// Nothing more is answered until then.
+    pub reached: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -3,6 +3,7 @@
 //   node tests/agent.mjs <a tamra of a debug build>
 // The agent is the fake one that is part of a debug build. What it does is said in the prompts.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -53,6 +54,18 @@ try {
   const sheet = readFileSync(join(project, 'mixer.kicad_sch'), 'utf8');
   let id;
   let at = 0;
+
+  await check('reviews also before there is any conversation', async () => {
+    const made = await app.ask('POST', 'agent/reviews', { provider: 'fake' });
+    assert.equal(made.status, 201, JSON.stringify(made));
+    const { id: review } = made.body;
+    await follow(app, review, 0, is('approval-wanted'));
+    assert.equal((await app.ask('POST', `agent/conversations/${review}/interrupt`)).status, 202);
+    const seen = await follow(app, review, 0, is('ended'));
+    assert.equal(seen.find(is('turn-finished')).data.result, 'interrupted');
+    assert.equal(seen.some(is('findings')), false);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${review}`)).status, 204);
+  });
 
   await check('answers, and asks before it writes', async () => {
     assert.deepEqual((await app.ask('GET', 'agent/providers')).body.map((p) => [p.id, p.state]), [['fake', 'ready']]);
@@ -141,6 +154,23 @@ try {
     const { data } = second.find(is('skills'));
     assert.equal(data.text, preview.attached.text, 'what was shown is what is sent');
     assert.equal((await choose(chosen)).attached, null, 'nothing is new');
+
+    const rules = async (stage, text = 'x') => {
+      const { attached } = (await change('choose', { text, conversation: styling, skills: { ...chosen, stage } })).body;
+      return /about something else\.\n\n([^]*)/.exec(attached?.text)?.[1];
+    };
+    // Tamra sees the project's files a moment later.
+    const untilRules = async (there) => {
+      for (let i = 0; Boolean(await rules('board')) !== there; i++, await pause(100)) assert.ok(i < 100, 'nothing changed');
+    };
+    assert.equal((await app.ask('POST', 'fab', { id: 'pcb-power-2-layer' })).status, 204);
+    await untilRules(true);
+    const request = await rules('board');
+    assert.match(request, /"clearance_mm": 0.15/);
+    assert.equal(await rules('files'), undefined, 'only the Board stage sets rules');
+    assert.equal(await rules('board', `${request}\nThen run DRC.`), undefined, 'the message says it already');
+    assert.equal((await app.ask('POST', 'fab', { id: null })).status, 204);
+    await untilRules(false);
 
     writeFileSync(join(own, 'SKILL.md'), body('Ground points up.'));
     assert.equal((await style()).state, 'waiting', 'the text has changed');
@@ -237,6 +267,64 @@ try {
     assert.equal((await app.ask('GET', 'agent/conversations')).body.length, 1);
   });
 
+  await check('reviews a copy, beside a conversation at rest', async () => {
+    await prompt(app, id, 'hello');
+    at = last(await follow(app, id, at, is('turn-finished')));
+    const made = await app.ask('POST', 'agent/reviews', { provider: 'fake' });
+    assert.equal(made.status, 201, JSON.stringify(made));
+    const review = made.body.id;
+    const seen = await follow(app, review, 0, is('approval-wanted'));
+    assert.deepEqual(seen.filter(is('tool-finished')).map((e) => e.data.ok), [true, false, false]);
+    const copy = seen.find(is('tool-started')).data.tool.input.schematic_path;
+    assert.equal(copy.startsWith(project), false);
+    assert.equal(readFileSync(copy, 'utf8'), sheet);
+    const refused = await app.ask('POST', `agent/conversations/${id}/prompts`, { id: 'x', text: 'x' });
+    assert.deepEqual([refused.status, refused.body.error], [409, 'A review is running. Stop it first, or wait.']);
+    assert.equal((await app.ask('POST', 'agent/reviews', { provider: 'fake' })).status, 409);
+    const { request, tool } = seen.at(-1).data;
+    assert.equal(tool.name, 'WebFetch');
+    assert.equal((await app.ask('POST', `agent/conversations/${review}/approvals/${request}`, { allow: true })).status, 204);
+    const rest = await follow(app, review, last(seen), is('ended'));
+    assert.equal(rest.find(is('turn-finished')).data.result, 'done');
+    const { findings, notChecked, dropped } = rest.find(is('findings')).data;
+    assert.deepEqual([findings.map((f) => f.title), notChecked], [['Real', 'Made up'], ['The rest']]);
+    // It has no parts to compare with, but nets.
+    assert.equal(dropped.length, 1);
+    assert.match(dropped[0], /Guess.*GND/);
+    for (const started = Date.now(); existsSync(copy); await pause(50)) {
+      assert.ok(Date.now() - started < 5000, 'the copy was left behind');
+    }
+    assert.equal(existsSync(written), false);
+    assert.equal(readFileSync(join(project, 'mixer.kicad_sch'), 'utf8'), sheet);
+
+    const [listed] = (await app.ask('GET', 'agent/reviews')).body;
+    assert.deepEqual([listed.id, listed.access, listed.state, listed.reviewed.length], [review, 'review', 'ended', 64]);
+    const outdated = async () => (await app.ask('GET', 'agent/reviews')).body[0].outdated;
+    assert.equal(await outdated(), false);
+    writeFileSync(join(project, 'mixer.kicad_sch'), `${sheet}\n`);
+    assert.equal(await outdated(), true, 'the design is another one');
+    writeFileSync(join(project, 'mixer.kicad_sch'), sheet);
+    assert.equal(await outdated(), false);
+
+    const judge = (finding, reason) => app.ask('PUT', `agent/reviews/${review}/findings/${finding}`, { reason });
+    assert.equal((await judge(1, ' ')).status, 422);
+    assert.equal((await judge(2, 'there is none')).status, 404);
+    assert.equal((await judge(1, 'It is fine')).status, 204);
+    assert.equal((await judge(1, null)).status, 204);
+    const judged = (await follow(app, review, last(rest), (e) => e.type === 'judged' && e.data.reason === null)).filter(is('judged'));
+    assert.deepEqual(judged.map((e) => e.data), [{ finding: 1, reason: 'It is fine' }, { finding: 1, reason: null }]);
+    assert.equal((await app.ask('GET', 'agent/conversations')).body.some((c) => c.id === review), false);
+    assert.equal((await prompt(app, review, 'more')).body.code, 'ended');
+    assert.equal((await app.ask('POST', 'agent/conversations', { provider: 'fake', access: 'review' })).status, 422);
+    assert.equal((await app.ask('PATCH', `agent/conversations/${id}`, { access: 'review' })).status, 409);
+    // The conversation is still there, with the same program.
+    await prompt(app, id, 'hello');
+    const again = await follow(app, id, at, is('turn-finished'));
+    assert.equal(again.some(is('started')), false);
+    at = last(again);
+    assert.equal((await app.ask('DELETE', `agent/conversations/${review}`)).status, 204);
+  });
+
   await check('tells what it took, and changes the model and the access on the way', async () => {
     const { body: models } = await app.ask('GET', 'agent/providers/fake/models');
     assert.deepEqual(models.map((m) => m.id), ['default', 'small']);
@@ -309,19 +397,22 @@ try {
     assert.equal((await app.ask('DELETE', `agent/conversations/${editing}`)).status, 204);
   });
 
+  /** The stages as a page is told them. */
+  const flow = async () => {
+    const stop = new AbortController();
+    const response = await fetch(`${app.origin}/api/v1/updates`, { headers: { cookie: app.cookie }, signal: stop.signal });
+    let text = '';
+    for await (const part of response.body) {
+      text += Buffer.from(part).toString();
+      if (text.includes('\n\n')) break;
+    }
+    stop.abort();
+    const all = JSON.parse(text.split('\n\n')[0].slice(5)).open.flow.stages;
+    return Object.fromEntries(all.map((s) => [s.id, s]));
+  };
+
   await check('goes through the stages by checks and approvals', async () => {
-    const stages = async () => {
-      const stop = new AbortController();
-      const response = await fetch(`${app.origin}/api/v1/updates`, { headers: { cookie: app.cookie }, signal: stop.signal });
-      let text = '';
-      for await (const part of response.body) {
-        text += Buffer.from(part).toString();
-        if (text.includes('\n\n')) break;
-      }
-      stop.abort();
-      const all = JSON.parse(text.split('\n\n')[0].slice(5)).open.flow.stages;
-      return Object.fromEntries(all.map((s) => [s.id, s.state]));
-    };
+    const stages = async () => Object.fromEntries(Object.values(await flow()).map((s) => [s.id, s.state]));
     const until = async (id, state) => {
       for (const started = Date.now(); (await stages())[id] !== state; await pause(200)) {
         assert.ok(Date.now() - started < 20_000, `${id} did not become ${state}`);
@@ -344,6 +435,48 @@ try {
     await until('brief', 'outdated');
     rmSync(join(project, 'docs'), { recursive: true });
     await until('brief', 'open');
+  });
+
+  await check('keeps what was sent to a fab, with the design', async () => {
+    const send = (name) => app.ask('POST', 'orders', { name });
+    assert.equal((await send('Too early')).body.error, 'There are no manufacturing files yet.');
+    const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+    const from = (file) => ({ file, sha256: sha(readFileSync(join(project, file))) });
+    const made_from = { board: from('mixer.kicad_pcb'), sheets: ['mixer.kicad_sch', 'channel.kicad_sch'].map(from) };
+    const files = [{ path: 'mixer-gerbers.zip', bytes: 3, sha256: sha('zip') }];
+    mkdirSync(join(project, 'fab'));
+    writeFileSync(join(project, 'fab/mixer-gerbers.zip'), 'zip');
+    writeFileSync(join(project, 'fab/mixer-checks.json'), JSON.stringify({ files: [], package: { made_from, files } }));
+    assert.equal((await send(' ')).status, 422);
+    const sheet = async (known) => {
+      for (const started = Date.now(); (await flow()).files.sheet !== known; await pause(200)) {
+        assert.ok(Date.now() - started < 20_000, `the sheet did not become ${known}`);
+      }
+    };
+    await sheet(false);
+    mkdirSync(join(project, 'docs'));
+    writeFileSync(join(project, 'docs/bring-up.md'), '# First board');
+    await sheet(true);
+    rmSync(join(project, 'docs'), { recursive: true });
+    assert.equal((await send('First five')).status, 201);
+    const [order] = (await app.ask('GET', 'orders')).body;
+    assert.deepEqual([order.name, order.files], ['First five', ['fab/mixer-gerbers.zip']]);
+
+    const changes = async () => (await app.ask('GET', `orders/${order.id}/changes`)).body;
+    const same = await changes();
+    assert.deepEqual([same.schematic, same.board, same.settings], [null, null, []]);
+    const board = readFileSync(join(project, 'mixer.kicad_pcb'), 'utf8');
+    writeFileSync(join(project, 'mixer.kicad_pcb'), board.replace(/\(thickness [\d.]+\)/, '(thickness 0.8)'));
+    assert.notEqual((await changes()).board, null);
+    assert.equal((await send('Another board')).status, 409);
+    writeFileSync(join(project, 'mixer.kicad_pcb'), board);
+
+    rmSync(join(project, 'fab'), { recursive: true });
+    const get = (path) => fetch(`${app.origin}/api/v1/orders/${order.id}/file?path=${path}`, { headers: { cookie: app.cookie } });
+    assert.equal(await (await get('fab/mixer-gerbers.zip')).text(), 'zip');
+    assert.equal((await get('mixer.kicad_pcb')).status, 404);
+    assert.equal((await app.ask('DELETE', `orders/${order.id}`)).status, 204);
+    assert.deepEqual((await app.ask('GET', 'orders')).body, []);
   });
 
   for (const [word, reason] of [['crash', /fell over/], ['broken', /no message/], ['long', /too long/]]) {

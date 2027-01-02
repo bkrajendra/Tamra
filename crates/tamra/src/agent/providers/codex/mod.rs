@@ -12,7 +12,9 @@ use tokio::sync::mpsc;
 
 use self::messages::{account_of, models_in, servers_in, skills_in, version_in, Reader, OWN};
 use super::super::process::{Line, Program};
-use super::super::{At, BoxFuture, Detected, Info, Model, Provider, Readiness, Server, Session, Start, WAITING};
+use super::super::{
+    Access, At, BoxFuture, Detected, Info, Model, Provider, Readiness, Server, Session, Start, WAITING,
+};
 use super::talk::{talk, text};
 use crate::fetch;
 use crate::tools::version_of;
@@ -324,13 +326,17 @@ fn thread(start: &Start, theirs: &[String], skills: &[String]) -> Value {
         .iter()
         .map(|path| json!({ "path": path, "enabled": false }))
         .collect();
+    let instructions = match start.access {
+        Access::Review => start.instructions.clone(),
+        _ => format!("{}\n{WRITING}", start.instructions),
+    };
     let mut thread = json!({
         "cwd": start.dir,
         "approvalPolicy": POLICY,
         // Not another model, which is the usual one for some accounts.
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "developerInstructions": format!("{}\n{WRITING}", start.instructions),
+        "developerInstructions": instructions,
         "config": {
             "mcp_servers": servers,
             "agents": { "enabled": false },
@@ -363,9 +369,9 @@ fn thread(start: &Start, theirs: &[String], skills: &[String]) -> Value {
 
 fn server_of(server: &Server) -> Value {
     let mut at = match &server.at {
-        At::Program { path, env } => {
+        At::Program { path, args, env, .. } => {
             let env: serde_json::Map<_, _> = env.iter().map(|(k, v)| ((*k).to_owned(), json!(v))).collect();
-            json!({ "command": path.to_string_lossy(), "env": env })
+            json!({ "command": path.to_string_lossy(), "args": args, "env": env })
         }
         At::Address(url) => json!({ "url": url }),
     };
@@ -375,7 +381,6 @@ fn server_of(server: &Server) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::Access;
     use super::*;
 
     #[test]
@@ -390,6 +395,8 @@ mod tests {
                     name: "kicad-ai-mcp",
                     at: At::Program {
                         path: "/bin/k".into(),
+                        args: &["--quiet"],
+                        reading: &[],
                         env: &[("SHOWN", "on")],
                     },
                 },
@@ -416,7 +423,7 @@ mod tests {
         }
         assert_eq!(
             servers["tamra-kicad-ai-mcp"],
-            json!({ "command": "/bin/k", "env": { "SHOWN": "on" }, "default_tools_approval_mode": "prompt" })
+            json!({ "command": "/bin/k", "args": ["--quiet"], "env": { "SHOWN": "on" }, "default_tools_approval_mode": "prompt" })
         );
         assert_eq!(servers["tamra-pcbparts"]["url"], "https://pcbparts.dev/mcp");
     }

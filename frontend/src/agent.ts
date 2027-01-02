@@ -117,6 +117,17 @@ export interface Skills {
   leftOut: LeftOutSkill[];
 }
 
+/** A limit of the user's plan, as the provider told it last. */
+export interface Limit {
+  name: string;
+  /** In percent, if the provider tells. */
+  used: number | null;
+  /** In seconds since 1970. */
+  resetsAt: number | null;
+  /** Nothing more is answered until then. */
+  reached: boolean;
+}
+
 export type AgentEvent =
   | { type: 'started'; data: { native: string; model: string | null; account: string | null } }
   | { type: 'prompt'; data: { id: string; text: string } }
@@ -130,11 +141,36 @@ export type AgentEvent =
   /** The program made the conversation shorter by itself. */
   | { type: 'compacted' }
   | { type: 'usage'; data: Usage }
+  | { type: 'limits'; data: Limit[] }
   | { type: 'went-back'; data: { turns: number; again: boolean } }
   | { type: 'changed'; data: { entry: number; files: string[]; gaps: string[] } }
   | { type: 'turn-finished'; data: { result: 'done' | 'interrupted' | 'failed'; reason: string | null } }
   | { type: 'notice'; data: { text: string } }
+  | { type: 'findings'; data: Found }
+  | { type: 'judged'; data: { finding: number; reason: string | null } }
   | { type: 'ended'; data: { reason: string | null } };
+
+/** What a finding is about. */
+export type ReviewPlace = { part: string; pin: string } | { part: string } | { net: string };
+
+/** What a second assistant says about the design. It may be wrong. */
+export interface ReviewFinding {
+  severity: 'must' | 'should' | 'could';
+  title: string;
+  detail: string;
+  places: ReviewPlace[];
+  /** Without it, the finding is only suspected. */
+  evidence: string | null;
+  check: string | null;
+}
+
+export interface Found {
+  findings: ReviewFinding[];
+  /** What the reviewer did not look at. */
+  notChecked: string[];
+  /** What named nothing that is in the design. */
+  dropped: string[];
+}
 
 /** One thing in the conversation as it is shown. */
 export type Item =
@@ -164,9 +200,17 @@ export interface Talk {
   /** From the last program that said so. */
   model: string | null;
   account: string | null;
+  /** Of the user's plan. */
+  limits: Limit[];
+  /** The limit that the last turn ended at. */
+  endedAt: Limit | null;
+  /** Of a review. */
+  found: Found | null;
+  /** Why findings are no problem, by their place in the list. */
+  judged: Record<number, string>;
 }
 
-export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null };
+export const NOTHING_SAID: Talk = { items: [], turns: [], model: null, account: null, limits: [], endedAt: null, found: null, judged: {} };
 
 const change = (items: Item[], key: string, next: (item: Item) => Item) =>
   items.map((item) => (item.key === key ? next(item) : item));
@@ -193,7 +237,7 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
     case 'started':
       return { ...talk, model: event.data.model, account: event.data.account };
     case 'prompt':
-      return add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time });
+      return { ...add({ kind: 'prompt', key: `p${sequence}`, text: event.data.text, time }), endedAt: null };
     case 'skills':
       return add({ kind: 'skills', key: `s${sequence}`, read: [], ...event.data });
     case 'text': {
@@ -232,14 +276,25 @@ export function after(talk: Talk, sequence: number, time: number, event: AgentEv
       return note('The assistant made this conversation shorter for itself, because it had become long.');
     case 'usage':
       return { ...talk, turns: [...talk.turns, { ...event.data, time }] };
+    case 'limits': {
+      const told = new Set(event.data.map((l) => l.name));
+      return { ...talk, limits: [...talk.limits.filter((l) => !told.has(l.name)), ...event.data] };
+    }
     case 'turn-finished':
       if (event.data.result === 'done') return talk;
       if (event.data.result === 'interrupted') return note('Stopped.');
-      return note(event.data.reason ?? 'This did not work.', true);
+      return { ...note(event.data.reason ?? 'This did not work.', true), endedAt: talk.limits.find((l) => l.reached) ?? null };
     case 'went-back':
       return add({ kind: 'went', key: `w${sequence}`, ...event.data });
     case 'notice':
       return note(event.data.text);
+    case 'findings':
+      return { ...talk, found: event.data, judged: {} };
+    case 'judged': {
+      const { [event.data.finding]: _, ...judged } = talk.judged;
+      const { finding, reason } = event.data;
+      return { ...talk, judged: reason === null ? judged : { ...judged, [finding]: reason } };
+    }
     case 'changed':
       return add({ kind: 'changed', key: `h${sequence}`, ...event.data });
     case 'ended':
@@ -257,8 +312,12 @@ export class Refused extends Error {
   }
 }
 
-async function ask<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', what: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/v1/agent/${what}`, {
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+const ask = <T,>(method: Method, what: string, body?: unknown) => request<T>(method, `agent/${what}`, body);
+
+/** Asks for something below `/api/v1`, and tells why it was refused. */
+export async function request<T>(method: Method, what: string, body?: unknown): Promise<T> {
+  const response = await fetch(`/api/v1/${what}`, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -298,6 +357,20 @@ export const sendPrompt = (id: string, prompt: string, text: string, skills: Wan
 export const interrupt = (id: string) => ask<void>('POST', `${at(id)}/interrupt`);
 export const answerApproval = (id: string, request: string, allow: boolean, reason?: string) =>
   ask<void>('POST', `${at(id)}/approvals/${encodeURIComponent(request)}`, { allow, reason });
+/** A conversation in which an assistant read a copy of the design. */
+export interface Review extends Omit<Conversation, 'access'> {
+  /** In milliseconds since 1970. */
+  created: number;
+  /** The design is not what was reviewed any more. */
+  outdated: boolean;
+}
+
+export const readReviews = () => ask<Review[]>('GET', 'reviews');
+export const startReview = (provider: string, model: string | null) => ask<Review>('POST', 'reviews', { provider, model });
+/** Without a reason the finding counts again. */
+export const judge = (id: string, finding: number, reason: string | null) =>
+  ask<void>('PUT', `reviews/${encodeURIComponent(id)}/findings/${finding}`, { reason });
+
 /** What the project held before and after a turn. */
 export interface Kept {
   id: number;
@@ -393,8 +466,25 @@ export interface Drawings {
   after: Project | null;
 }
 
-export const readChanges = (entry: number) => ask<Changes>('GET', `history/${entry}/changes`);
+/** `of` is where the two states are kept, such as `agent/history/5`. */
+export const readChanges = (of: string) => request<Changes>('GET', `${of}/changes`);
 /** Takes until KiCad has drawn both. */
-export const readDrawings = (entry: number) => ask<Drawings>('GET', `history/${entry}/drawings`);
-export const pastAsset = (entry: number, asset: string) => `/api/v1/agent/history/${entry}/assets/${asset}`;
+export const readDrawings = (of: string) => request<Drawings>('GET', `${of}/drawings`);
+export const pastAsset = (of: string, asset: string) => `/api/v1/${of}/assets/${asset}`;
+/** What the user sent to a fab, newest first. */
+export interface Order {
+  id: number;
+  /** In milliseconds since 1970. */
+  at: number;
+  name: string;
+  /** The manufacturing files, below the project's folder. */
+  files: string[];
+}
+
+export const readOrders = () => request<Order[]>('GET', 'orders');
+/** Keeps the manufacturing files and the design as they are now. */
+export const addOrder = (name: string) => request<void>('POST', 'orders', { name });
+export const forgetOrder = (id: number) => request<void>('DELETE', `orders/${id}`);
+export const orderFile = (id: number, file: string) => `/api/v1/orders/${id}/file?path=${encodeURIComponent(file)}`;
+
 export const eventsUrl = (id: string, sequence: number) => `/api/v1/agent/${at(id)}/events?after=${sequence}`;

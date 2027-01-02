@@ -102,7 +102,7 @@ If the chat is closed when the assistant needs you, its button says "Waiting for
 
 ### Save the changes
 
-A change you allow appears in the drawing at once, but it may not be in the file yet. The chat then says "Not saved yet" and has a "Save" button. Tamra warns you before you quit or switch projects with unsaved changes, because they would be lost.
+A change you allow appears in the drawing at once. If the button says "Apply, save and run ERC" (or DRC), it is also saved and checked. Otherwise it may not be in the file yet. The chat then says "Not saved yet" and has a "Save" button. Tamra warns you before you quit or switch projects with unsaved changes, because they would be lost.
 
 Avoid editing the same file in KiCad while the assistant is working on it.
 
@@ -119,6 +119,18 @@ Proposed connections appear as a diagram with a table of pins below it. Click th
 "Usage" counts the model calls, tokens and tool calls of the conversation. The price shown is what the tokens would cost with an API key, so it is not your bill if you use a plan. Codex reports no price.
 
 You can hide the chat altogether in Settings.
+
+### Get a second opinion
+
+ERC and DRC find broken rules. They can't tell that a chip's enable pin is active low. For that, a second assistant can review the design:
+
+1. Save the design, then press "Start" in "Review" under "Checks". The Review stage and the Inspect menu have the same.
+2. Choose the assistant and model. Another one than the one that made the design is better. The review uses your plan with that provider, and the chat waits until it is done or stopped.
+3. It reads a private copy and can't change your project. It asks you before it opens a web page. With Codex it can't look at the web at all.
+
+Each finding says how serious it is, what it is about and where the reviewer has it from. One without a source is marked "suspected". Pick a finding to go to the place. "Fix this" puts it into the chat, where you can add to it before you send it. "Not a problem" asks why, and keeps your reason with that review.
+
+The list also says what the reviewer did not look at. After a change to the design, the review is marked "Out of date". It can be wrong and can miss faults, so it never turns a stage green.
 
 ### Skills
 
@@ -148,9 +160,13 @@ The strip above the chat shows six stages. Press one to see how far it is and wh
 | Schematic | It draws the circuit one block at a time | ERC finds no errors |
 | Board | It places and routes the board | DRC finds no errors and every net is routed. If you chose a fab, the board's rules also have to be as strict as its limits |
 | Review | `kicad-ai-mcp` reviews the whole design | The review calls the design ready |
-| Files | It makes the Gerber and drill files, the parts list and the placement file | The files are in the project's `fab` folder and newer than the design |
+| Files | It makes the Gerber and drill files, the parts list and the placement file | The files are in the project's `fab` folder and were made from the design as it is saved now, and the Review stage is green |
 
 You can begin at any stage, also with a project you made in KiCad. If the design changes later, the stages it affects go back.
+
+The Files stage also offers a bring-up sheet, `docs/bring-up.md`. It says how to test the first board step by step: what to look at, which resistances to measure before you connect power, the current limit, and the voltage to expect at each point. During the design the assistant notes why it chose something in `docs/decisions.md`, so that the reasons are still there when the chat is gone.
+
+After you have uploaded the files, press "I sent these files to the fab" in the Files stage and give the order a name. Tamra keeps the files and the design on your computer. Months later, "Sent to a fab" still has them, and "What changed since?" compares that design with the one you have now.
 
 Green means that these checks passed. It does not prove that the circuit works. **Have an engineer review the design before you order it.** Tamra never orders a board and never uploads your files to a manufacturer.
 

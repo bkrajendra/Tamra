@@ -14,6 +14,7 @@ mod host;
 mod install;
 mod json;
 mod live;
+mod orders;
 mod recent;
 mod render;
 mod scene;

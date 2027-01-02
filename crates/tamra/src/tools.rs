@@ -193,11 +193,23 @@ impl Tools {
     pub fn servers(&self) -> Vec<Server> {
         let view = self.view.borrow();
         let mut servers = vec![];
-        if let Found::Ready { path: Some(path), .. } = &view.kicad_ai {
+        if let Found::Ready {
+            path: Some(path),
+            version,
+            ..
+        } = &view.kicad_ai
+        {
+            let has_groups = version.as_deref().is_some_and(|v| is_since(v, [0, 26, 0]));
             servers.push(Server {
                 name: KICAD,
                 at: At::Program {
                     path: path.into(),
+                    args: &[],
+                    // A smaller set, so a reviewer has less to read and nothing to try in vain.
+                    reading: match has_groups {
+                        true => &["--tools", "review"],
+                        false => &["--read-only"],
+                    },
                     // Its changes are to be seen here, whatever the user chose for other assistants.
                     env: &[("THINGSVU_VIEWER", "on")],
                 },
@@ -403,6 +415,12 @@ pub async fn version_of(program: &Path) -> Result<String, String> {
         .ok_or_else(|| "it named no version".to_owned())
 }
 
+/// Whether a version is at least another one. What follows the numbers does not count.
+fn is_since(version: &str, other: [u32; 3]) -> bool {
+    let numbers = version.split(['.', '-', '+']).map_while(|n| n.parse().ok());
+    numbers.take(3).collect::<Vec<u32>>() >= other.to_vec()
+}
+
 fn is_version(word: &str) -> bool {
     let core = word.split(['-', '+']).next().unwrap_or_default();
     let numbers: Vec<_> = core.split('.').collect();
@@ -481,6 +499,9 @@ mod tests {
         );
         assert_eq!(of("/home/me/1.2.3/freerouting/bin/freerouting"), None);
         assert!(is_version("0.24.0") && is_version("0.2.0-rc.1"));
+        let has = |version| is_since(version, [0, 26, 0]);
+        assert!(has("0.26.0") && has("0.100.1") && has("1.0.0") && has("0.26.0-rc.1"));
+        assert!(!has("0.25.1") && !has("0.9.30"));
         assert!(!is_version("kicad-ai-mcp") && !is_version("1.2") && !is_version("1..2"));
     }
 

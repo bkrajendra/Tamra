@@ -258,7 +258,9 @@ The workspace spec has the rule that Tamra adds nothing to a prompt that the use
 - tamra/power-supply: <path>/SKILL.md
 ```
 
-It is sent when the stage, the list or a digest is new. Otherwise it is left out, because the assistant has read them already.
+In the Board stage, if the board's rules allow more than the chosen fab can make, the exact arguments for `pcb_rules_plan` follow, with the note to leave them if the message is about something else. This also goes out when no skill is chosen.
+
+It is sent when the stage, the list, a digest or this request is new. Otherwise it is left out, because the assistant has read them already.
 
 After a program has shortened a long conversation by itself, skills may be gone from its context. If the provider reports that, the attachment is sent again with the next message. The same goes for a turn that failed or was stopped, because the assistant may not have got as far as reading.
 

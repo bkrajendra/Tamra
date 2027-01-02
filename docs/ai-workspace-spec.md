@@ -279,6 +279,8 @@ An ended conversation can be resumed if the provider can.
 | `went-back` | The user went back to before turns of this conversation, or took that back, and how many turns that was |
 | `question` | The agent asks the user something with choices. Not built yet |
 | `turn-finished` | Done, interrupted or failed, with the reason |
+| `findings` | After a review: what it found, with severity, places, evidence and a way to check, what it did not look at, and what Tamra left out |
+| `limits` | How much of the user's plan is used: name, percentage, when it starts again, and whether it is reached. Only the limits that the provider told, and only when they change. None for an API key |
 | `usage` | After a turn: model calls, time, size of the context, and the tokens and list price of each model. Only what the provider reports |
 | `notice` | A warning for the user, such as an untested version |
 | `ended` | The program stopped, and why |
@@ -303,10 +305,16 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 | POST | `/conversations/{id}/interrupt` | Stop the turn |
 | POST | `/conversations/{id}/approvals/{request}` | Allow or deny |
 | GET | `/conversations/{id}/events?after=` | Stored events, then live ones, as server-sent events |
+| GET, POST | `/reviews` | List the reviews of the open project, or start one with a `provider` and a `model`. Each one in the list says with `outdated` whether the design has changed since. It is followed, answered, stopped and deleted under `/conversations/{id}` |
+| PUT | `/reviews/{id}/findings/{n}` | Keep a `reason` why a finding is no problem, or take it back with `null` |
 | GET, DELETE | `/history` | What the open project can go back to and the space it takes, or let go of all of it |
 | POST | `/history/{entry}/back` | Put the files back to what they were before that entry. `discard` and `anyway` agree to lose unsaved work and to undo later changes of others |
 | GET | `/history/{entry}/changes` | What is different between before and after that entry, in lists: connections, parts, board, rules, and what is only drawn differently |
 | GET | `/history/{entry}/drawings`, `/history/{entry}/assets/{asset}` | Both states as KiCad draws them. The first call waits for KiCad |
+
+`/api/v1/orders` lists what the user sent to a fab, and with a `name` on `POST` keeps the current package with its design. `/orders/{id}/changes`, `/drawings` and `/assets/{asset}` compare it with the saved design, as under `/history`. `/orders/{id}/file?path=` gives one of the manufacturing files back, and `DELETE /orders/{id}` lets go of all of it.
+
+The Files stage goes by the hashes that `kicad-ai-mcp` 0.26.0 writes into `<name>-checks.json`: of the board, each sheet and each file of the package. Without them it goes by the times of the files. For files that belong to the design it also has `sheet`, which tells whether there is a `docs/bring-up.md`. That changes no state. Undo covers this file and `docs/decisions.md` like the brief.
 
 `/api/v1/flow/brief` and `/api/v1/flow/parts` give a text and its hash on `GET`, and take the hash to approve on `POST` (`null` takes the approval back). The stages come with the updates.
 
@@ -347,12 +355,17 @@ All routes are under `/api/v1/agent`, so the existing cookie and origin checks c
 - "Edit" still asks about a plan that Tamra did not see and a document outside the project.
 - A turn that ran nothing but reading, or changed no file of the design, leaves nothing behind.
 - A tool that Tamra does not know asks, and "Look" denies it.
+- **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--tools review`, or before 0.26.0 with `--read-only`.
+- A review runs beside the conversation at rest, whose program keeps what it has open. One runs at a time, no turn starts meanwhile, and none starts during a turn or while something is not saved. It has one turn. Then its program ends and the copy is deleted.
+- The reviewer writes its findings as JSON into its answer, in a block `findings`. Tamra compares the parts, pins and nets they name with the copy, and leaves out a finding if none of its places is there. It says which ones.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.
 - The provider's own sandbox stays on as a second layer. Tamra may be stricter than the provider, never looser.
 
 ### 10.3 The approval card
 
 `kicad-ai-mcp` changes a design in two steps: a plan tool describes the change, then `sch_apply_plan` or `pcb_apply_plan` makes it. Tamra asks at the second step.
+
+With `kicad-ai-mcp` 0.26.0 the apply can also save and run ERC or DRC. The card then says "Apply, save and run ERC". The change counts as saved only if the answer says so.
 
 The apply request carries only the plan's id, not the change. The manager keeps the result of each plan tool and shows it on the card. If it does not know the plan, the card says so. It also says so when a long list was shortened. For other tools the card shows the tool, its input and the files concerned.
 

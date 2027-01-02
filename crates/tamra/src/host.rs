@@ -21,6 +21,7 @@ use crate::bridge::{self, Bridge, Registered};
 use crate::fabs;
 use crate::flow::{self, Flow};
 use crate::folders::shown;
+use crate::orders::Orders;
 use crate::recent::Recent;
 use crate::render::{self, State};
 use crate::settings::{Kept, Settings};
@@ -61,6 +62,7 @@ pub struct Open {
     pub state: Arc<State>,
     pub flow: Arc<Flow>,
     pub past: Arc<Past>,
+    pub orders: Arc<Orders>,
     /// New for each project, so that a tool that reported on the last one cannot report on this.
     pub bridge: Bridge,
 }
@@ -95,6 +97,8 @@ pub struct HostView {
     update: update::View,
     /// The conversation whose agent runs.
     agent: Option<agent::Status>,
+    /// The review that runs beside it.
+    review: Option<agent::Status>,
     open: Option<OpenView>,
 }
 
@@ -115,6 +119,7 @@ impl HostView {
             settings: host.settings.now(),
             update: host.updates.view(),
             agent: host.agents.status(),
+            review: host.agents.review_status(),
             open: open.map(|o| {
                 let project = o.state.view();
                 OpenView {
@@ -173,6 +178,7 @@ impl Host {
             path: String::new(),
             flow: Arc::new(Flow::with(state.dir(), "", None)),
             past: Arc::new(Past::new(state.clone(), None)),
+            orders: Arc::new(Orders::new(state.clone(), None)),
             state,
             bridge,
         })));
@@ -277,6 +283,9 @@ impl Host {
     pub async fn offer(&self, open: &Open, message: String, wanted: Wanted) -> Offer {
         let project = open.state.view();
         let stage = wanted.stage.or_else(|| open.flow.now(&project));
+        // Where the message asks for it already, it need not be told twice.
+        let rules = (stage == Some(flow::Id::Board)).then(|| open.flow.rules_to_set(&project));
+        let rules = rules.flatten().filter(|rules| !message.contains(rules.trim_end()));
         let has_board = project.board.status != Status::Absent;
         let copper = project.board.items.iter().filter(|layer| layer.copper).count() as u32;
         let facts = Facts {
@@ -303,6 +312,7 @@ impl Host {
                 choice,
                 stage,
                 attached: wanted.attached,
+                rules,
             }
         };
         // A fault in here must not keep the user from asking.
@@ -360,10 +370,12 @@ impl Host {
         self.recent.add(&path);
         let id = self.opened.fetch_add(1, Ordering::Relaxed) + 1;
         let past = Arc::new(Past::new(state.clone(), bridge::state_dir().as_deref()));
+        let orders = Arc::new(Orders::new(state.clone(), bridge::state_dir().as_deref()));
         self.current.send_replace(Some(Arc::new(Open {
             id,
             path: path.clone(),
             past,
+            orders,
             state,
             flow,
             bridge: bridge.clone(),
@@ -481,6 +493,32 @@ impl Host {
             Err(why @ BackError::Changed(_)) => refuse("changed-since", why.to_string()),
             Err(why @ BackError::Failed(_)) => refuse("start-failed", why.to_string()),
         }
+    }
+
+    /// Has an assistant review a copy of the open project, as it is saved.
+    pub async fn review(
+        &self,
+        open: Arc<Open>,
+        provider: &str,
+        model: Option<String>,
+    ) -> Result<agent::ConversationView, Refusal> {
+        let _running = self.running.lock().await;
+        if !self.current().is_some_and(|now| Arc::ptr_eq(&now, &open)) {
+            return refuse("other-project", "Another project was opened meanwhile.");
+        }
+        let project = open.state.view();
+        if project.schematic.unsaved || project.board.unsaved {
+            return refuse(
+                "unsaved-work",
+                "The design has changes that are not saved. Save them first, because a review is about the saved files.",
+            );
+        }
+        let copy = open.past.copy().await;
+        let copy = copy.or_else(|why| refuse("start-failed", format!("The design could not be copied: {why}")))?;
+        let servers = self.tools.servers();
+        self.agents
+            .review(open.state.dir(), provider, model, copy, servers, open.past.clone())
+            .await
     }
 
     /// Lets go of all that the open project could go back to.

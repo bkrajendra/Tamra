@@ -38,6 +38,9 @@ pub struct Conversation {
     pub used: u64,
     #[serde(default, skip_serializing_if = "Told::is_empty")]
     pub skills: Told,
+    /// Only for a review: which state of the design it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -334,6 +337,17 @@ impl Log {
         events.any(|(e, _)| matches!(e.event, Event::Prompt { .. }))
     }
 
+    /// How many findings a review has.
+    pub fn findings(&self) -> usize {
+        let inner = self.inner.lock().unwrap();
+        let mut events = inner.events.iter().rev();
+        let found = events.find_map(|(e, _)| match &e.event {
+            Event::Findings(found) => Some(found.findings.len()),
+            _ => None,
+        });
+        found.unwrap_or(0)
+    }
+
     /// How the user went back since the last prompt: the number of turns, and whether they came back.
     pub fn went_back(&self) -> Vec<(usize, bool)> {
         let inner = self.inner.lock().unwrap();
@@ -479,6 +493,7 @@ mod tests {
             created: 1,
             used,
             skills: Told::default(),
+            reviewed: None,
         };
         for c in [of("a1", "/p", 1), of("a2", "/p", 3), of("a3", "/q", 2)] {
             store.put(&c).unwrap();

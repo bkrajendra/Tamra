@@ -2,7 +2,7 @@
 //! Keeps what the open project held before and after each turn, outside of the project.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -13,7 +13,12 @@ use tamra_kicad::{Project, Unsaved};
 use tokio::sync::Mutex;
 
 use super::compared::{files_of, Compared, Drawings};
+use super::findings::Names;
+use crate::flow::BRING_UP;
 use crate::render::{short_hash, State};
+
+/// The files that make up the state of the design that a review is about.
+pub const DESIGN: &[&str] = &["kicad_sch", "kicad_pcb", "kicad_pro", "kicad_dru"];
 
 /// Besides the files that KiCad knows.
 const PAPERS: &[&str] = &[
@@ -21,6 +26,7 @@ const PAPERS: &[&str] = &[
     "docs/parts.md",
     "docs/preferences.md",
     "docs/decisions.md",
+    BRING_UP,
     ".tamra/fab.json",
 ];
 
@@ -77,7 +83,7 @@ impl Past {
         let project = self.state.project().clone();
         let (unsaved, gaps) = self.state.unsaved();
         let working = tokio::task::spawn_blocking(move || {
-            let mut seen = look(&project, &unsaved)?;
+            let mut seen = look(&project, &unsaved, &[])?;
             seen.gaps.extend(gaps.into_iter().chain(more));
             work(&history, &seen)
         });
@@ -85,12 +91,35 @@ impl Past {
         worked.map_err(|e| e.to_string())
     }
 
+    /// A copy of the design as it is saved, with its papers, and what is missing in it.
+    pub async fn copy(&self) -> Result<(Snapshot, Vec<String>), String> {
+        let project = self.state.project().clone();
+        let copying = tokio::task::spawn_blocking(move || look(&project, &Unsaved::default(), &[]));
+        let seen = copying.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        Ok((seen.snapshot, seen.gaps))
+    }
+
+    /// Names the state of the design, as it is saved.
+    pub async fn design(&self) -> Result<String, String> {
+        Ok(self.copy().await?.0.hash(DESIGN))
+    }
+
+    /// The names of the parts, pins and nets in a copy of the project.
+    pub async fn names(&self, copy: &Path) -> Result<Names, String> {
+        let project = Project {
+            dir: copy.canonicalize().map_err(|e| e.to_string())?,
+            name: self.state.project().name.clone(),
+        };
+        let (_, loaded) = State::of_the_past(project, self.state.kicad()).await?;
+        Ok(Names::of(&loaded))
+    }
+
     /// Puts the files back to what they were before an entry. Nothing may work on the project.
     pub async fn go_back(&self, id: u64, anyway: bool) -> Result<Went, BackError> {
         let history = self.history.clone().ok_or(BackError::Gone)?;
         let project = self.state.project().clone();
         let working = tokio::task::spawn_blocking(move || {
-            let look = || look(&project, &Unsaved::default());
+            let look = || look(&project, &Unsaved::default(), &[]);
             history.go_back(id, &project.dir, &look, anyway)
         });
         working.await.unwrap_or_else(|e| Err(io::Error::other(e).into()))
@@ -99,7 +128,7 @@ impl Past {
     /// Finishes a way back that a crash cut short. Has to come before the project is read. Blocks.
     pub fn recover(project: &Project, kept: Option<&Path>) -> Option<Recovered> {
         let history = history_of(project, kept)?;
-        let recovered = history.recover(&project.dir, &|| look(project, &Unsaved::default()));
+        let recovered = history.recover(&project.dir, &|| look(project, &Unsaved::default(), &[]));
         recovered.unwrap_or_else(|error| {
             tracing::warn!(%error, "could not finish going back");
             None
@@ -209,17 +238,23 @@ struct EntryView {
     takes_back: Vec<u64>,
 }
 
-fn history_of(project: &Project, kept: Option<&Path>) -> Option<History> {
+/// The folder of a project in one of those that Tamra keeps for itself.
+pub fn kept_in(project: &Project, kept: &Path, what: &str) -> PathBuf {
     let id = short_hash(&[
         project.dir.as_os_str().as_encoded_bytes(),
         b"\0",
         project.name.as_bytes(),
     ]);
-    kept.map(|dir| History::new(dir.join("history").join(id), Limits::default()))
+    kept.join(what).join(id)
 }
 
-fn look(project: &Project, unsaved: &Unsaved) -> io::Result<Seen> {
-    let kept = project.kept_files(unsaved, PAPERS);
+fn history_of(project: &Project, kept: Option<&Path>) -> Option<History> {
+    kept.map(|dir| History::new(kept_in(project, dir, "history"), Limits::default()))
+}
+
+/// Copies the project, with its papers and the files that are named in `also`.
+pub fn look(project: &Project, unsaved: &Unsaved, also: &[&str]) -> io::Result<Seen> {
+    let kept = project.kept_files(unsaved, &[PAPERS, also].concat());
     Ok(Seen {
         snapshot: Snapshot::capture(&kept.files).map_err(io::Error::other)?,
         gaps: kept.gaps,

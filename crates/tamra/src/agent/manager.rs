@@ -11,17 +11,19 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tamra_core::back::Went;
+use tamra_core::Snapshot;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::design::Design;
-use super::past::{changed_files, Past};
+use super::findings;
+use super::past::{changed_files, Past, DESIGN};
 use super::policy::{decide, is_harmless, Verdict};
 use super::store::{now, Conversation, Hold, Log, Store};
 use super::{
-    providers, terminal, Access, Answer, By, Command, Detected, Event, Finish, Info, Kind, Model, Provider, Server,
-    Session, Start, Tool, GUIDE,
+    providers, terminal, Access, Answer, At, By, Command, Detected, Event, Finish, Info, Kind, Model, Provider, Server,
+    Session, Start, Tool, GUIDE, REVIEWER,
 };
 use crate::folders::{home, shown};
 use crate::server::new_token;
@@ -38,6 +40,8 @@ const END_LIMIT: Duration = Duration::from_secs(20);
 /// The most that is kept and shown of one text in a tool's input or output.
 const LONGEST_TEXT: usize = 32 * 1024;
 const TITLE: usize = 60;
+/// The most of a review's answer in which findings are looked for, in bytes.
+const LONGEST_REVIEW: usize = 4 * 1024 * 1024;
 /// The most of an error that is kept for a report, in characters.
 const LONGEST_PROBLEM: usize = 500;
 
@@ -117,7 +121,7 @@ fn without_home(text: &str) -> String {
 #[derive(Serialize)]
 pub struct ConversationView {
     #[serde(flatten)]
-    conversation: Conversation,
+    pub conversation: Conversation,
     state: State,
 }
 
@@ -129,6 +133,9 @@ pub struct Manager {
     problems: Problems,
     /// Held while a program is started or ended, so that there is never a second one.
     live: Mutex<Option<Live>>,
+    /// The same for a review, which works beside the conversation at rest. Locked after `live`.
+    review: Mutex<Option<Live>>,
+    review_status: watch::Sender<Option<Status>>,
 }
 
 struct Live {
@@ -186,6 +193,8 @@ impl Manager {
             status: watch::Sender::new(None),
             problems: Problems::default(),
             live: Mutex::new(None),
+            review: Mutex::new(None),
+            review_status: watch::Sender::new(None),
         }
     }
 
@@ -193,13 +202,34 @@ impl Manager {
         self.status.borrow().clone()
     }
 
+    /// The review that runs.
+    pub fn review_status(&self) -> Option<Status> {
+        self.review_status.borrow().clone()
+    }
+
+    pub fn review_changes(&self) -> watch::Receiver<Option<Status>> {
+        self.review_status.subscribe()
+    }
+
     pub fn changes(&self) -> watch::Receiver<Option<Status>> {
         self.status.subscribe()
     }
 
-    /// Whether a turn runs, which ending the program would cut short.
+    /// Whether a turn or a review runs, which ending the program would cut short.
     pub fn is_busy(&self) -> bool {
-        self.status().is_some_and(|s| s.state != State::Ready)
+        self.check_idle().is_err()
+    }
+
+    fn check_idle(&self) -> Result<(), Refusal> {
+        if self.review_status().is_some() {
+            return refuse("turn-running", "A review is running. Stop it first, or wait.");
+        }
+        match self.status() {
+            Some(status) if status.state != State::Ready => {
+                refuse("turn-running", "The agent is still working. Stop it first, or wait.")
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The files with changes that are lost when the program ends.
@@ -282,16 +312,26 @@ impl Manager {
     fn view(&self, mut conversation: Conversation) -> ConversationView {
         // No page needs it.
         conversation.skills = Default::default();
-        let running = self.status().filter(|s| s.conversation == conversation.id);
+        let mut running = [self.status(), self.review_status()].into_iter().flatten();
+        let running = running.find(|s| s.conversation == conversation.id);
         ConversationView {
             state: running.map_or(State::Ended, |s| s.state),
             conversation,
         }
     }
 
+    /// The conversations of a project, without its reviews.
     pub fn list(&self, project: &Path) -> Vec<ConversationView> {
-        let list = self.store.list(project);
-        list.into_iter().map(|c| self.view(c)).collect()
+        self.those(project, |c| c.access != Access::Review)
+    }
+
+    pub fn reviews(&self, project: &Path) -> Vec<ConversationView> {
+        self.those(project, |c| c.access == Access::Review)
+    }
+
+    fn those(&self, project: &Path, wanted: impl Fn(&Conversation) -> bool) -> Vec<ConversationView> {
+        let list = self.store.list(project).into_iter().filter(wanted);
+        list.map(|c| self.view(c)).collect()
     }
 
     /// Makes a conversation. Its program starts with the first prompt.
@@ -302,13 +342,33 @@ impl Manager {
         access: Access,
         model: Option<String>,
     ) -> Result<ConversationView, Refusal> {
+        if access == Access::Review {
+            return refuse("start-failed", ONLY_REVIEWS);
+        }
+        let conversation = self.new_conversation(project, provider, access, model)?;
+        self.put(&conversation)?;
+        Ok(self.view(conversation))
+    }
+
+    fn put(&self, conversation: &Conversation) -> Result<(), Refusal> {
+        let kept = self.store.put(conversation);
+        kept.or_else(|e| refuse("start-failed", format!("The conversation could not be kept: {e}")))
+    }
+
+    fn new_conversation(
+        &self,
+        project: &Path,
+        provider: &str,
+        access: Access,
+        model: Option<String>,
+    ) -> Result<Conversation, Refusal> {
         self.provider(provider)?;
         let id = new_token().map_err(|e| Refusal {
             code: "start-failed",
             error: e.to_string(),
         })?;
         let time = now();
-        let conversation = Conversation {
+        Ok(Conversation {
             id: id[..32].to_owned(),
             provider: provider.to_owned(),
             native: None,
@@ -319,11 +379,8 @@ impl Manager {
             created: time,
             used: time,
             skills: Default::default(),
-        };
-        match self.store.put(&conversation) {
-            Ok(()) => Ok(self.view(conversation)),
-            Err(error) => refuse("start-failed", format!("The conversation could not be kept: {error}")),
-        }
+            reviewed: None,
+        })
     }
 
     fn provider(&self, id: &str) -> Result<Arc<dyn Provider>, Refusal> {
@@ -361,14 +418,14 @@ impl Manager {
     ) -> Result<(), Refusal> {
         let mut live = self.live.lock().await;
         let conversation = self.conversation(project, id)?;
-        let provider = self.provider(&conversation.provider)?;
+        if conversation.access == Access::Review {
+            return refuse("ended", ONLY_REVIEWS);
+        }
         let log = self.store.log(id);
         if log.has_prompt(&prompt.id) {
             return Ok(());
         }
-        if self.is_busy() {
-            return refuse("turn-running", "The agent is still working. Stop it first, or wait.");
-        }
+        self.check_idle()?;
         let missing = prompt.skills.missing(!log.has_prompts());
         if !missing.is_empty() && !prompt.anyway {
             return refuse("skills-missing", missing.join("\n"));
@@ -387,59 +444,132 @@ impl Manager {
         if let Some(other) = live.take() {
             other.end().await;
         }
-        let Some(hold) = self.store.hold(id) else {
+        let instructions = match prompt.skills.catalogue() {
+            Some(catalogue) => format!("{GUIDE}\n{catalogue}"),
+            None => GUIDE.to_owned(),
+        };
+        let notices = prompt.skills.found.notices.clone();
+        *live = Some(self.launch(conversation, None, instructions, prompt, notices, servers, past)?);
+        Ok(())
+    }
+
+    /// Has a new program review a copy of the design, once. The conversation of the user stays, but
+    /// takes no prompt meanwhile. `gaps` is what the copy lacks.
+    pub async fn review(
+        &self,
+        project: &Path,
+        provider: &str,
+        model: Option<String>,
+        (copy, gaps): (Snapshot, Vec<String>),
+        servers: Vec<Server>,
+        past: Arc<Past>,
+    ) -> Result<ConversationView, Refusal> {
+        // Held, so that no turn starts meanwhile.
+        let _live = self.live.lock().await;
+        let mut review = self.review.lock().await;
+        self.check_idle()?;
+        self.check_unsaved(false)?;
+        let mut conversation = self.new_conversation(project, provider, Access::Review, model)?;
+        conversation.title = "Review".to_owned();
+        conversation.reviewed = Some(copy.hash(DESIGN));
+        self.put(&conversation)?;
+        let prompt = Prompt {
+            id: conversation.id.clone(),
+            text: "Review the design in this folder.".to_owned(),
+            skills: Arc::default(),
+            anyway: true,
+        };
+        let notices = gaps
+            .iter()
+            .map(|gap| format!("Not in the copy that is reviewed: {gap}"));
+        let started = self.launch(
+            conversation.clone(),
+            Some(copy),
+            REVIEWER.to_owned(),
+            prompt,
+            notices.collect(),
+            servers.into_iter().map(only_reading).collect(),
+            past,
+        )?;
+        // One that ended by itself is still there.
+        if let Some(old) = review.replace(started) {
+            old.end().await;
+        }
+        Ok(self.view(conversation))
+    }
+
+    /// Starts a program with its first prompt. It works in `copy` if there is one.
+    #[allow(clippy::too_many_arguments)]
+    fn launch(
+        &self,
+        conversation: Conversation,
+        copy: Option<Snapshot>,
+        instructions: String,
+        prompt: Prompt,
+        notices: Vec<String>,
+        servers: Vec<Server>,
+        past: Arc<Past>,
+    ) -> Result<Live, Refusal> {
+        let provider = self.provider(&conversation.provider)?;
+        let id = conversation.id.clone();
+        let Some(hold) = self.store.hold(&id) else {
             return refuse("turn-running", "Another Tamra works on this conversation.");
         };
         let (orders, inbox) = mpsc::channel(16);
         // Not every program takes the long form that Windows gives for a real path.
-        let dir: PathBuf = shown(&conversation.dir).into();
+        let dir: PathBuf = shown(copy.as_ref().map_or(&conversation.dir, |c| c.dir())).into();
         let access = conversation.access;
+        let status = match access {
+            Access::Review => &self.review_status,
+            _ => &self.status,
+        };
         let mut work = Work {
             design: Design::new(dir.clone()),
             start: Start {
                 dir,
                 resume: conversation.native.clone(),
                 model: conversation.model.clone(),
-                access: conversation.access,
+                access,
                 servers,
-                instructions: match prompt.skills.catalogue() {
-                    Some(catalogue) => format!("{GUIDE}\n{catalogue}"),
-                    None => GUIDE.to_owned(),
-                },
+                instructions,
             },
             conversation,
             store: self.store.clone(),
-            log,
+            log: self.store.log(&id),
             uses: self.uses.clone(),
-            status: self.status.clone(),
+            status: status.clone(),
             problems: self.problems.clone(),
             turn: None,
             pending: vec![],
             past,
             keep: None,
+            copy,
+            said: String::new(),
             _hold: hold,
         };
         // Before the answer, so that the next request already finds the turn.
         let text = work.begin(&prompt, State::Starting);
-        for notice in &prompt.skills.found.notices {
-            work.log.add(Event::Notice { text: notice.clone() });
+        for text in notices {
+            work.log.add(Event::Notice { text });
         }
-        *live = Some(Live {
-            id: id.to_owned(),
+        Ok(Live {
+            id,
             access,
             orders,
             work: tokio::spawn(work.run(provider, text, inbox)),
-        });
-        Ok(())
+        })
     }
 
     pub async fn change(&self, project: &Path, id: &str, change: Change) -> Result<ConversationView, Refusal> {
         let mut live = self.live.lock().await;
-        self.conversation(project, id)?;
+        let is_review = self.conversation(project, id)?.access == Access::Review;
+        if is_review || change.access == Some(Access::Review) {
+            return refuse("ended", ONLY_REVIEWS);
+        }
         if let Some(running) = live.take_if(|l| l.id == id) {
             // A program that may only look was started without the tools to change something. It has
             // nothing to lose either.
-            let more = running.access == Access::Look && change.access.is_some_and(|a| a != Access::Look);
+            let more = !running.access.changes() && change.access.is_some_and(Access::changes);
             if !more {
                 let (reply, answer) = oneshot::channel();
                 let changed = running.ask(Order::Change(change.clone(), reply), answer).await;
@@ -482,7 +612,9 @@ impl Manager {
         order: Order,
         answer: oneshot::Receiver<Result<(), Refusal>>,
     ) -> Result<(), Refusal> {
-        match self.live.lock().await.as_ref().filter(|l| l.id == id) {
+        let is_review = self.review_status().is_some_and(|s| s.conversation == id);
+        let slot = if is_review { &self.review } else { &self.live };
+        match slot.lock().await.as_ref().filter(|l| l.id == id) {
             Some(live) => live.ask(order, answer).await,
             None => refuse("ended", "The agent does not run any more."),
         }
@@ -497,11 +629,28 @@ impl Manager {
         if let Some(running) = live.take_if(|l| l.id == id) {
             running.end().await;
         }
+        if let Some(running) = self.review.lock().await.take_if(|l| l.id == id) {
+            running.end().await;
+        }
         if self.store.hold(id).is_none() {
             return refuse("turn-running", "Another Tamra works on this conversation.");
         }
         let deleted = self.store.delete(id);
         deleted.or_else(|e| refuse("start-failed", format!("The conversation could not be deleted: {e}")))
+    }
+
+    /// Notes why a finding of a review is no problem, or with no reason that it may be one after all.
+    pub fn judge(&self, project: &Path, id: &str, finding: usize, reason: Option<String>) -> Result<(), Refusal> {
+        self.conversation(project, id)?;
+        let Some(_hold) = self.store.hold(id) else {
+            return refuse("turn-running", "The review is still running. Wait until it is done.");
+        };
+        let log = self.store.log(id);
+        if finding >= log.findings() {
+            return refuse("not-found", "The review has no such finding.");
+        }
+        log.add(Event::Judged { finding, reason });
+        Ok(())
     }
 
     /// Notes in the conversations that the user went back. Their agents read it with the next prompt.
@@ -517,9 +666,13 @@ impl Manager {
         }
     }
 
-    /// Ends the program, if one runs. Afterwards nothing works on the project.
+    /// Ends the programs that run. Afterwards nothing works on the project.
     pub async fn end(&self) {
-        if let Some(live) = self.live.lock().await.take() {
+        let mut live = self.live.lock().await;
+        if let Some(review) = self.review.lock().await.take() {
+            review.end().await;
+        }
+        if let Some(live) = live.take() {
             live.end().await;
         }
     }
@@ -572,6 +725,10 @@ struct Work {
     past: Arc<Past>,
     /// Keeps Tamra from ending while something is not saved.
     keep: Option<Use>,
+    /// The files that a review works on. They go when its program is gone.
+    copy: Option<Snapshot>,
+    /// What the reviewer said, with its findings somewhere in it.
+    said: String,
     /// Keeps other Tamras away.
     _hold: Hold,
 }
@@ -711,6 +868,11 @@ impl Work {
         let stopping = self.turn.take().is_some_and(|t| t.stop_by.is_some());
         // Some programs call a turn that was stopped a failed one.
         let result = if stopping { Finish::Interrupted } else { result };
+        // The user knows why, and what the program says about it is for its makers.
+        let reason = reason.filter(|_| result != Finish::Interrupted);
+        if result == Finish::Done {
+            self.note_findings().await;
+        }
         let mut problems = self.problems.lock().unwrap();
         match (result, &reason) {
             (Finish::Done, _) => drop(problems.remove(&self.conversation.provider)),
@@ -782,6 +944,25 @@ impl Work {
         }
     }
 
+    /// Reads what a review found, and leaves out what is not in the design.
+    async fn note_findings(&mut self) {
+        let Some(copy) = &self.copy else { return };
+        let mut found = match findings::read(&self.said) {
+            Ok(found) => found,
+            Err(why) => {
+                let text = format!("Tamra could not read a list of findings in the answer: {why}");
+                return self.log.add(Event::Notice { text });
+            }
+        };
+        match self.past.names(copy.dir()).await {
+            Ok(names) => names.check(&mut found),
+            Err(why) => self.log.add(Event::Notice {
+                text: format!("Tamra could not check that what the findings name is in the design: {why}"),
+            }),
+        }
+        self.log.add(Event::Findings(found));
+    }
+
     fn keep(&self) {
         if let Err(error) = self.store.put(&self.conversation) {
             tracing::warn!(%error, "could not keep what a conversation is about");
@@ -828,7 +1009,7 @@ impl Work {
             Event::Ended { reason } => return Next::End(reason),
             // The manager's own.
             Event::Prompt { .. } | Event::Skills(_) | Event::ApprovalSettled { .. } => {}
-            Event::Changed { .. } | Event::WentBack { .. } => {}
+            Event::Changed { .. } | Event::WentBack { .. } | Event::Findings(_) | Event::Judged { .. } => {}
             Event::Started { ref native, .. } => {
                 if self.conversation.native.as_ref() != Some(native) {
                     self.conversation.native = Some(native.clone());
@@ -847,6 +1028,9 @@ impl Work {
                             break;
                         }
                     }
+                }
+                if self.copy.is_some() && self.said.len() < LONGEST_REVIEW {
+                    self.said.push_str(&text);
                 }
                 self.log.add(Event::Text { message, text });
                 if let Some(next) = other {
@@ -877,6 +1061,9 @@ impl Work {
             Event::TurnFinished { result, reason } => {
                 if self.turn.is_some() {
                     self.finish(result, reason).await;
+                    if self.conversation.access == Access::Review {
+                        return Next::End(None);
+                    }
                     self.show();
                 }
             }
@@ -884,7 +1071,7 @@ impl Work {
                 self.hand_over_again();
                 self.log.add(event);
             }
-            Event::Usage(_) | Event::Notice { .. } => self.log.add(event),
+            Event::Usage(_) | Event::Limits(_) | Event::Notice { .. } => self.log.add(event),
         }
         Next::On
     }
@@ -892,7 +1079,7 @@ impl Work {
     async fn wanted(&mut self, request: String, tool: Tool, commands: &mpsc::Sender<Command>) -> Next {
         let stopping = self.turn.as_ref().is_none_or(|t| t.stop_by.is_some());
         let access = self.conversation.access;
-        let changes = !stopping && access != Access::Look && !is_harmless(&self.design, &tool);
+        let changes = !stopping && access.changes() && !is_harmless(&self.design, &tool);
         if changes {
             self.keep_before().await;
         }
@@ -989,7 +1176,7 @@ impl Work {
         commands: &mpsc::Sender<Command>,
         reply: Option<Reply>,
     ) -> Next {
-        if answer == Answer::Allow {
+        if answer == Answer::Allow && self.conversation.access.changes() {
             // Again, because the user may have changed something while the question waited.
             self.keep_before().await;
             self.may_change(true);
@@ -1019,6 +1206,22 @@ impl Work {
         let answer = Answer::Deny("The user did not answer in time.".to_owned());
         self.answered(request, answer, By::Timeout, commands, None).await
     }
+}
+
+const ONLY_REVIEWS: &str = "A review is started by itself, and ends with its answer.";
+
+/// The server without its tools that change something, and without a word to the pages.
+fn only_reading(server: Server) -> Server {
+    let at = match server.at {
+        At::Program { path, reading, .. } => At::Program {
+            path,
+            args: reading,
+            reading,
+            env: &[],
+        },
+        at => at,
+    };
+    Server { at, ..server }
 }
 
 /// The agent remembers a design that is not there any more, so it is told before what the user says.
@@ -1359,6 +1562,7 @@ mod tests {
             choice,
             stage,
             attached: vec![],
+            rules: None,
         })
     }
 
@@ -1644,6 +1848,48 @@ mod tests {
         assert_eq!(stage.manager.status(), None);
         stage.manager.delete(stage.dir.path(), &stage.id, false).await.unwrap();
         assert_eq!(stage.prompt("q").await.unwrap_err().code, "not-found");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_review_runs_beside_a_conversation_at_rest() {
+        let mut stage = Stage::new();
+        std::fs::write(stage.dir.path().join("mixer.kicad_sch"), "(kicad_sch)").unwrap();
+        let review = |stage: &Stage| {
+            let (past, project) = (stage.past.clone(), stage.dir.path().to_owned());
+            async move { (past.copy().await.unwrap(), past, project) }
+        };
+        stage.prompt("p").await.unwrap();
+        let (_, mut told, tell) = stage.opened.recv().await.unwrap();
+        let (copy, past, project) = review(&stage).await;
+        let start = stage.manager.review(&project, "puppet", None, copy, vec![], past);
+        assert_eq!(start.await.err().unwrap().code, "turn-running");
+        tell.send(done()).await.unwrap();
+        stage.until(Some(State::Ready)).await;
+
+        let (copy, past, project) = review(&stage).await;
+        let folder = copy.0.dir().to_owned();
+        let start = stage.manager.review(&project, "puppet", None, copy, vec![], past);
+        let id = start.await.ok().unwrap().conversation.id;
+        let (_, mut asked, answers) = stage.opened.recv().await.unwrap();
+        assert!(matches!(asked.recv().await, Some(Command::Prompt(text)) if text.starts_with("Review")));
+        assert!(stage.manager.is_busy() && folder.join("mixer.kicad_sch").is_file());
+        assert_eq!(stage.prompt("q").await.unwrap_err().code, "turn-running");
+        assert_eq!(
+            stage.manager.status().unwrap().state,
+            State::Ready,
+            "the other program stays"
+        );
+
+        answers.send(done()).await.unwrap();
+        // The program ends with its only turn.
+        while asked.recv().await.is_some() {}
+        drop(answers);
+        let mut changes = stage.manager.review_changes();
+        changes.wait_for(Option::is_none).await.unwrap();
+        stage.manager.delete(&project, &id, false).await.unwrap();
+        assert!(!folder.exists());
+        stage.prompt("q").await.unwrap();
+        assert!(matches!(told.recv().await, Some(Command::Prompt(_))));
     }
 
     #[test]

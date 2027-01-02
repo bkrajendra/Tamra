@@ -51,7 +51,7 @@ interface Means {
   fullScreen: () => void;
   theme: Appearance['theme'];
   /** For each document, whether its check can be run now. */
-  checks: { schematic: boolean; board: boolean; run: (document: 'schematic' | 'board') => void; show: () => void };
+  checks: { schematic: boolean; board: boolean; run: (document: 'schematic' | 'board') => void; show: () => void; review: (() => void) | null };
   findPart: () => void;
   clear: (() => void) | null;
   onHelp: () => void;
@@ -106,6 +106,7 @@ export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
         '-',
         { label: 'Run electrical rules check (ERC)', disabled: !m.checks.schematic, run: () => m.checks.run('schematic') },
         { label: 'Run design rules check (DRC)', disabled: !m.checks.board, run: () => m.checks.run('board') },
+        { label: 'Review by a second assistant…', disabled: !m.checks.review, run: () => m.checks.review?.() },
         { label: 'Show findings', run: m.checks.show },
       ],
     },

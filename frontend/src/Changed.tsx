@@ -80,7 +80,7 @@ export function Changed({ item, past, busy, onBack }: Props) {
           Show
         </button>
       )}
-      {shown && <Compare entry={item.entry} onClose={() => setShown(false)} />}
+      {shown && <Compare of={`agent/history/${item.entry}`} onClose={() => setShown(false)} />}
       {own?.active && (
         <button
           type="button"

@@ -223,7 +223,7 @@ The first profiles are JLCPCB with 2 and 4 layers, from its [capabilities page](
 
 ### 7.2 Into the design
 
-The user picks the fab in "New project" or "Project settings". At the start of the Board stage the assistant turns the profile into a `pcb_rules_plan`, which the user approves like any other change. From then on KiCad's own DRC checks the limits.
+The user picks the fab in "New project" or "Project settings". In the Board stage Tamra hands the assistant the arguments of a `pcb_rules_plan`, which the user approves like any other change. From then on KiCad's own DRC checks the limits.
 
 The Board stage says whose limits DRC used: those of the fab, with the date they were checked, or the project's own. If the rules in the project are looser than the profile, it says which, and does not turn green until they are changed. It also names the limits that DRC cannot check, and those that the fab's page leaves open as not confirmed.
 
@@ -265,6 +265,16 @@ ERC, DRC and `design_readiness` find broken rules. They cannot tell that pin 7 i
 - **Read only.** It gets the tools that read, and asks the user before it opens a web page. That is a new access level, "Review": "Look" with one addition.
 - **One at a time**, and only while no turn runs. The chat can go on when the review has ended or was stopped.
 - **With another provider or model if there is one.** Two models seldom make the same mistake. The user picks, and sees before the start that it uses their allowance.
+
+Trial 0.5 tried the copy with a KiCad demo (one schematic with a sub-sheet, one board). One server of the tools had the original open, and a second one with `--tools review` worked in the copy:
+
+- ERC, DRC with parity, both reviews and `design_readiness` gave the same answers in the copy as in the original, apart from paths and ids.
+- No file of the original changed, and the first server still answered afterwards. KiCad left only its lock file, in the copy.
+- 45 tools instead of 100 were offered. Applying a plan or keeping a verdict was refused.
+- The second server started two more KiCad processes of about 235 and 140 MB. Tamra ends them with the review.
+- **The tools do not keep the reviewer in its folder.** `session_open` and `pcb_open` also opened the original, and `session_open` accepted `create`, though it left no file. So Tamra's policy allows both only for paths inside the copy, and never with `create`.
+
+Not tried: a design open with unsaved changes, a large board, macOS and Windows.
 
 ### 8.3 What comes out
 

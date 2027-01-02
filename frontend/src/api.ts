@@ -77,6 +77,8 @@ export interface Host {
   update: NewVersion;
   /** The conversation whose agent runs. */
   agent: AgentStatus | null;
+  /** The review that runs beside it. */
+  review: AgentStatus | null;
   /** `id` is another one each time a project is opened. */
   open: { id: number; path: string; project: Project; flow: Flow } | null;
 }
@@ -92,6 +94,8 @@ export interface Stage {
   id: Paper | 'schematic' | 'board' | 'review' | 'files';
   state: 'open' | 'waiting' | 'running' | 'bad' | 'outdated' | 'done';
   why: string;
+  /** Whether the project says how to test the first board. Only for files that belong to the design. */
+  sheet?: boolean;
   /** The fab of the board, and whether DRC goes by its limits. */
   fab?: {
     name: string;
