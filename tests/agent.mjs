@@ -452,10 +452,10 @@ try {
         assert.ok(Date.now() - started < 20_000, `the sheet did not become ${known}`);
       }
     };
-    await sheet(false);
+    await sheet('missing');
     mkdirSync(join(project, 'docs'));
     writeFileSync(join(project, 'docs/bring-up.md'), '# First board');
-    await sheet(true);
+    await sheet('there');
     rmSync(join(project, 'docs'), { recursive: true });
     assert.equal((await send('First five')).status, 201);
     const [order] = (await app.ask('GET', 'orders')).body;

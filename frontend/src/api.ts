@@ -95,7 +95,7 @@ export interface Stage {
   state: 'open' | 'waiting' | 'running' | 'bad' | 'outdated' | 'done';
   why: string;
   /** Whether the project says how to test the first board. Only for files that belong to the design. */
-  sheet?: boolean;
+  sheet?: 'missing' | 'older' | 'there';
   /** The fab of the board, and whether DRC goes by its limits. */
   fab?: {
     name: string;

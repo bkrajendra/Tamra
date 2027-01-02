@@ -42,6 +42,8 @@ Write the steps in this order, each with what to do, what to expect with a toler
 7. **Each interface by itself:** one test with a clear pass or fail, such as the address that a sensor answers to.
 8. **Under load:** the largest current, for how long, and which parts to check for heat.
 
+If the sheet is there already and the design changed since, go through all its values when you make the files again, and correct them. An old voltage or current limit can destroy a new board. Write at its top on which day it was compared with the design, also if nothing had to change.
+
 Leave room for the measured value in each table. Warn first of anything on the board that can hurt: mains, lithium cells, charged capacitors, heaters, motors.
 
 Say that a qualified engineer has to review the design before it is ordered. Never order anything or upload the files.
