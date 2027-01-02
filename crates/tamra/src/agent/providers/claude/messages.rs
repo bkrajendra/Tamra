@@ -173,10 +173,10 @@ impl Reader {
         events.collect()
     }
 
-    /// Claude Code tells one limit at a time, and only for a plan. It repeats itself.
+    /// Claude Code tells the limits of a plan, and repeats itself. One of them is what the message is
+    /// about. Newer versions have how much is used beside it, for each window.
     fn limit(&mut self, info: &Value) -> Option<Event> {
-        let name = match text(info, "rateLimitType") {
-            "" => return None,
+        let named = |kind: &str| match kind {
             "five_hour" => "5-hour limit".to_owned(),
             "seven_day" | "seven_day_overage_included" => "Weekly limit".to_owned(),
             "seven_day_opus" => "Weekly limit for Opus".to_owned(),
@@ -184,15 +184,27 @@ impl Reader {
             "overage" => "Extra usage".to_owned(),
             other => format!("Limit {}", other.replace('_', " ")),
         };
-        let limit = Limit {
-            used: info["utilization"].as_f64().map(|part| percent(part * 100.0)),
-            resets_at: info["resetsAt"].as_u64(),
+        let read = |kind: &str, window: &Value| Limit {
+            used: window["utilization"].as_f64().map(|part| percent(part * 100.0)),
+            resets_at: window["resetsAt"].as_u64(),
             // With extra usage, answers go on after the plan's own limit.
-            reached: info["status"] == "rejected" && info["isUsingOverage"] != true,
-            name,
+            reached: window["status"] == "rejected" && info["isUsingOverage"] != true,
+            name: named(kind),
         };
-        let known = self.limits.insert(limit.name.clone(), limit.clone());
-        (known.as_ref() != Some(&limit)).then(|| Event::Limits(vec![limit]))
+        let windows = info["unifiedWindows"].as_object().into_iter().flatten();
+        let mut told: Vec<Limit> = windows.map(|(kind, window)| read(kind, window)).collect();
+        let kind = text(info, "rateLimitType");
+        if !kind.is_empty() {
+            let mut main = read(kind, info);
+            if let Some(at) = told.iter().position(|l| l.name == main.name) {
+                let window = told.remove(at);
+                main.used = main.used.or(window.used);
+                main.resets_at = main.resets_at.or(window.resets_at);
+            }
+            told.insert(0, main);
+        }
+        told.retain(|limit| self.limits.insert(limit.name.clone(), limit.clone()).as_ref() != Some(limit));
+        (!told.is_empty()).then_some(Event::Limits(told))
     }
 
     fn usage(&mut self, message: &Value) -> Option<Event> {
@@ -652,6 +664,33 @@ mod tests {
             limit(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#),
             None
         );
+    }
+
+    /// As Claude Code 2.1.358 told it.
+    #[test]
+    fn reads_how_much_of_each_window_is_used() {
+        let told = |five_hour: f64| {
+            format!(
+                r#"{{"type":"rate_limit_event","rate_limit_info":{{"status":"allowed","resetsAt":1798884000,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"out_of_credits","isUsingOverage":false,"unifiedWindows":{{"five_hour":{{"utilization":{five_hour},"resetsAt":1798884000,"status":"allowed"}},"seven_day":{{"utilization":0.07,"resetsAt":1799470800,"status":"allowed"}}}},"usageScopes":{{"others":{{}}}}}}}}"#
+            )
+        };
+        let mut reader = Reader::default();
+        let mut limits = |line: &str| match &read(&mut reader, line)[..] {
+            [] => vec![],
+            [Out::Event(Event::Limits(limits))] => limits.clone(),
+            _ => panic!(),
+        };
+        let limit = |name: &str, used, resets_at| Limit {
+            name: name.into(),
+            used: Some(used),
+            resets_at: Some(resets_at),
+            reached: false,
+        };
+        let weekly = limit("Weekly limit", 7, 1_799_470_800);
+        let first = [limit("5-hour limit", 56, 1_798_884_000), weekly];
+        assert_eq!(limits(&told(0.56)), first);
+        assert_eq!(limits(&told(0.56)), []);
+        assert_eq!(limits(&told(0.59)), [limit("5-hour limit", 59, 1_798_884_000)]);
     }
 
     #[test]
