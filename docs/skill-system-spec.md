@@ -163,7 +163,7 @@ The data has a file of its own because `metadata` in the open format is a flat m
 | One other file | 256 KB |
 | Package | 2 MB, 64 files, 3 levels of folders |
 | Active skills | 100 |
-| Suggested for one turn | 4 skills, 48 KB of `SKILL.md` together |
+| Suggested for one turn | 6 skills, 48 KB of `SKILL.md` together |
 
 - Text is UTF-8. Of other files only PNG, JPEG and SVG are kept, as examples.
 - Links, absolute paths, `..`, device files and names that differ only in case make a package invalid.

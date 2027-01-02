@@ -52,6 +52,7 @@ Rajendra asked on 31 December 2026 that critical decisions are taken during the 
 | 47 | 31 Dec 2026 | The BOM names every part (`R1,R2,R3`) and no longer ranges (`R1-R3`) | The check needs each part, and a range can hide a missing one | `--ref-range-delimiter` in `export.rs` |
 | 48 | 31 Dec 2026 | 3.1, 3.2 and 3.6 are one pull request in thingsvu-tools, against the rule of one for each task | They share the hashes, the handling of calls and the copies that ERC and DRC run on | Nothing to turn back |
 | 50 | 1 Jan 2027 | Claude Code loads tool descriptions when it needs them, instead of shorter descriptions in `kicad-ai-mcp` | Trial 0.2: the first turn falls from 99,000 to 16,000 tokens with one more allowed tool. Shorter texts would save less and could make the tools harder to use | Take `ToolSearch` off the list in `providers/claude/mod.rs` |
+| 60 | 2 Jan 2027 | At most 6 skills are suggested for a message instead of 4. The limit of 48 KB stays | With the topic skills, a message about a 12 V input and USB-C in the Schematic stage got neither `power-supply` nor `usb-connector`, because others came first by name | Set `MOST` in `skills/resolver.rs` back to 4 |
 
 ## Open faults in kicad-ai-mcp
 
