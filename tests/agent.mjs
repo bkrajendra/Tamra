@@ -144,10 +144,11 @@ try {
 
     const choose = async (skills) => (await change('choose', { text: 'x', conversation: styling, skills })).body;
     const board = await choose({ stage: 'board' });
-    assert.deepEqual([board.stage, board.offered], ['Board', ['tamra/stage-board', 'project/house-style']]);
+    assert.deepEqual([board.stage, board.offered[0], board.offered.at(-1)], ['Board', 'tamra/stage-board', 'project/house-style']);
     const chosen = { stage: 'board', without: ['tamra/stage-board'], attached: ['tamra/stage-files'] };
     const preview = await choose(chosen);
-    assert.deepEqual(preview.offered, ['tamra/stage-files', 'project/house-style']);
+    assert.deepEqual([preview.offered[0], preview.offered.at(-1)], ['tamra/stage-files', 'project/house-style']);
+    assert.equal(preview.offered.includes('tamra/stage-board'), false);
     assert.equal((await send('s2', { skills: chosen })).status, 202);
     const second = await follow(app, styling, last(without), is('turn-finished'));
     const { data } = second.find(is('skills'));

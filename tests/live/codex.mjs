@@ -196,6 +196,7 @@ requires_openai_auth = true
         ['exec', `await tools.exec_command({ cmd: "echo x > '${written}'" })`],
         ['exec', 'await tools.mcp__tamra_kicad_ai_mcp__sch_apply_plan({})'],
         ['mcp__tamra-kicad-ai-mcp__sch_apply_plan', {}],
+        ['mcp__tamra-datasheets__datasheet_get', { url: 'https://example.com/a.pdf', name: 'a' }],
         ['exec_command', { cmd: 'cat /etc/hosts' }],
         // Codex says of all these that they look in the project.
         ['exec_command', { cmd: 'ls /' }],
@@ -231,6 +232,7 @@ requires_openai_auth = true
         ['exec_command', { cmd: 'cat docs/notes.md' }, true],
         ['exec_command', { cmd: 'ls docs' }, true],
         ['mcp__tamra-kicad-ai-mcp__sch_list_symbols', {}, true],
+        ['mcp__tamra-datasheets__datasheet_list', {}, true],
         ['apply_patch', patch(sheet), false],
       ]) {
         const seen = await turn(use(tool, input));

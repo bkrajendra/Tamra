@@ -6,6 +6,7 @@ mod agent;
 mod app;
 mod bridge;
 mod checks;
+mod datasheets;
 mod fabs;
 mod fetch;
 mod flow;
@@ -60,6 +61,9 @@ enum Command {
         #[arg(long)]
         resume: bool,
     },
+    /// The tools with which an assistant reads the datasheets of a project
+    #[command(hide = true)]
+    Datasheets { project: PathBuf },
     /// The program of the provider for tests
     #[cfg(debug_assertions)]
     #[command(hide = true)]
@@ -98,6 +102,7 @@ fn main() -> ExitCode {
         Some(Command::Serve(options)) => run(options, Way::Terminal { browser: false }, None),
         Some(Command::Quit) => app::quit().map_err(Into::into),
         Some(Command::Background { resume }) => background(resume),
+        Some(Command::Datasheets { project }) => datasheets::serve(&project).map_err(Into::into),
         #[cfg(debug_assertions)]
         Some(Command::FakeAgent { resume, model, sleep }) => {
             agent::fake_program(resume, model, sleep);

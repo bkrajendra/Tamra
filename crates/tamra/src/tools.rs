@@ -204,11 +204,11 @@ impl Tools {
                 name: KICAD,
                 at: At::Program {
                     path: path.into(),
-                    args: &[],
+                    args: vec![],
                     // A smaller set, so a reviewer has less to read and nothing to try in vain.
                     reading: match has_groups {
-                        true => &["--tools", "review"],
-                        false => &["--read-only"],
+                        true => vec!["--tools".into(), "review".into()],
+                        false => vec!["--read-only".into()],
                     },
                     // Its changes are to be seen here, whatever the user chose for other assistants.
                     env: &[("THINGSVU_VIEWER", "on")],

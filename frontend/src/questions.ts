@@ -28,7 +28,7 @@ export function nameOf(tool: Tool): string {
   }
 }
 
-/** The tools of kicad-ai-mcp that ask, as they are called in the conversation. */
+/** The tools of kicad-ai-mcp that ask, and those for datasheets, as they are called in the conversation. */
 const NAMES: Record<string, string> = {
   sch_save: 'Save the schematic',
   pcb_save: 'Save the board',
@@ -43,6 +43,9 @@ const NAMES: Record<string, string> = {
   bom_export: 'Export the bill of materials',
   sch_export_netlist: 'Export the netlist',
   pcb_export: 'Export the board',
+  datasheet_list: 'Look for datasheets',
+  datasheet_read: 'Read a datasheet',
+  datasheet_get: 'Get a datasheet',
 };
 
 export interface Question {
@@ -106,6 +109,11 @@ export function questionOf(tool: Tool): Question {
       return once('Do you want to accept this finding?', 'The review does not hold it against the design any more.');
     case 'pcb_fab_package':
       return once('Do you want to make the manufacturing files?', 'Gerbers, drill files, parts list and placement are written to the folder fab of the project.');
+    case 'datasheet_get':
+      return once(
+        'Do you want to get this datasheet?',
+        `${inputOf(tool, 'url') ?? 'The file'} is downloaded to the folder docs/datasheets of the project. If you publish the project, check first that the maker allows you to pass it on.`,
+      );
     case 'session_open':
     case 'pcb_open':
       if (isSet(tool, 'create')) return once('Do you want to create a new design file?', `The assistant wants to create ${fileName(inputOf(tool, 'schematic_path') ?? inputOf(tool, 'pcb_path') ?? 'a file')}.`);

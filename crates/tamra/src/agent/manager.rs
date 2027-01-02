@@ -25,6 +25,7 @@ use super::{
     providers, terminal, Access, Answer, At, By, Command, Detected, Event, Finish, Info, Kind, Model, Provider, Server,
     Session, Start, Tool, GUIDE, REVIEWER,
 };
+use crate::datasheets;
 use crate::folders::{home, shown};
 use crate::server::new_token;
 use crate::skills::offer::{Offer, Told};
@@ -507,7 +508,7 @@ impl Manager {
         instructions: String,
         prompt: Prompt,
         notices: Vec<String>,
-        servers: Vec<Server>,
+        mut servers: Vec<Server>,
         past: Arc<Past>,
     ) -> Result<Live, Refusal> {
         let provider = self.provider(&conversation.provider)?;
@@ -519,6 +520,8 @@ impl Manager {
         // Not every program takes the long form that Windows gives for a real path.
         let dir: PathBuf = shown(copy.as_ref().map_or(&conversation.dir, |c| c.dir())).into();
         let access = conversation.access;
+        // Also for a review: a datasheet that the user agreed to stays when the copy is gone.
+        servers.extend(datasheets::server(Path::new(&shown(&conversation.dir))));
         let status = match access {
             Access::Review => &self.review_status,
             _ => &self.status,
@@ -1215,7 +1218,7 @@ fn only_reading(server: Server) -> Server {
     let at = match server.at {
         At::Program { path, reading, .. } => At::Program {
             path,
-            args: reading,
+            args: reading.clone(),
             reading,
             env: &[],
         },
