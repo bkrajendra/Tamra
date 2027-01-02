@@ -12,7 +12,7 @@ use super::Id;
 use crate::flow;
 
 /// How much is suggested for one turn: skills, and bytes of their `SKILL.md` together.
-const MOST: usize = 4;
+const MOST: usize = 6;
 const MOST_BYTES: usize = 48 * 1024;
 
 pub struct Input<'a> {
@@ -414,8 +414,10 @@ pub mod tests {
             worded("user/a", &[], &["buck"]),
             worded("user/b", &[flow::Id::Board], &["buck"]),
             active("user/c", Hints::default()),
-            needing("user/d", &["user/a0"]),
+            needing("user/d", &["user/a0", "user/a1", "user/a2"]),
             active("user/a0", Hints::default()),
+            active("user/a1", Hints::default()),
+            active("user/a2", Hints::default()),
             active("user/unasked", Hints::default()),
         ]);
         found.wishes.wants.insert(id("user/c"));
@@ -439,11 +441,13 @@ pub mod tests {
             "user/c: for the Board stage",
             "user/b: your message says ‘buck’",
             "user/a: your message says ‘buck’",
+            "user/a0: needed by d",
+            "user/a1: needed by d",
         ];
         assert_eq!(offered(&choice), expected);
         assert_eq!(
             left_out(&choice),
-            ["user/a0: left out, because there are enough others"]
+            ["user/a2: left out, because there are enough others"]
         );
         assert_eq!(choice.ask, []);
 
@@ -457,7 +461,15 @@ pub mod tests {
                 ..input
             },
         );
-        assert_eq!(offered(&quiet), ["user/d: you chose it", "user/a0: needed by d"]);
+        assert_eq!(
+            offered(&quiet),
+            [
+                "user/d: you chose it",
+                "user/a0: needed by d",
+                "user/a1: needed by d",
+                "user/a2: needed by d"
+            ]
+        );
         let wanted = choose(&found, &NOTHING);
         assert_eq!(offered(&wanted), ["user/c: the project asks for it"]);
     }
@@ -685,12 +697,12 @@ pub mod tests {
             skill.package.as_mut().unwrap().size = kb * 1024;
             skill
         };
-        let names = ["user/a", "user/b", "user/c", "user/d", "user/e"];
+        let names = ["user/a", "user/b", "user/c", "user/d", "user/e", "user/f", "user/g"];
         for (sizes, count) in [
-            ([1, 1, 1, 1, 1], 4),
-            ([20, 20, 8, 1, 1], 3),
+            ([1, 1, 1, 1, 1, 1, 1], 6),
+            ([20, 20, 8, 1, 1, 1, 1], 3),
             // The small one after it does not slip in, so that the order holds.
-            ([20, 20, 9, 1, 1], 2),
+            ([20, 20, 9, 1, 1, 1, 1], 2),
         ] {
             let skills = names.iter().zip(sizes).map(|(name, kb)| sized(name, kb)).collect();
             let choice = choose(
