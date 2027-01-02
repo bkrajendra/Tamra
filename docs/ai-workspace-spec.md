@@ -37,7 +37,7 @@ It all lives in one Rust module, `agent`, inside `crates/tamra`. There is no Nod
 
 - Calling a model directly, or storing API keys. Section 6.4 keeps room for both.
 - Enclosures and firmware. "Product" means a checked schematic and board with manufacturing files.
-- Several agents working on one project at once.
+- Several agents that change one project at once. Since 0.3.0 one reviewer, which only reads, may work on a copy while no turn runs (section 10.2).
 - A mode without approvals for shell commands, or with unrestricted access.
 - Remote use. Tamra stays on the user's own machine.
 - A general code editor or terminal.
@@ -217,6 +217,12 @@ If the state cannot be read, the card says "unknown" and lets the user try. The 
 
 Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) other developers to offer Claude.ai login in their applications or to route requests through plan credentials for their users. It does let a user sign in to the unmodified Claude Code. Tamra therefore only starts that program. The terms do not mention a button that opens the program's own sign-in, so calling it allowed is our reading. If Anthropic objects, the button becomes a line of text with the command.
 
+The same page has conditions for products that run Claude Code: agree to Anthropic's Commercial Terms, leave the program as published, restrict none of its ways to sign in, and do not pay for, resell or stand between the user and their use. Tamra does the technical part. Whether the terms have to be accepted formally for a free program that starts the user's own installation is not settled.
+
+OpenAI [describes](https://developers.openai.com/siwc/token-sharing-open-source) the use of a ChatGPT plan for open-source and locally hosted apps, and has a form for paid or remotely hosted ones. Tamra does not use that sign-in. It starts the user's own Codex.
+
+Both pages were read again on 2 January 2027.
+
 Check the terms of each provider again before every release. Tamra names a provider in plain text and does not use its logo without permission.
 
 ### 6.4 API keys later
@@ -355,7 +361,8 @@ The Files stage goes by the hashes that `kicad-ai-mcp` 0.26.0 writes into `<name
 - "Edit" still asks about a plan that Tamra did not see and a document outside the project.
 - A turn that ran nothing but reading, or changed no file of the design, leaves nothing behind.
 - A tool that Tamra does not know asks, and "Look" denies it.
-- **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--tools review`, or before 0.26.0 with `--read-only`.
+- Tamra starts a server of its own, `datasheets`, for each conversation. Listing and reading the PDFs of the project runs without a question. `datasheet_get` asks also in "Edit". It takes only `https` addresses on the open web, checks each redirect, and stops at 60 MB. See [improvements.md](improvements.md), section 9.
+- **A review** has a level of its own, which no conversation can choose. It is "Look" in a private copy of the saved design, and asks before it opens a web page or downloads a datasheet. A datasheet is the one thing it can add to the project, since the copy is deleted. The project itself is refused to it like any other folder. `kicad-ai-mcp` is started with `--tools review`, or before 0.26.0 with `--read-only`.
 - A review runs beside the conversation at rest, whose program keeps what it has open. One runs at a time, no turn starts meanwhile, and none starts during a turn or while something is not saved. It has one turn. Then its program ends and the copy is deleted.
 - The reviewer writes its findings as JSON into its answer, in a block `findings`. Tamra compares the parts, pins and nets they name with the copy, and leaves out a finding if none of its places is there. It says which ones.
 - Tool classes come from the server's MCP hints. Until `kicad-ai-mcp` sends them, Tamra keeps a list.

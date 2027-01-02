@@ -93,7 +93,7 @@ You choose how much the assistant may do in the menu below the message field:
 | Setting | What the assistant may do |
 | --- | --- |
 | Ask before changes | Read, check and plan freely. It waits for you before every change. This is the default |
-| Edit the design | Make a checkpoint of the project, then change and save the design without asking. It still asks before running commands, writing other files, or going back to a checkpoint |
+| Edit the design | Change and save the design without asking. It still asks before running commands, writing other files, or going back to a checkpoint |
 | Only look | Read, check and answer. It cannot change anything |
 
 You can change this in the middle of a conversation. A new conversation always starts with "Ask before changes".
@@ -105,6 +105,14 @@ If the chat is closed when the assistant needs you, its button says "Waiting for
 A change you allow appears in the drawing at once. If the button says "Apply, save and run ERC" (or DRC), it is also saved and checked. Otherwise it may not be in the file yet. The chat then says "Not saved yet" and has a "Save" button. Tamra warns you before you quit or switch projects with unsaved changes, because they would be lost.
 
 Avoid editing the same file in KiCad while the assistant is working on it.
+
+### See what changed, and undo it
+
+After a turn that changed the design, a line in the chat says so. "Show" lists the parts, nets and board items that are different, and draws the sheets and the board before and after. Drag the slider to compare the two.
+
+"Undo" puts the design back to what it was before that turn, and "Redo" brings the change back. On an older turn the button says "Go back to before this", and the turns after it go back too. Tamra asks first, also if you changed the files yourself in the meantime. Close the files in KiCad before you undo.
+
+Undo covers the design, its project settings, and the brief, parts list and similar papers. Datasheets and manufacturing files stay. Tamra keeps the last 50 changes of a project on your computer, outside the project, and lets the oldest go earlier if they get large. Settings has a button to clear them. This does not replace Git or a backup.
 
 ### Point at something
 
@@ -118,6 +126,8 @@ Proposed connections appear as a diagram with a table of pins below it. Click th
 
 "Usage" counts the model calls, tokens and tool calls of the conversation. The price shown is what the tokens would cost with an API key, so it is not your bill if you use a plan. Codex reports no price.
 
+With a plan, it also shows how much of its limits you have used and when they start again, as far as the provider says so.
+
 You can hide the chat altogether in Settings.
 
 ### Get a second opinion
@@ -126,7 +136,7 @@ ERC and DRC find broken rules. They can't tell that a chip's enable pin is activ
 
 1. Save the design, then press "Start" in "Review" under "Checks". The Review stage and the Inspect menu have the same.
 2. Choose the assistant and model. Another one than the one that made the design is better. The review uses your plan with that provider, and the chat waits until it is done or stopped.
-3. It reads a private copy and can't change your project. It asks you before it opens a web page. With Codex it can't look at the web at all.
+3. It reads a private copy and can't change your design. It asks you before it opens a web page or downloads a datasheet. With Codex it can't open web pages, but it can still ask for a datasheet.
 
 Each finding says how serious it is, what it is about and where the reviewer has it from. One without a source is marked "suspected". Pick a finding to go to the place. "Fix this" puts it into the chat, where you can add to it before you send it. "Not a problem" asks why, and keeps your reason with that review.
 
@@ -148,6 +158,14 @@ description: How we draw our schematics. Use when a sheet is drawn or changed.
 The folder has the same name as the skill. A project can bring skills too, in `.tamra/skills`. They stay off until you have read and allowed them in Settings, and again when their text changes, because a project may come from somebody else.
 
 No skill changes what the assistant may do. What it reads of a skill goes to the company that makes the assistant.
+
+### Datasheets
+
+The assistant can read the PDFs in your project. It searches one for a word, or reads single pages, which takes far less of your plan than a whole datasheet. It can also download one. Tamra shows you the address and asks each time.
+
+Datasheets are kept in `docs/datasheets`, and `index.md` there says where each came from and when. You can put PDFs there yourself. That also helps when a maker's website refuses the download, as some only answer a browser. If your project is public, check first that the maker allows you to pass the file on.
+
+Only the text is read. What stands in a drawing or a curve should come back as "not checked", so look at those yourself.
 
 ## From a brief to manufacturing files
 
