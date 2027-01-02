@@ -51,6 +51,9 @@ Rajendra asked on 31 December 2026 that critical decisions are taken during the 
 | 47 | 31 Dec 2026 | The BOM names every part (`R1,R2,R3`) and no longer ranges (`R1-R3`) | The check needs each part, and a range can hide a missing one | `--ref-range-delimiter` in `export.rs` |
 | 48 | 31 Dec 2026 | 3.1, 3.2 and 3.6 are one pull request in thingsvu-tools, against the rule of one for each task | They share the hashes, the handling of calls and the copies that ERC and DRC run on | Nothing to turn back |
 | 50 | 1 Jan 2027 | Claude Code loads tool descriptions when it needs them, instead of shorter descriptions in `kicad-ai-mcp` | Trial 0.2: the first turn falls from 99,000 to 16,000 tokens with one more allowed tool. Shorter texts would save less and could make the tools harder to use | Take `ToolSearch` off the list in `providers/claude/mod.rs` |
+| 80 | 2 Jan 2027 | The chat is a floating window at the bottom of the drawing, and can be pinned to the side as before. **Asked for by Rajendra**. It keeps the place where the user left it, instead of going back to the bottom each time | Somebody who moved the window wants it there again. It is always kept inside the page | `at` in `savedPlace` in `ChatWindow.tsx` |
+| 81 | 2 Jan 2027 | A minimised chat only signals that the assistant waits, and does not open by itself | The user made room on purpose. The title and the Chat button both say "Waiting for you" | `state` in `ChatWindow.tsx` |
+| 82 | 2 Jan 2027 | The menus are in the top bar and the list of projects beside the logo is gone. **Asked for by Rajendra**. The project's name stays on the first tab and in the left panel, with the full path under the pointer on the tab | The File menu has all that the list had, also the recent projects | `Header.tsx` |
 
 ## Open faults in kicad-ai-mcp
 

@@ -21,7 +21,8 @@ import {
 } from './api';
 import { BoardScene } from './BoardScene';
 import { Canvas, type Camera, type Focus, type Picture } from './Canvas';
-import { Chat, savedChatWidth } from './Chat';
+import { Chat } from './Chat';
+import { useChatWindow } from './ChatWindow';
 import { Checks, FindingMarks, placesOf, verdict } from './Checks';
 import { savedFollows, savedFrame, savedToolsShown, saveFollows, saveFrame, saveToolsShown, type Controls, type Tool } from './controls';
 import { mm } from './facts';
@@ -31,7 +32,6 @@ import { Shortcuts } from './Help';
 import { Layers } from './LayerList';
 import { bottomFirst, shownAtFirst } from './layers';
 import { backgroundFor, savedLook, saveLook, type Look } from './look';
-import { MenuBar } from './Menu';
 import { menusOf } from './menus';
 import { BoardOverlay, SheetOverlay } from './Overlay';
 import { PageWindow } from './PageWindow';
@@ -178,14 +178,16 @@ export function Workspace({
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [showLeft, setShowLeft] = useState(() => wide(701));
   const [showChat, setShowChat] = useState(false);
-  const [chatWidth, setChatWidth] = useState(savedChatWidth);
+  const placed = useChatWindow();
   const chatting = chat && showChat;
+  /** It takes a column, instead of floating over the others. */
+  const beside = chatting && placed.place.pinned && placed.size === 'normal';
   useEffect(() => {
     if (begin !== null) setShowChat(true);
   }, [begin]);
   const [showRight, setShowRight] = useState(() => wide(1001));
   useEffect(() => {
-    if (!chatting) return;
+    if (!beside) return;
     const room = window.matchMedia(`(min-width: ${ROOM_FOR_BOTH}px)`);
     const fit = () => {
       if (!room.matches) setShowRight(false);
@@ -193,7 +195,7 @@ export function Workspace({
     fit();
     room.addEventListener('change', fit);
     return () => room.removeEventListener('change', fit);
-  }, [chatting]);
+  }, [beside]);
   useRecheck(project, agent !== null && agent.state !== 'ready' && agent.state !== 'ended');
   const [tab, setTab] = useState<Tab>('details');
   const [filter, setFilter] = useState<string | null>(null);
@@ -362,11 +364,14 @@ export function Workspace({
 
   const openRight = (shown: boolean) => {
     setShowRight(shown);
-    if (shown && !wide(ROOM_FOR_BOTH)) setShowChat(false);
+    if (!shown) return;
+    if (beside && !wide(ROOM_FOR_BOTH)) setShowChat(false);
+    if (placed.size === 'full') placed.resize('normal');
   };
   const openChat = (shown: boolean) => {
     setShowChat(shown);
-    if (shown && !wide(ROOM_FOR_BOTH)) setShowRight(false);
+    // One that was hidden comes back in its usual size.
+    if (!showChat || placed.size === 'min') placed.resize('normal');
   };
   const openTab = (next: Tab) => {
     openRight(true);
@@ -411,6 +416,10 @@ export function Workspace({
   useEffect(() => {
     keys.current = (e) => {
       if (document.querySelector('dialog[open]')) return;
+      if (chatting && placed.size === 'full' && e.key === 'Escape' && !e.isComposing) {
+        placed.resize('normal');
+        return;
+      }
       const command = e.ctrlKey || e.metaKey;
       if (command && !e.altKey && !e.shiftKey) {
         const action = { o: projects.choose, k: findPart, b: () => setShowLeft(!showLeft) }[e.key.toLowerCase()];
@@ -489,13 +498,13 @@ export function Workspace({
 
   return (
     <div
-      className={['app', showLeft && 'with-left', showRight && 'with-right', chatting && 'with-chat'].filter(Boolean).join(' ')}
-      style={{ '--chat': `${chatWidth}px` } as CSSProperties}
+      className={['app', showLeft && 'with-left', showRight && 'with-right', beside && 'with-chat'].filter(Boolean).join(' ')}
+      style={{ '--chat': `${placed.place.column}px`, '--chat-width': `${placed.place.width}px` } as CSSProperties}
     >
       <Header
         project={project}
-        path={path}
-        projects={projects}
+        menus={menus}
+        onMenus={projects.refresh}
         view={view}
         freshOf={freshOf}
         showLeft={showLeft}
@@ -505,7 +514,7 @@ export function Workspace({
         onView={goToView}
         onFind={findPart}
         onActivity={() => openTab('activity')}
-        chat={chat ? { shown: chatting, waits: agent?.state === 'waiting', set: openChat } : null}
+        chat={chat ? { shown: chatting && placed.size !== 'min', waits: agent?.state === 'waiting', set: openChat } : null}
         onHelp={() => setHelp(true)}
       />
 
@@ -556,7 +565,6 @@ export function Workspace({
       )}
 
       <div className="center">
-        <MenuBar menus={menus} onOpen={projects.refresh} />
         <main ref={drawing} className="card">
           <div className="tabs">
             <TabStrip current={view === 'schematic' ? (sheet?.id ?? '') : view}>
@@ -572,7 +580,7 @@ export function Workspace({
                     <button
                       type="button"
                       className="name"
-                      title={[...ancestors(schematic.items, s), s].map((on) => on.name).join(' / ')}
+                      title={s.depth === 0 && path ? path : [...ancestors(schematic.items, s), s].map((on) => on.name).join(' / ')}
                       aria-current={s.id === sheet?.id ? 'page' : undefined}
                       onClick={() => setSheetId(s.id)}
                     >
@@ -589,7 +597,7 @@ export function Workspace({
                 ))
               ) : (
                 <span className="tab" data-current>
-                  <span className="name">
+                  <span className="name" title={path || undefined}>
                     {view === 'board' ? <Cpu size={16} aria-hidden="true" /> : <BoxIcon size={16} aria-hidden="true" />}
                     {project.name}
                     <TabView name={view === 'board' ? 'PCB' : '3D'} />
@@ -757,8 +765,7 @@ export function Workspace({
           onView={goToView}
           follows={follows}
           onFollows={follow}
-          width={chatWidth}
-          onWidth={setChatWidth}
+          placed={placed}
           onSettings={projects.settings}
           onClose={() => openChat(false)}
           begin={begin}

@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import type { Projects } from './App';
 import { ZOOM_IN, ZOOM_OUT, type Controls } from './controls';
-import type { MenuItem } from './Menu';
+import type { Menu, MenuItem } from './Menu';
 import { placeOf } from './paths';
 import { changeAppearance, THEMES, type Appearance } from './theme';
 import { VIEWS, type View } from './Workspace';
@@ -13,7 +13,7 @@ export const HOME = 'https://github.com/bkrajendra/Tamra';
 const visit = (address: string) => () => void window.open(address, '_blank', 'noopener,noreferrer');
 
 /** Opening, reopening and closing a project. */
-export function projectItems(projects: Projects, path: string): MenuItem[] {
+function projectItems(projects: Projects, path: string): MenuItem[] {
   const others = projects.recent.filter((p) => p !== path).slice(0, 6);
   return [
     { label: 'New project…', run: projects.make },
@@ -65,7 +65,7 @@ const toggle = (label: string, { shown, set }: Part, more = {}) => ({
   ...more,
 });
 
-export function menusOf(m: Means): { label: string; items: MenuItem[] }[] {
+export function menusOf(m: Means): Menu[] {
   const zoom = (label: string, shortcut: string, run: () => void) => ({ label, shortcut, disabled: !m.onScreen, run });
   return [
     {

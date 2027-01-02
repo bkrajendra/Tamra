@@ -1,9 +1,7 @@
-import { ChevronDown, CircleQuestionMark, Menu as MenuIcon, PanelRight, Search, Sparkles } from 'lucide-react';
-import type { Projects } from './App';
+import { CircleQuestionMark, Menu as MenuIcon, PanelRight, Search, Sparkles } from 'lucide-react';
 import type { Project } from './api';
 import { Logo } from './Logo';
-import { MenuButton } from './Menu';
-import { projectItems } from './menus';
+import { MenuBar, type Menu } from './Menu';
 import { VIEWS, type Freshness, type View } from './Workspace';
 
 const CONNECTION = {
@@ -14,8 +12,8 @@ const CONNECTION = {
 
 interface Props {
   project: Project;
-  path: string;
-  projects: Projects;
+  menus: Menu[];
+  onMenus: () => void;
   view: View;
   freshOf: Record<View, Freshness | null>;
   showLeft: boolean;
@@ -31,30 +29,29 @@ interface Props {
 }
 
 export function Header(props: Props) {
-  const { project, path, projects, view, freshOf, showLeft, showRight } = props;
+  const { project, view, freshOf, showLeft, showRight } = props;
   const { connection } = project.live;
   const { chat } = props;
   const ai = chat ? (chat.waits ? 'The assistant waits for you' : chat.shown ? 'Hide the chat' : 'Show the chat') : CONNECTION[connection];
   return (
     <header>
-      <button
-        type="button"
-        className="icon"
-        aria-label="Left panel"
-        title="Show or hide the left panel"
-        aria-expanded={showLeft}
-        onClick={props.onLeft}
-      >
-        <MenuIcon size={20} aria-hidden="true" />
-      </button>
-      <div className="brand">
-        <Logo />
-        <strong>Tamra</strong>
+      <div className="start">
+        <button
+          type="button"
+          className="icon"
+          aria-label="Left panel"
+          title="Show or hide the left panel"
+          aria-expanded={showLeft}
+          onClick={props.onLeft}
+        >
+          <MenuIcon size={20} aria-hidden="true" />
+        </button>
+        <div className="brand">
+          <Logo />
+          <strong>Tamra</strong>
+        </div>
+        <MenuBar menus={props.menus} onOpen={props.onMenus} />
       </div>
-      <MenuButton label="Project" className="project" items={projectItems(projects, path)} onOpen={projects.refresh}>
-        <span title={path}>{project.name}</span>
-        <ChevronDown size={18} aria-hidden="true" />
-      </MenuButton>
       <nav className="views" aria-label="Views" data-view={view}>
         {VIEWS.map(({ id, label, Icon }, i) => {
           // The view that is shown has its own label over the drawing.
@@ -72,7 +69,7 @@ export function Header(props: Props) {
         })}
       </nav>
       <div className="actions">
-        <button type="button" className="icon" aria-label="Find a part" title="Find a part" onClick={props.onFind}>
+        <button type="button" className="icon in-menus" aria-label="Find a part" title="Find a part" onClick={props.onFind}>
           <Search size={20} aria-hidden="true" />
         </button>
         <button
@@ -87,7 +84,7 @@ export function Header(props: Props) {
           {chat?.waits && !chat.shown ? 'Waiting for you' : chat ? 'Chat' : 'AI'}
           <span className="dot" data-state={chat?.waits ? 'unsaved' : connection} />
         </button>
-        <button type="button" className="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={props.onHelp}>
+        <button type="button" className="icon in-menus" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" onClick={props.onHelp}>
           <CircleQuestionMark size={20} aria-hidden="true" />
         </button>
         <button
