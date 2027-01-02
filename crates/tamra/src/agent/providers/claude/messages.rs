@@ -187,12 +187,20 @@ impl Reader {
         let read = |kind: &str, window: &Value| Limit {
             used: window["utilization"].as_f64().map(|part| percent(part * 100.0)),
             resets_at: window["resetsAt"].as_u64(),
-            // With extra usage, answers go on after the plan's own limit.
-            reached: window["status"] == "rejected" && info["isUsingOverage"] != true,
+            // With extra usage, answers go on after the plan's own limits, until that is used up too.
+            reached: window["status"] == "rejected" && (kind == "overage" || info["isUsingOverage"] != true),
             name: named(kind),
         };
         let windows = info["unifiedWindows"].as_object().into_iter().flatten();
-        let mut told: Vec<Limit> = windows.map(|(kind, window)| read(kind, window)).collect();
+        let mut told: Vec<Limit> = vec![];
+        for limit in windows.map(|(kind, window)| read(kind, window)) {
+            // Two windows can be the same limit to the user. The one that is fuller stops them first.
+            match told.iter_mut().find(|l| l.name == limit.name) {
+                Some(known) if (limit.reached, limit.used) > (known.reached, known.used) => *known = limit,
+                Some(_) => {}
+                None => told.push(limit),
+            }
+        }
         let kind = text(info, "rateLimitType");
         if !kind.is_empty() {
             let mut main = read(kind, info);
@@ -691,6 +699,14 @@ mod tests {
         assert_eq!(limits(&told(0.56)), first);
         assert_eq!(limits(&told(0.56)), []);
         assert_eq!(limits(&told(0.59)), [limit("5-hour limit", 59, 1_798_884_000)]);
+
+        let extra = r#"{"type":"rate_limit_event","rate_limit_info":{"isUsingOverage":true,"unifiedWindows":{"seven_day":{"utilization":1,"status":"rejected"},"seven_day_overage_included":{"utilization":0.5,"status":"allowed"},"overage":{"utilization":1,"status":"rejected"}}}}"#;
+        let found = limits(extra);
+        let found: Vec<_> = found.iter().map(|l| (l.name.as_str(), l.used, l.reached)).collect();
+        assert_eq!(
+            found,
+            [("Extra usage", Some(100), true), ("Weekly limit", Some(100), false)]
+        );
     }
 
     #[test]
