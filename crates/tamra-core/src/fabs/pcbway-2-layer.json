@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "id": "pcbway-2-layer",
+  "fab": "PCBWay",
+  "service": "2 layers, FR-4, 1 oz copper",
+  "checked": "2027-01-01",
+  "layers": 2,
+  "copper_oz": {
+    "outer": 1.0
+  },
+  "limits": {
+    "track_width": {
+      "min": 0.127,
+      "advised": 0.15,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "5 mil, for 1 oz outer copper in the detailed table. The short table names 0.1 mm."
+    },
+    "track_gap": {
+      "min": 0.127,
+      "advised": 0.1524,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "5 mil, which the detailed table calls medium difficulty for 1 oz outer copper. 6 mil is its normal process."
+    },
+    "smd_pad_gap": {
+      "min": 0.19,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/blog/Engineering_Technical/What_is_Solder_Mask_Bridge_and_Solder_Mask_Opening_on_a_PCB.html",
+      "note": "Between pads of an IC, with a green, blue, red or purple mask. Other colours need 0.22 mm."
+    },
+    "hole": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "Smaller holes cost more. Holes over 6 mm are routed."
+    },
+    "via_hole": {
+      "min": 0.2,
+      "advised": 0.3,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "0.15 mm costs more, and the tolerances page names an extra charge below 0.3 mm. With a hole of 0.2 mm the board can be 1.6 mm thick at most, with 0.25 mm 2 mm."
+    },
+    "via_diameter": {
+      "min": 0.5,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "worked_out": "The hole of 0.2 mm with a ring of 0.15 mm on each side."
+    },
+    "via_ring": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "The detailed table has 0.127 mm as its normal process. The larger value counts here."
+    },
+    "pad_ring": {
+      "min": 0.2032,
+      "advised": 0.254,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "8 mil, which the detailed table calls medium difficulty for 1 oz copper. 10 mil is its normal process."
+    },
+    "via_hole_to_hole": {
+      "min": 0.2794,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "11 mil, for via holes up to 0.45 mm."
+    },
+    "pad_hole_to_hole": {
+      "min": 0.4064,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "16 mil, the normal process. 14 mil is medium difficulty."
+    },
+    "npth_to_copper": {
+      "min": 0.2,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html",
+      "note": "The normal value. The page has 0.15 mm as the minimum."
+    },
+    "plated_slot_width": {
+      "min": 0.5,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "Make a slot at least twice as long as it is wide."
+    },
+    "npth_slot_width": {
+      "min": 0.8,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "Make a slot at least twice as long as it is wide."
+    },
+    "copper_to_edge": {
+      "min": 0.25,
+      "advised": 0.3,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "For a routed outline."
+    },
+    "copper_to_v_cut": {
+      "min": 0.35,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html"
+    },
+    "mask_web": {
+      "min": 0.1016,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html",
+      "note": "4 mil, for copper under 2 oz."
+    },
+    "silk_line": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html"
+    },
+    "silk_height": {
+      "min": 0.8,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/capabilities.html"
+    },
+    "silk_to_pad": {
+      "min": 0.15,
+      "unit": "mm",
+      "source": "https://www.pcbway.com/helpcenter/Engineering_Questions/Spacing_between_silkscreen_and_openings.html",
+      "note": "To the opening in the solder mask."
+    }
+  },
+  "board_size": {
+    "min": [
+      3.0,
+      3.0
+    ],
+    "max": [
+      610.0,
+      508.0
+    ],
+    "unit": "mm",
+    "source": "https://www.pcbway.com/capabilities.html",
+    "note": "Larger boards need a review. The short table names up to 1200 × 600 mm. A side under 20 mm is not the normal process."
+  },
+  "board_thickness": {
+    "min": 0.3,
+    "max": 3.2,
+    "unit": "mm",
+    "source": "https://www.pcbway.com/capabilities.html",
+    "note": "In steps that the page lists. Thinner boards, from 0.2 mm, are not the normal process."
+  },
+  "open": [
+    {
+      "what": "Rings and distances of holes",
+      "why": "The page does not say whether rings and distances are for the drill tool or the finished hole. The tool is larger, so leave more room than the limits where you can.",
+      "source": "https://www.pcbway.com/capabilities.html"
+    },
+    {
+      "what": "Via to copper outside",
+      "why": "The page gives 0.18 mm, normally 0.2 mm, but not whether that is from the hole or from the pad of the via.",
+      "source": "https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html"
+    },
+    {
+      "what": "Mask opening to a neighbouring track",
+      "why": "The pages say how far an opening reaches past its pad, but not how far it has to stay from other copper.",
+      "source": "https://www.pcbway.com/capabilities.html"
+    },
+    {
+      "what": "Ring of unplated pads",
+      "why": "The pages give no value.",
+      "source": "https://www.pcbway.com/capabilities.html"
+    }
+  ],
+  "bom_preset": "pcbway"
+}

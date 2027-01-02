@@ -16,11 +16,13 @@ pub const KEPT: &str = ".tamra/fab.json";
 const OLD_AFTER_DAYS: i64 = 180;
 const LARGEST_FILE: u64 = 256 * 1024;
 
-const SHIPPED: [&str; 4] = [
+const SHIPPED: [&str; 6] = [
     include_str!("fabs/jlcpcb-2-layer.json"),
     include_str!("fabs/jlcpcb-4-layer.json"),
     include_str!("fabs/pcb-power-2-layer.json"),
     include_str!("fabs/pcb-power-4-layer.json"),
+    include_str!("fabs/pcbway-2-layer.json"),
+    include_str!("fabs/pcbway-4-layer.json"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

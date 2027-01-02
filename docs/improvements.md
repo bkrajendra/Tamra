@@ -219,7 +219,7 @@ A JSON file for one service of one fab. Tamra ships those in `crates/tamra-core/
 - A user can copy a profile and change it. The copy needs an id of its own. A project keeps its own copy in `.tamra/fab.json`, so an update of Tamra does not change a finished design. Tamra writes it when the user chooses a fab, never by itself.
 - The texts in a project's copy came with the project. Unless the copy is word for word a shipped profile, the assistant gets its numbers and not its texts, for the same reason that a project's skills are off at first.
 
-The first profiles are JLCPCB with 2 and 4 layers, from its [capabilities page](https://jlcpcb.com/capabilities/pcb-capabilities), and PCB Power with 2 and 4 layers, because it [publishes its limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb). PCB Power uses the generic BOM and placement columns until its own format is confirmed.
+The first profiles are JLCPCB with 2 and 4 layers, from its [capabilities page](https://jlcpcb.com/capabilities/pcb-capabilities), and PCB Power with 2 and 4 layers, because it [publishes its limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb). PCB Power uses the generic BOM and placement columns until its own format is confirmed. PCBWay with 2 and 4 layers followed, on Rajendra's wish.
 
 ### 7.2 Into the design
 
@@ -413,3 +413,4 @@ Read on 31 December 2026.
 - Codex: [App Server](https://learn.chatgpt.com/docs/app-server), [skills](https://learn.chatgpt.com/docs/build-skills)
 - [Agent Client Protocol](https://agentclientprotocol.com/protocol/schema), [OpenCode with ACP](https://opencode.ai/docs/cli/acp/)
 - [PCB Power, limits for rigid boards](https://pcbpower.com/technology/technical-capabilities-rigid-pcb)
+- PCBWay, [capabilities](https://www.pcbway.com/capabilities.html) and [tolerances](https://www.pcbway.com/pcb_prototype/PCB_Manufacturing_tolerances.html)
