@@ -93,7 +93,10 @@ export function Stages({ flow, canAsk, onAsk, open, onOpen, warning, onReview }:
           {stage.id === 'files' && <p>An engineer has to review the design before you order it.</p>}
           {flow.missing && (stage.id === 'schematic' || stage.id === 'board') && <p className="warn">{flow.missing}</p>}
           {stage.fab && <Fab of={stage.fab} />}
-          {stage.sheet === false && <p>The project does not say yet how to test the first board.</p>}
+          {stage.sheet === 'missing' && <p>The project does not say yet how to test the first board.</p>}
+          {stage.sheet === 'older' && (
+            <p className="warn">The bring-up sheet is older than the design. Its voltages and limits may be wrong for these boards.</p>
+          )}
           {warning && <p className="warn">{warning}</p>}
           <div className="buttons">
             <Actions stage={stage} canAsk={canAsk} onAsk={onAsk} onRead={setReading} onReview={onReview} />
@@ -186,7 +189,8 @@ function Actions({ stage: { id, state, fab, sheet }, canAsk, onAsk, onRead, onRe
         state === 'bad' &&
         ask('Ask for repairs', 'Repair what the review found where there is one right answer, and ask me about the rest.')}
       {ask(asks.label, asks.prompt)}
-      {sheet === false && ask('Ask for a bring-up sheet', 'Write the bring-up sheet for the first board.')}
+      {sheet === 'missing' && ask('Ask for a bring-up sheet', 'Write the bring-up sheet for the first board.')}
+      {sheet === 'older' && ask('Ask to check the bring-up sheet', 'Check docs/bring-up.md against the design as it is now, and correct it.')}
       {id === 'review' && (
         <button type="button" className="button" disabled={!canAsk} title="Reads a copy of the design and changes nothing" onClick={onReview}>
           Second opinion

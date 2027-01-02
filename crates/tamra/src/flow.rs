@@ -91,7 +91,17 @@ pub struct Stage {
     pub fab: Option<ForFab>,
     /// Whether the project says how to test the first board. Only for files that belong to the design.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sheet: Option<bool>,
+    pub sheet: Option<BringUp>,
+}
+
+/// The state of [`BRING_UP`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BringUp {
+    Missing,
+    /// The design was written later, so a voltage in it may be wrong.
+    Older,
+    There,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -170,8 +180,7 @@ struct Review {
 /// The last manufacturing files.
 #[derive(Debug, Clone, PartialEq)]
 struct Made {
-    /// Whether there is a [`BRING_UP`].
-    sheet: bool,
+    sheet: BringUp,
     files: Vec<String>,
     /// Problems that were there, and that the user accepted.
     accepted: usize,
@@ -645,28 +654,39 @@ fn made(dir: &Path, name: &str) -> Option<Made> {
             Fits::No
         }
     } else {
-        older_than(dir, &about)?
+        match is_older(dir, &about)? {
+            true => Fits::No,
+            false => Fits::Yes,
+        }
     };
     Some(Made {
-        sheet: is_inside(dir, Path::new(BRING_UP)) && dir.join(BRING_UP).is_file(),
+        sheet: bring_up(dir),
         fits,
         accepted: package.accepted_by_user.map_or(0, |a| a.problems.len()),
         files: package.files.into_iter().map(|f| f.path).collect(),
     })
 }
 
-/// Goes by the times, for a package without hashes.
-fn older_than(dir: &Path, about: &Path) -> Option<Fits> {
-    let written = std::fs::metadata(about).ok()?.modified().ok()?;
+fn bring_up(dir: &Path) -> BringUp {
+    let sheet = dir.join(BRING_UP);
+    let has_text = |text: String| !text.trim().is_empty();
+    if !is_inside(dir, Path::new(BRING_UP)) || !std::fs::read_to_string(&sheet).is_ok_and(has_text) {
+        return BringUp::Missing;
+    }
+    match is_older(dir, &sheet) {
+        Some(true) => BringUp::Older,
+        _ => BringUp::There,
+    }
+}
+
+/// Whether the design was written after this file. Goes by the times.
+fn is_older(dir: &Path, file: &Path) -> Option<bool> {
+    let written = std::fs::metadata(file).ok()?.modified().ok()?;
     // The project file is left out: KiCad also writes it when only a window was moved.
-    let older = |(path, (_, changed)): (&PathBuf, &(u64, Option<SystemTime>))| {
+    let before = |(path, (_, changed)): (&PathBuf, &(u64, Option<SystemTime>))| {
         !is_drawn(path) || changed.is_some_and(|changed| changed <= written)
     };
-    Some(if scan(dir).iter().all(older) {
-        Fits::Yes
-    } else {
-        Fits::No
-    })
+    Some(!scan(dir).iter().all(before))
 }
 
 fn is_drawn(path: &Path) -> bool {
@@ -909,12 +929,19 @@ mod tests {
         assert_eq!(of(), Is::Bad);
         folder.write("fab/a-gerbers.zip", "zip");
         assert_eq!(of(), Is::Done);
+        let sheet = || made(folder.dir(), "a").unwrap().sheet;
+        assert_eq!(sheet(), BringUp::Missing);
+        folder.write(BRING_UP, "\n");
+        assert_eq!(sheet(), BringUp::Missing, "it says nothing");
+        folder.write(BRING_UP, "3.3 V");
+        assert_eq!(sheet(), BringUp::There);
         let later = SystemTime::now() + Duration::from_secs(60);
         let board = std::fs::File::options()
             .write(true)
             .open(folder.dir().join("a.kicad_pcb"));
         board.unwrap().set_modified(later).unwrap();
         assert_eq!(of(), Is::Outdated);
+        assert_eq!(sheet(), BringUp::Older);
     }
 
     #[test]
