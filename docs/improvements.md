@@ -260,7 +260,7 @@ ERC, DRC and `design_readiness` find broken rules. They cannot tell that pin 7 i
 ### 8.2 How it runs
 
 - **The user starts it**, in the Review stage or from the menu. No agent can start another one.
-- **On a copy.** It works in a private copy of the saved design and its papers. So it cannot change the project, no file is locked twice, and its result belongs to one exact state.
+- **On a copy.** It works in a private copy of the saved design and its papers. So it cannot change the design, no file is locked twice, and its result belongs to one exact state.
 - **With a new program and an empty conversation.** It gets the brief, the parts list, the decisions and the design. It does not get the chat, because the author's arguments would lead it to the author's mistakes.
 - **Read only.** It gets the tools that read, and asks the user before it opens a web page. That is a new access level, "Review": "Look" with one addition.
 - **One at a time**, and only while no turn runs. The chat can go on when the review has ended or was stopped.
@@ -304,7 +304,7 @@ They are plain Markdown. The Files stage does not depend on them, but says if th
 PDFs need work first: Claude Code could not read them in the first run because `pdftoppm` was missing there. The trials showed that Claude Code without that program reads a PDF only as a whole, about 72,000 tokens for 30 pages, and that Codex on Windows cannot read one at all. So Tamra turns a PDF into text page by page, for both:
 
 - `datasheet_read` gives pages, or the lines that have some words with their page. Columns stay columns, because the place of a number says whether it is the lowest or the highest value.
-- `datasheet_get` downloads a PDF from the web into `docs/datasheets/` and writes its address and date into `index.md`. The user is asked each time.
+- `datasheet_get` downloads a PDF from the web into `docs/datasheets/` and writes its address and date into `index.md`. The user is asked each time. Each address on the way has to be on the open web, also after a redirect. A review puts them into the project too, as its copy is gone afterwards, and undo leaves them there.
 - It reads only PDFs inside the project. Drawings and curves are not read, and what only they show is marked "not checked".
 
 A smaller fault goes with this: Tamra asks before the assistant reads a web file that the assistant has just fetched itself. The result files of its own program should count as reading.

@@ -42,16 +42,23 @@ pub fn server(dir: &Path) -> Option<Server> {
     })
 }
 
-/// The PDFs that the project keeps, as paths in its folder.
-pub fn files(dir: &Path) -> Vec<String> {
-    let files = std::fs::read_dir(dir.join(FOLDER)).into_iter().flatten().flatten();
-    let names = files.filter_map(|f| f.file_name().into_string().ok());
-    let mut names: Vec<_> = names
-        .filter(|n| is_pdf(Path::new(n)))
-        .map(|n| format!("{FOLDER}/{n}"))
-        .collect();
-    names.sort();
-    names
+/// The PDFs that the project keeps, as paths in its folder. Links out of the project do not count.
+pub fn files(dir: &Path) -> std::io::Result<Vec<String>> {
+    let found = match std::fs::read_dir(dir.join(FOLDER)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        found => found?,
+    };
+    let mut files = vec![];
+    for entry in found {
+        if let Ok(name) = entry?.file_name().into_string() {
+            let file = format!("{FOLDER}/{name}");
+            if is_pdf(Path::new(&file)) && is_inside(dir, Path::new(&file)) {
+                files.push(file);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 fn is_pdf(path: &Path) -> bool {
@@ -104,7 +111,7 @@ impl Sheets {
             "tools/call" => {
                 let input = &params["arguments"];
                 let done = match params["name"].as_str().unwrap_or_default() {
-                    "datasheet_list" => Ok(self.list()),
+                    "datasheet_list" => self.list(),
                     "datasheet_read" => self.read(input),
                     GET => self.get(input).await,
                     other => return Err((-32602, format!("There is no tool {other}."))),
@@ -117,18 +124,18 @@ impl Sheets {
         }
     }
 
-    fn list(&mut self) -> String {
-        let files = files(&self.dir);
+    fn list(&self) -> Result<String, String> {
+        let files = files(&self.dir).map_err(|e| format!("{FOLDER} could not be read: {e}"))?;
         if files.is_empty() {
-            return format!(
+            return Ok(format!(
                 "There is no datasheet in {FOLDER} yet. Get one with {GET}, or ask the user to put the PDF there."
-            );
+            ));
         }
         let lines = files.iter().map(|file| match Pdf::open(&self.dir.join(file)) {
             Ok(pdf) => format!("{file}: {} pages", pdf.pages()),
             Err(why) => format!("{file}: {why}"),
         });
-        lines.collect::<Vec<_>>().join("\n")
+        Ok(lines.collect::<Vec<_>>().join("\n"))
     }
 
     fn read(&mut self, input: &Value) -> Result<String, String> {
@@ -174,16 +181,25 @@ impl Sheets {
         #[cfg(unix)]
         part.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
         let part = part.tempfile_in(&folder).map_err(|e| e.to_string())?;
-        fetch::document(address, part.path(), MOST_BYTES).await.map_err(|why| {
-            format!("{why}\nSome makers only answer a browser. Then ask the user to save the PDF as {FOLDER}/{name}.")
-        })?;
+        fetch::document(address, part.path(), MOST_BYTES, check_address)
+            .await
+            .map_err(|why| {
+                format!(
+                    "{why}\nSome makers only answer a browser. Then ask the user to save the PDF as {FOLDER}/{name}."
+                )
+            })?;
         let pdf = Pdf::open(part.path()).map_err(|_| {
             format!("{address} is not a PDF that can be read, so nothing was kept. It may be a web page.")
         })?;
         let pages = pdf.pages();
         part.persist_noclobber(&to).map_err(|e| e.to_string())?;
-        note(&folder, &name, address)
-            .map_err(|e| format!("The file is there, and {INDEX} could not be written: {e}"))?;
+        if let Err(e) = note(&folder, &name, address) {
+            // Without its source it is not kept, and can be asked for again.
+            let _ = std::fs::remove_file(&to);
+            return Err(format!(
+                "Nothing was kept, as {FOLDER}/{INDEX} could not be written: {e}"
+            ));
+        }
         Ok(format!(
             "{FOLDER}/{name} has {pages} pages. Read it with datasheet_read."
         ))
@@ -360,9 +376,17 @@ fn name_of(part: &str) -> Result<String, String> {
 
 fn note(folder: &Path, name: &str, address: &str) -> std::io::Result<()> {
     let path = folder.join(INDEX);
-    let is_new = !path.exists();
-    let mut index = std::fs::File::options().create(true).append(true).open(path)?;
-    if is_new {
+    if path.is_symlink() {
+        return Err(std::io::Error::other("it is a link"));
+    }
+    let mut index = std::fs::File::options()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    // A review may get one at the same time as the chat.
+    index.lock()?;
+    if index.metadata()?.len() == 0 {
         index.write_all(b"# Datasheets\n\n| File | Source | Fetched |\n| --- | --- | --- |\n")?;
     }
     writeln!(index, "| {name} | <{}> | {} |", address.replace('|', "%7C"), today())
@@ -406,7 +430,7 @@ mod tests {
     fn reads_by_page_and_by_words() {
         let dir = tempfile::tempdir().unwrap();
         let mut sheets = sheets(dir.path());
-        assert_eq!(sheets.list(), "docs/datasheets/XR33.pdf: 2 pages");
+        assert_eq!(sheets.list().unwrap(), "docs/datasheets/XR33.pdf: 2 pages");
         let mut read = |input: Value| sheets.read(&input);
         let first = read(json!({ "file": "XR33.pdf" })).unwrap();
         assert_eq!(first, "--- Page 1 of 2 ---\nXR33 regulator\n");
@@ -431,6 +455,36 @@ mod tests {
         for file in [outside.to_str().unwrap(), "../a.pdf", "a.txt", "none.pdf"] {
             assert!(sheets.read(&json!({ "file": file })).is_err(), "{file}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn follows_no_link_out_of_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let sheets = sheets(dir.path());
+        let folder = dir.path().join(FOLDER);
+        let outside = other.path().join("a.pdf");
+        text::tests::write(&outside, &[&[(50.0, 700.0, 10.0, "secret")]]);
+        std::os::unix::fs::symlink(&outside, folder.join("a.pdf")).unwrap();
+        assert_eq!(sheets.list().unwrap(), "docs/datasheets/XR33.pdf: 2 pages");
+        let index = other.path().join("index.md");
+        std::os::unix::fs::symlink(&index, folder.join(INDEX)).unwrap();
+        assert!(note(&folder, "a.pdf", "https://a.com/a.pdf").is_err() && !index.exists());
+    }
+
+    #[test]
+    fn writes_the_head_of_the_index_once() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|all| {
+            for n in 0..8 {
+                let dir = dir.path();
+                all.spawn(move || note(dir, &format!("{n}.pdf"), "https://a.com/a|b.pdf").unwrap());
+            }
+        });
+        let index = std::fs::read_to_string(dir.path().join(INDEX)).unwrap();
+        assert!(index.starts_with("# Datasheets\n"), "{index}");
+        assert_eq!((index.matches("# Data").count(), index.lines().count()), (1, 12));
     }
 
     #[test]

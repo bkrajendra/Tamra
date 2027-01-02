@@ -2,12 +2,13 @@
 //! Getting files from a release, and running the programs that this and an installation take.
 
 use std::ffi::OsString;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use minisign_verify::{PublicKey, Signature};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 /// Gets each line that a program writes.
@@ -95,18 +96,123 @@ pub async fn download(address: &str, to: &Path, say: Say<'_>) -> Result<(), Stri
     run(curl, say).await.map_err(|e| format!("The download failed. {e}"))
 }
 
-/// Gets a document from the web, of at most `most` bytes.
-pub async fn document(address: &str, to: &Path, most: u64) -> Result<(), String> {
-    let mut curl = system("curl");
-    curl.args(["-fsSL", "--globoff", "--proto", "=https", "--proto-redir", "=https"])
-        .args(["--connect-timeout", "20", "--max-time", "120", "--max-filesize"])
-        .arg(most.to_string())
-        .arg("-o")
-        .arg(to)
-        .arg(address);
-    run(curl, &|_| ())
-        .await
-        .map_err(|e| format!("The download failed. {e}"))
+/// Gets a document from the web, of at most `most` bytes. `check` is asked about each address on the
+/// way, and none of them may lead to a machine in the user's own network.
+pub async fn document(
+    address: &str,
+    to: &Path,
+    most: u64,
+    check: impl Fn(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut address = address.to_owned();
+    for _ in 0..10 {
+        check(&address)?;
+        let (host, port) = host_of(&address).ok_or_else(|| format!("{address} is no address."))?;
+        let mut curl = system("curl");
+        curl.args(["-fsS", "--globoff", "--proto", "=https", "--connect-timeout", "20"])
+            .args(["--max-time", "120", "--write-out", "%{stderr}\n%{redirect_url}\n"]);
+        // Behind a proxy a name may be unknown here. Without one, curl does not find it either.
+        let found: Vec<_> = match tokio::net::lookup_host((host.as_str(), port)).await {
+            Ok(found) => found.map(|a| a.ip()).collect(),
+            Err(_) => vec![],
+        };
+        if found.iter().any(|ip| !is_public(*ip)) {
+            return Err(format!(
+                "{host} is a machine in a private network, so it was not asked."
+            ));
+        }
+        // So that curl asks the machine that was looked at, whatever the name leads to by then.
+        if let Some(ip) = found.iter().find(|ip| ip.is_ipv4()).or(found.first()) {
+            let ip = if ip.is_ipv6() {
+                format!("[{ip}]")
+            } else {
+                ip.to_string()
+            };
+            curl.arg("--resolve").arg(format!("{host}:{port}:{ip}"));
+        }
+        let next = received(curl.arg(&address), to, most)
+            .await
+            .map_err(|e| format!("The download failed. {e}"))?;
+        match next {
+            Some(next) => address = next,
+            None => return Ok(()),
+        }
+    }
+    Err("The download failed. It was passed on too often.".to_owned())
+}
+
+/// Writes what curl gets to a file. Gives the address that the answer passes on to, if it does.
+async fn received(curl: &mut Command, to: &Path, most: u64) -> Result<Option<String>, String> {
+    let mut child = curl
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("curl could not be started: {e}"))?;
+    let (out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let mut file = tokio::fs::File::create(to).await.map_err(|e| e.to_string())?;
+    let saving = async {
+        // Counted here, as older versions of curl only look at the size that a server announces.
+        let size = tokio::io::copy(&mut out.take(most + 1), &mut file)
+            .await
+            .map_err(|e| e.to_string())?;
+        file.flush().await.map_err(|e| e.to_string())?;
+        if size > most {
+            return Err(format!("It is larger than {} MB.", most / 1_000_000));
+        }
+        Ok(())
+    };
+    let mut told = Vec::new();
+    let telling = async { err.read_to_end(&mut told).await.map_err(|e| e.to_string()) };
+    tokio::try_join!(saving, telling)?;
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+    let told = String::from_utf8_lossy(&told);
+    // The last line is the address, and may be empty.
+    let told = told.strip_suffix('\n').unwrap_or(&told);
+    let (said, next) = told.rsplit_once('\n').unwrap_or((told, ""));
+    if !status.success() {
+        let said = said.trim();
+        return Err(if said.is_empty() {
+            format!("curl ended with {status}.")
+        } else {
+            said.to_owned()
+        });
+    }
+    Ok(Some(next.trim().to_owned()).filter(|n| !n.is_empty()))
+}
+
+/// The machine and the port in an `https` address.
+fn host_of(address: &str) -> Option<(String, u16)> {
+    let host = address.strip_prefix("https://")?.split(['/', '?', '#']).next()?;
+    match host.split_once(':') {
+        Some((host, port)) => Some((host.to_owned(), port.parse().ok()?)),
+        None => Some((host.to_owned(), 443)),
+    }
+}
+
+/// Whether a machine is on the open web, and not this one or one of the user's network.
+fn is_public(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            let is_shared = a == 100 && (64..128).contains(&b);
+            !(a == 0
+                || is_shared
+                || ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast())
+        }
+        IpAddr::V6(ip) => {
+            !(ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast())
+        }
+    }
 }
 
 /// A program of the system. On Windows, others with the same name often come first, such as Git's
@@ -213,6 +319,50 @@ mod tests {
         for key in KEYS {
             assert!(PublicKey::from_base64(key).is_ok(), "{key}");
         }
+    }
+
+    #[test]
+    fn tells_the_open_web_from_the_own_network() {
+        for ip in [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "100.128.0.1", "2606:4700::1111"] {
+            assert!(is_public(ip.parse().unwrap()), "{ip}");
+        }
+        assert_eq!(host_of("https://a.com:8443/x?y"), Some(("a.com".to_owned(), 8443)));
+        assert_eq!(host_of("https://a.com?y"), Some(("a.com".to_owned(), 443)));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stops_at_the_limit_and_sees_where_it_is_passed_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let to = dir.path().join("x");
+        let shell = |script: &str| {
+            let mut shell = command("sh");
+            shell.args(["-c", script]);
+            shell
+        };
+        let endless = received(&mut shell("while :; do echo more; done"), &to, 1_000).await;
+        assert!(endless.unwrap_err().contains("larger"));
+        let passed = received(&mut shell("printf '\\nhttps://b.com/y\\n' >&2"), &to, 9).await;
+        assert_eq!(passed.unwrap().as_deref(), Some("https://b.com/y"));
+        let done = received(&mut shell("printf abc; printf '\\n\\n' >&2"), &to, 9).await;
+        assert_eq!((done, std::fs::read(&to).unwrap()), (Ok(None), b"abc".to_vec()));
+        let failed = received(&mut shell("printf 'curl: (22) 403\\n\\n\\n' >&2; exit 22"), &to, 9).await;
+        assert_eq!(failed.unwrap_err(), "curl: (22) 403");
     }
 
     #[cfg(unix)]

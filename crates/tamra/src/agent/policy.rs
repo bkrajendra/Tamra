@@ -125,7 +125,7 @@ pub fn decide(access: Access, design: &Design, tool: &Tool, is_kept: bool) -> Ve
     match access {
         _ if is_harmless(design, tool) => Verdict::Run,
         Access::Look => Verdict::Refuse(ONLY_LOOKS),
-        // What it gets goes into its copy.
+        // A datasheet is the one thing that a review may add to the project.
         Access::Review if is_web(tool) || is_datasheet(tool, &[datasheets::GET]) => Verdict::Ask,
         Access::Review => Verdict::Refuse(ONLY_REVIEWS),
         Access::Edit if tool.kind == Kind::Mcp(KICAD.to_owned()) => edit(design, tool, is_kept),

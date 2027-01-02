@@ -520,7 +520,8 @@ impl Manager {
         // Not every program takes the long form that Windows gives for a real path.
         let dir: PathBuf = shown(copy.as_ref().map_or(&conversation.dir, |c| c.dir())).into();
         let access = conversation.access;
-        servers.extend(datasheets::server(&dir));
+        // Also for a review: a datasheet that the user agreed to stays when the copy is gone.
+        servers.extend(datasheets::server(Path::new(&shown(&conversation.dir))));
         let status = match access {
             Access::Review => &self.review_status,
             _ => &self.status,
