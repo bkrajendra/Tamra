@@ -120,7 +120,7 @@ Proposed connections appear as a diagram with a table of pins below it. Click th
 
 ### Move the chat
 
-The chat is a window at the bottom of the drawing. Drag its title to move it and its edges to change its size. The buttons in its title are:
+The chat is a window at the bottom right of the page. It covers the side panel and leaves the drawing free. Drag its title to move it and its edges to change its size. The buttons in its title are:
 
 - **Pin to the side** puts the chat into a column of its own at the right, so that it covers nothing. "Let it float", or dragging the title away, makes it a window again.
 - **Minimise** leaves only the title. It still says when the assistant works or waits for you, and keeps what you typed.

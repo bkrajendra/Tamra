@@ -13,13 +13,15 @@ interface Place {
   column: number;
   width: number;
   height: number;
-  /** The corner at the top left. Without one it is at the bottom of the view. */
+  /** The corner at the top left. Without one it is at the bottom right of the page. */
   at: { x: number; y: number } | null;
 }
 
 const NARROWEST = 300;
 const WIDEST = 720;
 const LOWEST = 300;
+/** As wide as the side panel, so that it leaves the drawing free. */
+const PANEL = 320;
 /** Keeps the window off the top bar and the status bar. */
 const EDGE = { top: 68, side: 8, bottom: 62 };
 /** So far the pointer moves before it drags. */
@@ -33,7 +35,7 @@ const WINDOW_COOKIE = 'tamra_chat_window';
 
 function savedPlace(): Place {
   const [how, ...rest] = readCookie(WINDOW_COOKIE)?.split('_') ?? [];
-  const [width = 440, height = 600, x, y] = rest.map(Number).filter(Number.isFinite);
+  const [width = PANEL, height = 600, x, y] = rest.map(Number).filter(Number.isFinite);
   return {
     pinned: how === 'pinned',
     column: inColumn(Number(readCookie(COLUMN_COOKIE)) || 380),
@@ -75,8 +77,8 @@ function inside(at: { x: number; y: number }, width: number, height: number) {
 }
 
 const SIDES = ['n', 'w', 'nw', 'e', 's', 'ne', 'sw', 'se'] as const;
-/** At the bottom of the view only these can be moved. */
-const SIDES_AT_BOTTOM = SIDES.slice(0, 3);
+/** In the corner of the page only these can be moved. */
+const SIDES_IN_CORNER = SIDES.slice(0, 3);
 
 interface Props {
   placed: Placed;
@@ -140,7 +142,7 @@ export function ChatWindow({ placed, state, onClose, children }: Props) {
     e.preventDefault();
     const [dx = 0, dy = 0] = step;
     if (!e.shiftKey) move({ at: inside({ x: box.x + dx, y: box.y + dy }, box.width, box.height) });
-    // It grows to where there is room: up and to the left at the bottom of the view.
+    // It grows to where there is room: up and to the left in the corner of the page.
     else if (place.at) stretch('se', box, dx, dy);
     else stretch('nw', box, dx, dy);
   };
@@ -162,7 +164,7 @@ export function ChatWindow({ placed, state, onClose, children }: Props) {
       className="card chat"
       aria-label="Chat"
       data-size={size}
-      data-place={place.pinned ? 'pinned' : place.at ? 'free' : 'bottom'}
+      data-place={place.pinned ? 'pinned' : place.at ? 'free' : 'corner'}
       style={
         {
           '--width': `${place.width}px`,
@@ -174,7 +176,7 @@ export function ChatWindow({ placed, state, onClose, children }: Props) {
     >
       {place.pinned && size === 'normal' && <Edge width={place.column} onWidth={(column) => move({ column: inColumn(column) })} />}
       {floats &&
-        (place.at ? SIDES : SIDES_AT_BOTTOM).map((side) => (
+        (place.at ? SIDES : SIDES_IN_CORNER).map((side) => (
           <div
             key={side}
             className="side"

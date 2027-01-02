@@ -2405,18 +2405,18 @@ a.button {
   height: var(--height);
 }
 
-.chat[data-size='max'],
-.chat[data-size='min'],
-.chat[data-place='bottom'][data-size='normal'] {
+.chat[data-size='max'] {
   grid-area: center;
 }
 
+/* Over the side panel, and with its usual width just as wide. */
 .chat[data-size='min'],
-.chat[data-place='bottom'][data-size='normal'] {
-  place-self: end;
-  max-width: calc(100% - 24px);
-  max-height: calc(100% - 24px);
-  margin: 12px;
+.chat[data-place='corner'][data-size='normal'] {
+  position: fixed;
+  right: 10px;
+  bottom: 64px;
+  max-width: calc(100vw - 20px);
+  max-height: calc(100dvh - var(--top) - 74px);
 }
 
 .chat[data-place='free'][data-size='normal'] {
@@ -2440,13 +2440,17 @@ a.button {
   visibility: hidden;
 }
 
-/* The zoom buttons move out of the way. */
-.app:has(> .chat[data-size='min']) .zoom {
-  right: 290px;
+/* The zoom buttons move out of the way, if there is no side panel to cover. */
+.app:not(.with-right):has(> .chat[data-size='min']) .zoom {
+  right: 278px;
 }
 
-.app:has(> .chat[data-place='bottom'][data-size='normal']) .zoom {
-  right: max(14px, min(var(--chat-width) + 26px, 100% - 190px));
+.app:not(.with-right):has(> .chat[data-place='corner'][data-size='normal']) .zoom {
+  right: max(14px, min(var(--chat-width) + 14px, 100% - 190px));
+}
+
+.app.with-right:has(> .chat[data-place='corner'][data-size='normal']) .zoom {
+  right: max(14px, min(var(--chat-width) - 316px, 100% - 190px));
 }
 
 .chat > .title {
